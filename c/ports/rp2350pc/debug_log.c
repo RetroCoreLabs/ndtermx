@@ -23,6 +23,7 @@
 #include "pico/time.h"
 
 #if RP2350PC_USB_KEYBOARD
+#include "file_queue.h"
 #include "usb_storage.h"
 #endif
 
@@ -251,13 +252,16 @@ void debug_log_poll(unsigned now_ms)
     const uint32_t first = ((start + used) <= RING_BYTES) ? used : (RING_BYTES - start);
 
     s_flushing = true;
-    /* LOG.TXT grew to 30 MB on the card (Ronny, 11 December 2026): over LOG_MAX_BYTES it
-       becomes LOG.OLD and a new one starts, so at most twice that is kept */
-    (void)usb_storage_roll("LOG.TXT", "LOG.OLD", LOG_MAX_BYTES); /* it logs a failure */
-    if (usb_storage_append("LOG.TXT", &s_ring.data[start], first) == 0)
+    /* Into the PSRAM queue, which writes LOG.TXT only while the line is quiet (file_queue.h):
+       a write to the card here held the main loop and bytes of the line were lost (Ronny,
+       12 December 2026). LOG.TXT grew to 30 MB on the card (Ronny, 11 December 2026): over
+       LOG_MAX_BYTES it becomes LOG.OLD and a new one starts, so at most twice that is kept.
+       Lines in the queue are lost by a crash; those still in this ring are not. */
+    if (file_queue_add("LOG.TXT", "LOG.OLD", LOG_MAX_BYTES, &s_ring.data[start], first) == 0)
     {
-        ring_drop_written(first); /* on the stick: not written again if the second part fails */
-        if ((first < used) && (usb_storage_append("LOG.TXT", s_ring.data, used - first) == 0))
+        ring_drop_written(first);
+        if ((first < used) &&
+            (file_queue_add("LOG.TXT", "LOG.OLD", LOG_MAX_BYTES, s_ring.data, used - first) == 0))
         {
             ring_drop_written(used - first);
         }

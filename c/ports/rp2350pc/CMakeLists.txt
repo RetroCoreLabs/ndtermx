@@ -172,7 +172,7 @@ if(RP2350PC_DEBUG)
         add_library(fatfs STATIC "${RT_FATFS_BUILD}/ff.c" "${RT_FATFS_BUILD}/ffunicode.c")
         target_include_directories(fatfs PUBLIC "${RT_FATFS_BUILD}")
         target_compile_options(fatfs PRIVATE -w) # not our code (c-coding-standard 0)
-        target_sources(ndtermx_rp2350pc PRIVATE usb_storage.c screenshot.c usb_log_device.c)
+        target_sources(ndtermx_rp2350pc PRIVATE usb_storage.c file_queue.c screenshot.c usb_log_device.c)
         # usb_log_device.c: the log to the PC over USB-PGM1 before the board becomes the host.
         target_link_libraries(ndtermx_rp2350pc PRIVATE fatfs tinyusb_device pico_unique_id
             pico_bootrom)

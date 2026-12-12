@@ -60,12 +60,18 @@
 #define LOST_USB 0u /* no USB host in the USB serial build: no adapter */
 #endif
 #if RP2350PC_DEBUG && RP2350PC_USB_KEYBOARD
+#include "file_queue.h"
 #include "screenshot.h"
+#define QUEUE_USED    file_queue_used()
+#define QUEUE_DROPPED file_queue_dropped()
 #include "usb_log_device.h"
 #include "usb_storage.h"
 #include "bmp_image.h"
 #include "file_view.h"
 #include "kermit.h"
+#else
+#define QUEUE_USED    0u /* no files in this build: no queue */
+#define QUEUE_DROPPED 0u
 #endif
 
 /* The program's name in the status line and the menu: the same program as on the PC. */
@@ -666,6 +672,40 @@ static void *term_in_psram(int n, size_t *size)
     *size = step;
     return board_psram_base() + (step * (size_t)n);
 }
+
+#if RP2350PC_DEBUG && RP2350PC_USB_KEYBOARD
+/* The PSRAM after the two terminals (term_in_psram) holds the text for files (file_queue.h),
+   at most QUEUE_MAX. Without PSRAM there is no queue and the log text is dropped. */
+#define QUEUE_MAX (4u * 1024u * 1024u)
+#define QUIET_MS  250u /* the line counts as quiet after this long with no byte */
+
+static void make_file_queue(void)
+{
+    const size_t step = (rt_term_size() + 4095u) & ~(size_t)4095u; /* as term_in_psram */
+    const size_t bytes = board_psram()->bytes;
+    const size_t left = (bytes > (step * 2u)) ? (bytes - (step * 2u)) : 0u;
+    const size_t size = (left > QUEUE_MAX) ? QUEUE_MAX : left;
+
+    file_queue_init((size > 0u) ? (board_psram_base() + (step * 2u)) : NULL, size);
+    LOG(LOG_CAT_MAIN, LOG_INFO, "file queue: %u bytes in PSRAM", (unsigned)size);
+}
+
+/* Write queued file text only while the line is quiet: no byte has come for QUIET_MS. */
+static void file_queue_step(uint32_t now_ms)
+{
+    static uint32_t s_seen;
+    static uint32_t s_seen_ms;
+    RtConnStatus line;
+
+    session_status(&s_app.session, &line);
+    if ((uint32_t)line.received != s_seen)
+    {
+        s_seen = (uint32_t)line.received;
+        s_seen_ms = now_ms;
+    }
+    file_queue_poll(now_ms, (now_ms - s_seen_ms) >= QUIET_MS);
+}
+#endif
 
 /* The menu's VT100 and its 1-bit picture (text_layer_init_in). Without memory the menu is not
    drawn; the terminal still works. */
@@ -2519,6 +2559,9 @@ static bool start_program(const HdmiTiming *timing)
     s_app.menu.video_count = (int)HDMI_MODE_COUNT;
     s_app.menu.is_board = true;  /* no Quit, no Disconnect rows (Ronny, 9 December 2026) */
     make_menu_layer();
+#if RP2350PC_DEBUG && RP2350PC_USB_KEYBOARD
+    make_file_queue();
+#endif
     hello(timing);
     return true;
 }
@@ -2543,8 +2586,9 @@ static void log_status(const HdmiTiming *timing, uint32_t now_ms, uint32_t longe
         (unsigned long)(now_ms / 1000u), (unsigned)clock_get_hz(clk_sys),
         s_fits ? s_surface.width : 0, s_fits ? s_surface.height : 0,
         s_fits ? "on HDMI" : "does not fit", s_app.menu.open ? "open" : "closed");
-    LOG(LOG_CAT_MAIN, LOG_DEBUG, "loop: slowest pass %lu us, log dropped %u bytes",
-        (unsigned long)longest_pass_us, debug_log_dropped());
+    LOG(LOG_CAT_MAIN, LOG_DEBUG, "loop: slowest pass %lu us, log dropped %u bytes, queued %u "
+        "dropped %u", (unsigned long)longest_pass_us, debug_log_dropped(),
+        (unsigned)QUEUE_USED, (unsigned)QUEUE_DROPPED);
     /* lost: bytes a full receive ring threw away, USB adapter and UEXT (usb_serial.c,
        uart_line.c); counted before, never shown */
     LOG(LOG_CAT_LINE, LOG_DEBUG, "line: %s, %s, in %lu out %lu, lost usb %lu uext %lu",
@@ -2786,6 +2830,12 @@ int main(void)
             ran_ok = true;
             fault_running_ok(); /* 10 s without trouble */
         }
+#if RP2350PC_DEBUG && RP2350PC_USB_KEYBOARD
+        if (running)
+        {
+            file_queue_step(now_ms);
+        }
+#endif
         if (running && (s_app.test_picture != 0))
         {
             test_picture_draw((s_app.test_picture == 1) ? TEST_PICTURE_GRID
