@@ -106,6 +106,10 @@ typedef struct
     uint32_t plot_bps; /**< bytes a second; 0 = no plot running */
     uint64_t plot_start_ms;
     bool (*screenshot)(void *ctx, const char *path, char *error, size_t cap);
+    /** The MCP tool terminal_pckey: press a key of the PC (an SDL key name such as "P", "F1",
+        "Return") with "shift", "ctrl", "alt" joined by "+", through the window's own key
+        handler; out gets the key log line. Set by ndtermx, NULL otherwise. */
+    bool (*pc_key)(void *ctx, const char *key, const char *mods, char *out, size_t cap);
     void *screenshot_ctx;
 } App;
 

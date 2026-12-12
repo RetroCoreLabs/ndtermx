@@ -63,6 +63,10 @@ typedef struct
         starting one). */
     bool (*receive_tap)(void *ctx, const uint8_t *data, size_t length);
     void *receive_tap_ctx; /**< given to receive_tap */
+    /** The bytes typed keys sent since the program last set typed_count to 0 (the key log of
+        ndtermx --keylog and MCP terminal_pckey); the first sizeof typed are kept. */
+    uint8_t typed[64];
+    size_t typed_count;
 } Session;
 
 /**

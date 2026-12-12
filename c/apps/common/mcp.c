@@ -89,6 +89,12 @@ static const McpTool k_tools[] = {
     {"terminal_build",
      "Which build of ndterm this server is: version, commit and build date.",
      {{NULL}}},
+    {"terminal_pckey",
+     "Press a key of the PC keyboard as if typed in the window (ndtermx only), and get back the key "
+     "log line: the key, the Shift/Ctrl/Alt held, the program's key and the bytes sent to the "
+     "host. Use it to check what a PC key such as Alt+P sends.",
+     {{"key", "string", true, "SDL key name: P, F1, Return, Escape, Up, Keypad 5 ..."},
+      {"mods", "string", false, "shift, ctrl, alt joined by +, e.g. alt or shift+alt"}}},
     {"terminal_screenshot",
      "Write what the program's window shows (text screen, graphics, status bar) to a PNG file. "
      "Only a program with a window (ndtermx) has one.",
@@ -334,6 +340,30 @@ static bool arg_text(JsonValue arguments, const char *name, char *out, size_t ca
     JsonValue value;
 
     return json_member(arguments, name, &value) && (json_string(value, out, cap) >= 0);
+}
+
+/* terminal_pckey: the program presses a PC key through its own key handler (App.pc_key). */
+static bool tool_pckey(App *app, JsonValue arguments, Writer *w)
+{
+    char key[64] = "";
+    char mods[64] = "";
+    char line[256] = "";
+
+    if (!arg_text(arguments, "key", key, sizeof key))
+    {
+        writer_text(w, "key is missing");
+        return false;
+    }
+    (void)arg_text(arguments, "mods", mods, sizeof mods); /* missing: no Shift/Ctrl/Alt */
+    if (app->pc_key == NULL)
+    {
+        writer_text(w, "this program has no window keyboard to press");
+        return false;
+    }
+    const bool ok = app->pc_key(app->screenshot_ctx, key, mods, line, sizeof line);
+
+    writer_text(w, line);
+    return ok;
 }
 
 /* terminal_screenshot: the program writes its window's picture (App.screenshot). */
@@ -857,6 +887,10 @@ static int call_tool(App *app, const char *id, JsonValue params, uint64_t now_ms
     else if (strcmp(name, "terminal_sendkey") == 0)
     {
         ok = tool_sendkey(app, arguments, &w);
+    }
+    else if (strcmp(name, "terminal_pckey") == 0)
+    {
+        ok = tool_pckey(app, arguments, &w);
     }
     else if (strcmp(name, "terminal_screenshot") == 0)
     {

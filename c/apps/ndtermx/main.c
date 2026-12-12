@@ -92,6 +92,10 @@ typedef struct
     bool graphics_any;                                             /* some dot is lit */
     /* The mouse pointer is the light pen: a crosshair while the pen waits for its hit (the board
        itself draws no cross-hair then, 1EB1; the real pen was seen on the glass). */
+    /* --keylog: every key from the PC and the bytes it sent; the last line also for MCP
+       terminal_pckey (Ronny, 12 December 2026: Alt+P did not give SKRIV) */
+    FILE *keylog;
+    char key_line[256];
     SDL_Texture *tek_texture; /* the VT100's Tektronix 4014 picture (CSI ? 38 h) */
     RtSurface tek_surface;
     /* After ESC ETX the picture stays shown until the next key or click, as xterm keeps its
@@ -684,6 +688,36 @@ static void unlight_keys(Window *w, const SDL_KeyboardEvent *key)
     w->keyboard_dirty = true;
 }
 
+/* One line of the key log: the PC key (or "text" and its characters), the Shift/Ctrl/Alt/GUI
+   held, the program's key number and the bytes the key sent to the host. Kept in key_line and
+   written to the --keylog file. */
+static void note_key(Window *w, const char *name, unsigned sdl_mods, int host)
+{
+    const Session *const session = &w->app.session;
+    int used = snprintf(w->key_line, sizeof w->key_line, "%s%s%s%s%s host %d sent", name,
+                        ((sdl_mods & KMOD_SHIFT) != 0u) ? " +shift" : "",
+                        ((sdl_mods & KMOD_CTRL) != 0u) ? " +ctrl" : "",
+                        ((sdl_mods & KMOD_ALT) != 0u) ? " +alt" : "",
+                        ((sdl_mods & KMOD_GUI) != 0u) ? " +gui" : "", host);
+
+    for (size_t i = 0u; (i < session->typed_count) && (used > 0) &&
+                        ((size_t)used < (sizeof w->key_line - 4u));
+         i++)
+    {
+        used += snprintf(&w->key_line[used], sizeof w->key_line - (size_t)used, " %02X",
+                         session->typed[i]);
+    }
+    if (session->typed_count == 0u)
+    {
+        (void)snprintf(&w->key_line[used], sizeof w->key_line - (size_t)used, " nothing");
+    }
+    if (w->keylog != NULL)
+    {
+        (void)fprintf(w->keylog, "%s\n", w->key_line);
+        (void)fflush(w->keylog); /* read while the program runs */
+    }
+}
+
 static void key_down(Window *w, const SDL_KeyboardEvent *key)
 {
     if (key->repeat == 0)
@@ -718,7 +752,9 @@ static void key_down(Window *w, const SDL_KeyboardEvent *key)
         w->swallow_text = true;
         return;
     }
+    w->app.session.typed_count = 0u;
     w->swallow_text = app_event(&w->app, &event);
+    note_key(w, SDL_GetScancodeName(key->keysym.scancode), key->keysym.mod, host);
 }
 
 /* The next character of UTF-8 from SDL, which is valid; 0 at the end. */
@@ -786,8 +822,15 @@ static void handle(Window *w, const SDL_Event *event)
         unlight_keys(w, &event->key);
         break;
     case SDL_TEXTINPUT:
+    {
+        char name[40];
+
+        w->app.session.typed_count = 0u;
         text_input(w, event->text.text);
+        (void)snprintf(name, sizeof name, "text \"%.16s\"", event->text.text);
+        note_key(w, name, 0u, 0);
         break;
+    }
     case SDL_MOUSEBUTTONDOWN:
     case SDL_MOUSEBUTTONUP:
         if ((event->type == SDL_MOUSEBUTTONDOWN) && w->tek_kept)
@@ -1326,6 +1369,55 @@ static bool screenshot(void *ctx, const char *path, char *error, size_t cap)
     return ok;
 }
 
+/* MCP terminal_pckey: the key goes through the same handler as an SDL key event (handle), key
+   down then key up; a key that types a character without Ctrl or Alt also gets its text event,
+   as SDL would send it. out gets the key log line of the key down, or of its text. */
+static bool pc_key(void *ctx, const char *key, const char *mods, char *out, size_t cap)
+{
+    Window *const w = ctx;
+    const SDL_Scancode code = SDL_GetScancodeFromName(key);
+    SDL_Event e;
+    unsigned mod = 0u;
+
+    if (code == SDL_SCANCODE_UNKNOWN)
+    {
+        (void)snprintf(out, cap, "no such SDL key name: %s", key);
+        return false;
+    }
+    mod |= (strstr(mods, "shift") != NULL) ? (unsigned)KMOD_LSHIFT : 0u;
+    mod |= (strstr(mods, "ctrl") != NULL) ? (unsigned)KMOD_LCTRL : 0u;
+    mod |= (strstr(mods, "alt") != NULL) ? (unsigned)KMOD_LALT : 0u;
+    memset(&e, 0, sizeof e);
+    e.type = SDL_KEYDOWN;
+    e.key.state = SDL_PRESSED;
+    e.key.keysym.scancode = code;
+    e.key.keysym.sym = SDL_GetKeyFromScancode(code);
+    e.key.keysym.mod = (Uint16)mod;
+    handle(w, &e);
+    (void)snprintf(out, cap, "%s", w->key_line);
+    char down[sizeof w->key_line];
+
+    (void)snprintf(down, sizeof down, "%s", w->key_line);
+    const SDL_Keycode sym = e.key.keysym.sym;
+
+    if (((mod & (unsigned)(KMOD_CTRL | KMOD_ALT)) == 0u) && (sym >= 0x20) && (sym < 0x7F) &&
+        !w->swallow_text)
+    {
+        SDL_Event t;
+        const bool shift = (mod & (unsigned)KMOD_SHIFT) != 0u;
+
+        memset(&t, 0, sizeof t);
+        t.type = SDL_TEXTINPUT;
+        t.text.text[0] = (char)((shift && (sym >= 'a') && (sym <= 'z')) ? (sym - 32) : sym);
+        handle(w, &t);
+        (void)snprintf(out, cap, "%s; %s", down, w->key_line);
+    }
+    e.type = SDL_KEYUP;
+    e.key.state = SDL_RELEASED;
+    handle(w, &e);
+    return true;
+}
+
 static bool run(Window *w)
 {
     bool ok = true;
@@ -1374,6 +1466,16 @@ int main(int argc, char **argv)
     app_set_ask(&w.app, ask_user, &w); /* before app_start: it may connect */
     w.app.screenshot = screenshot; /* MCP terminal_screenshot */
     w.app.screenshot_ctx = &w;
+    w.app.pc_key = pc_key; /* MCP terminal_pckey */
+    if (options.keylog != NULL)
+    {
+        w.keylog = fopen(options.keylog, "w");
+        if (w.keylog == NULL)
+        {
+            (void)fprintf(stderr, "%s: --keylog: %s can not be written\n", PROGRAM, options.keylog);
+            return 1;
+        }
+    }
     /* The window first, then the connection: opening it takes long under WSLg, and a host
        that asks at once (vttest sends ESC [ 0 c first) gets the answer only when bytes are
        read; late, its terminal echoes it as ^[[?1;2c (Ronny, 10 December 2026). */
@@ -1417,6 +1519,10 @@ int main(int argc, char **argv)
         (void)fprintf(stderr, "%s: SDL failed: %s\n", PROGRAM, SDL_GetError());
     }
     close_window(&w);
+    if (w.keylog != NULL)
+    {
+        (void)fclose(w.keylog); /* written line by line already */
+    }
     app_stop(&w.app);
     return ok ? 0 : 1;
 }

@@ -64,6 +64,11 @@ static int take_value(AppOptions *options, const char *flag, const char *value, 
         options->feed = value; /* read by app_start */
         return 0;
     }
+    if (strcmp(flag, "--keylog") == 0)
+    {
+        options->keylog = value; /* written by ndtermx */
+        return 0;
+    }
     if (strcmp(flag, "--shot") == 0)
     {
         options->shot = value; /* written by ndtermx */
@@ -209,7 +214,8 @@ int options_parse(int argc, char *const argv[], AppOptions *options, char *error
         if ((strcmp(word, "-m") == 0) || (strcmp(word, "-l") == 0) || (strcmp(word, "-p") == 0) ||
             (strcmp(word, "--mcp") == 0) || (strcmp(word, "--font") == 0) ||
             (strcmp(word, "--feed") == 0) || (strcmp(word, "--shot") == 0) ||
-            (strcmp(word, "--plot") == 0) || (strcmp(word, "--baud") == 0))
+            (strcmp(word, "--plot") == 0) || (strcmp(word, "--baud") == 0) ||
+            (strcmp(word, "--keylog") == 0))
         {
             if ((i + 1) >= argc)
             {
@@ -346,7 +352,7 @@ const char *options_usage(void)
 {
     return "[-m tdv2200|vt100] [-l LANGUAGE] [--telnet|--ssh|--serial] [-p PORT] "
            "[--font rom|truetype|FILE.ttf] [--mcp PORT] [--feed FILE] [--plot FILE.plt [--baud N]] "
-           "[--shot FILE.ppm] "
+           "[--shot FILE.ppm] [--keylog FILE] "
            "[ADDRESS [PORT] | --exec [PROGRAM ARGUMENTS]]";
 }
 

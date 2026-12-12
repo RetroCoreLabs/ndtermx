@@ -54,6 +54,8 @@ typedef struct
     const char *plot;      /**< --plot FILE: a Tektronix plot file, shown in graphics, or NULL */
     long plot_baud;        /**< --baud N with --plot: fed at that line speed; 0 = all at once */
     const char *shot;      /**< --shot FILE.ppm: ndtermx writes one picture and ends, or NULL */
+    const char *keylog;    /**< --keylog FILE: ndtermx writes each key from the PC and the bytes
+                                it sent there, or NULL */
     int mcp_port;          /**< --mcp PORT: the MCP server listens on 127.0.0.1:PORT; 0: none */
 } AppOptions;
 

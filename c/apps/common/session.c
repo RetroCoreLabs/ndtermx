@@ -33,6 +33,10 @@ static void send_bytes(Session *session, const uint8_t *data, size_t length)
  * function to enable echo to test"). The terminal's own answers (on_send) are not echoed. */
 static void send_typed(Session *session, const uint8_t *data, size_t length)
 {
+    for (size_t i = 0u; (i < length) && (session->typed_count < sizeof session->typed); i++)
+    {
+        session->typed[session->typed_count++] = data[i]; /* the key log */
+    }
     send_bytes(session, data, length);
     if (session->settings.echo && (session->term != NULL) && (length > 0u))
     {
