@@ -49,11 +49,15 @@
 #include "icons.h"
 #include "test_picture.h"
 #include "text_layer.h"
+#include "uart_line.h"
 #include "version.h"
 #if RP2350PC_USB_KEYBOARD
 #include "usb_keyboard.h"
 #include "usb_devices.h"
 #include "usb_serial.h"
+#define LOST_USB usb_serial_lost()
+#else
+#define LOST_USB 0u /* no USB host in the USB serial build: no adapter */
 #endif
 #if RP2350PC_DEBUG && RP2350PC_USB_KEYBOARD
 #include "screenshot.h"
@@ -2541,8 +2545,11 @@ static void log_status(const HdmiTiming *timing, uint32_t now_ms, uint32_t longe
         s_fits ? "on HDMI" : "does not fit", s_app.menu.open ? "open" : "closed");
     LOG(LOG_CAT_MAIN, LOG_DEBUG, "loop: slowest pass %lu us, log dropped %u bytes",
         (unsigned long)longest_pass_us, debug_log_dropped());
-    LOG(LOG_CAT_LINE, LOG_DEBUG, "line: %s, %s, in %lu out %lu", line.text,
-        line.open ? "open" : "closed", (unsigned long)line.received, (unsigned long)line.sent);
+    /* lost: bytes a full receive ring threw away, USB adapter and UEXT (usb_serial.c,
+       uart_line.c); counted before, never shown */
+    LOG(LOG_CAT_LINE, LOG_DEBUG, "line: %s, %s, in %lu out %lu, lost usb %lu uext %lu",
+        line.text, line.open ? "open" : "closed", (unsigned long)line.received,
+        (unsigned long)line.sent, (unsigned long)LOST_USB, (unsigned long)uart_line_lost());
     LOG(LOG_CAT_HDMI, LOG_DEBUG,
         "hdmi: %dx%d, %u frames/s (x1000), irqs %lu late %lu out of step %lu short %lu, "
         "WOF %u, hot plug %d",
@@ -2754,6 +2761,8 @@ int main(void)
         {
             usb_keyboard_poll();
         }
+        /* USB runs while the card is busy too, so the serial adapter is read (board_sd.c) */
+        board_sd_set_waiting((usb == USB_HOST) ? usb_keyboard_poll : NULL);
 #if RP2350PC_DEBUG
         /* in both USB modes: the microSD card needs no USB, and a screenshot goes to the card
            when there is no stick (the stick part does nothing until a stick has come) */

@@ -63,6 +63,12 @@ uint32_t board_sd_blocks(void);
 int board_sd_read(uint32_t block, uint8_t out[512]);
 
 /**
+ * @brief What runs while the card is busy, so that USB is not held up by a card write.
+ * @param waiting Called between the tries of a wait; it must not use the card. NULL: nothing.
+ */
+void board_sd_set_waiting(void (*waiting)(void));
+
+/**
  * @brief Write one 512-byte block and wait until the card has finished it.
  * @param block Block number from 0.
  * @param data  512 bytes.

@@ -308,7 +308,18 @@ static uint32_t address_of(uint32_t block)
     return s_card.high_capacity ? block : (block * 512u);
 }
 
-/* Wait for a byte other than FFh (a token) or for FFh (not busy), up to WAIT_MS. */
+/* Run while the card is busy (board_sd_set_waiting); NULL: nothing. */
+static void (*s_waiting)(void);
+
+void board_sd_set_waiting(void (*waiting)(void))
+{
+    s_waiting = waiting;
+}
+
+/* Wait for a byte other than FFh (a token) or for FFh (not busy), up to WAIT_MS. The waiting
+   hook runs between the tries: a write to the card kept the main loop for about 37 ms every
+   2 s (the log flush, measured 12 December 2026), and in that time USB was not run, so the
+   serial adapter was not read and its own buffer ran over (Ronny, the same day). */
 static uint8_t wait_for(bool want_ff)
 {
     const absolute_time_t until = make_timeout_time_ms(WAIT_MS);
@@ -316,6 +327,10 @@ static uint8_t wait_for(bool want_ff)
 
     while (((in == 0xFFu) != want_ff) && !time_reached(until))
     {
+        if (s_waiting != NULL)
+        {
+            s_waiting();
+        }
         in = xfer(0xFFu);
     }
     watchdog_update(); /* a slow card is not a hang */

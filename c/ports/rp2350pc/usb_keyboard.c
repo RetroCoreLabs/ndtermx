@@ -546,7 +546,17 @@ void usb_keyboard_start(UsbKeyboardHandler handler, void *context)
 
 void usb_keyboard_poll(void)
 {
+    /* also called while the SD card is busy (board_sd_set_waiting); a card write started from
+       inside TinyUSB must not run TinyUSB again inside itself */
+    static bool s_running;
+
+    if (s_running)
+    {
+        return;
+    }
+    s_running = true;
     tuh_task();
+    s_running = false;
 }
 
 int usb_keyboard_count(void)
