@@ -1213,6 +1213,19 @@ static void line_page(Menu *menu)
     go(menu, MENU_PAGE_LINE, selected);
 }
 
+/* Connect the line of the open page with the speed and frame shown; the connection is kept as
+   the last one (app.c connect_line), so the board starts with it next time. */
+static MenuAction line_connect(Menu *menu)
+{
+    if ((menu->slot < 0) || (menu->slot >= menu->line_count))
+    {
+        return MENU_NONE; /* the adapter went while its page was open */
+    }
+    (void)snprintf(menu->line, sizeof menu->line, "serial:%s,%d,%s", menu->line_names[menu->slot],
+                   k_speeds[menu->line_speed], k_frames[menu->line_frame]);
+    return MENU_CONNECT;
+}
+
 /* Return on the Line page opens the line's own page (Ronny, 9 December 2026: sub menus for
    Speed and Frame); there Connect uses it with the speed and frame shown (MENU_CONNECT, as a
    typed address), and Speed and Frame step to the next value. */
@@ -1236,13 +1249,7 @@ static MenuAction take_line(Menu *menu)
         go(menu, MENU_PAGE_LINE_FRAME, menu->line_frame);
         return MENU_NONE;
     }
-    if ((menu->slot < 0) || (menu->slot >= menu->line_count))
-    {
-        return MENU_NONE; /* the adapter went while its page was open */
-    }
-    (void)snprintf(menu->line, sizeof menu->line, "serial:%s,%d,%s", menu->line_names[menu->slot],
-                   k_speeds[menu->line_speed], k_frames[menu->line_frame]);
-    return MENU_CONNECT;
+    return line_connect(menu);
 }
 
 /* Return on the first page. */
@@ -1887,9 +1894,11 @@ static MenuAction take(Menu *menu)
     case MENU_PAGE_LINE_SET:
         return take_line(menu);
     case MENU_PAGE_LINE_SPEED:
+        /* the speed picked is used and kept at once (Ronny, 12 December 2026: "i cant set the
+           speed to 9600 and let it stay"; before, only the Connect row used it, and Esc lost it) */
         menu->line_speed = menu->selected;
         go(menu, MENU_PAGE_LINE_SET, 1); /* back on the Speed row */
-        return MENU_NONE;
+        return line_connect(menu);
     case MENU_PAGE_COMMAND:
         /* run it and stay: its answers come into the log lines shown above the line */
         (void)snprintf(menu->command, sizeof menu->command, "%s", menu->line);
@@ -1903,9 +1912,9 @@ static MenuAction take(Menu *menu)
         go_main(menu, ITEM_PCKEYBOARD);
         return MENU_SET_PCKEYBOARD;
     case MENU_PAGE_LINE_FRAME:
-        menu->line_frame = menu->selected;
+        menu->line_frame = menu->selected; /* used and kept at once, as the speed */
         go(menu, MENU_PAGE_LINE_SET, 2);
-        return MENU_NONE;
+        return line_connect(menu);
     case MENU_PAGE_VIDEO:
         menu->slot = menu->selected;
         menu->open = false; /* the board saves it and restarts */
