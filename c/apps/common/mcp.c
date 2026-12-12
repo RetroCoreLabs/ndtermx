@@ -90,8 +90,8 @@ static const McpTool k_tools[] = {
      "Which build of ndterm this server is: version, commit and build date.",
      {{NULL}}},
     {"terminal_pckey",
-     "Press a key of the PC keyboard as if typed in the window (ndtermx only), and get back the key "
-     "log line: the key, the Shift/Ctrl/Alt held, the program's key and the bytes sent to the "
+     "Press a key of the PC keyboard as if typed in the window (ndtermx only), and get back "
+     "the key log line: the key, the Shift/Ctrl/Alt held, the program's key and the bytes sent to the "
      "host. Use it to check what a PC key such as Alt+P sends.",
      {{"key", "string", true, "SDL key name: P, F1, Return, Escape, Up, Keypad 5 ..."},
       {"mods", "string", false, "shift, ctrl, alt joined by +, e.g. alt or shift+alt"}}},
