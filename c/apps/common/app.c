@@ -783,6 +783,65 @@ static void keep_push_loads(App *app)
     save_settings(app);
 }
 
+/* The session's receive tap in OPCOM mode: the bytes are the engine's. */
+static bool opcom_tap(void *ctx, const uint8_t *data, size_t length)
+{
+    App *const app = ctx;
+
+    opcom_feed(&app->opcom, data, length);
+    return true;
+}
+
+/* The engine's send callback: the bytes go out as they are. */
+static void opcom_send(void *ctx, const uint8_t *data, size_t length)
+{
+    App *const app = ctx;
+
+    session_send(&app->session, data, length);
+}
+
+/* Put the tap in place just before the pump. Done on each tick, not once, because the board sets
+   its own Kermit tap on each pass (ports/rp2350pc/main.c); that one is kept and put back when
+   OPCOM mode ends. */
+static void opcom_hook(App *app)
+{
+    if (app->opcom_on && (app->session.receive_tap != opcom_tap))
+    {
+        app->opcom_saved_tap = app->session.receive_tap;
+        app->opcom_saved_ctx = app->session.receive_tap_ctx;
+        app->session.receive_tap = opcom_tap;
+        app->session.receive_tap_ctx = app;
+    }
+}
+
+void app_opcom(App *app, bool on)
+{
+    if (app == NULL)
+    {
+        return;
+    }
+    if (on && !app->opcom_on)
+    {
+        (void)opcom_init(&app->opcom, opcom_send, app);
+        opcom_tick(&app->opcom, app->now_ms);
+        app->opcom_on = true;
+        opcom_hook(app);
+    }
+    else if (!on && app->opcom_on)
+    {
+        app->opcom_on = false;
+        if (app->session.receive_tap == opcom_tap)
+        {
+            app->session.receive_tap = app->opcom_saved_tap;
+            app->session.receive_tap_ctx = app->opcom_saved_ctx;
+        }
+    }
+    else
+    {
+        /* already as asked */
+    }
+}
+
 static int saver_pick(App *app);
 
 void app_tick(App *app, uint64_t now_ms)
@@ -794,7 +853,17 @@ void app_tick(App *app, uint64_t now_ms)
         return;
     }
     app->now_ms = now_ms;
+    opcom_hook(app);
     (void)session_pump(&app->session); /* a lost connection shows on the status line */
+    if (app->opcom_on)
+    {
+        opcom_tick(&app->opcom, now_ms);
+        if (app->opcom.log_serial != app->opcom_serial)
+        {
+            app->opcom_serial = app->opcom.log_serial;
+            app->menu_changed = true; /* new answers for the menu to show */
+        }
+    }
     keep_push_loads(app);
     data_log_flush(app, now_ms, false);
     plot_poll(app);                    /* --plot --baud: what the line has brought by now */

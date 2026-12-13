@@ -24,6 +24,7 @@
 
 #include "keys_in.h"
 #include "menu.h"
+#include "opcom.h"
 #include "options.h"
 #include "saver.h"
 
@@ -111,6 +112,14 @@ typedef struct
         handler; out gets the key log line. Set by ndtermx, NULL otherwise. */
     bool (*pc_key)(void *ctx, const char *key, const char *mods, char *out, size_t cap);
     void *screenshot_ctx;
+    /* OPCOM mode (app_opcom): received bytes go to the engine, not to the terminal. */
+    Opcom opcom;
+    bool opcom_on;
+    uint32_t opcom_serial; /**< opcom.log_serial when the menu was last told to draw */
+    bool (*opcom_saved_tap)(void *ctx, const uint8_t *data, size_t length); /**< the tap there
+                                                                                 before, put back
+                                                                                 when it ends */
+    void *opcom_saved_ctx;
 } App;
 
 /**
@@ -257,6 +266,15 @@ void app_pen_test(App *app, bool on);
  * @param on  Start (true) or stop.
  */
 void app_saver(App *app, bool on);
+
+/**
+ * @brief Start or stop OPCOM mode: while on, every received byte goes to the OPCOM engine
+ *        (app->opcom, opcom.h) and not to the terminal, and the engine sends on the line.
+ *        Starting gives an idle engine with an empty queue and log.
+ * @param app The program.
+ * @param on  Start (true) or stop.
+ */
+void app_opcom(App *app, bool on);
 
 /**
  * @brief Tell the app the user did something that is not a key (a mouse move or click), so the
