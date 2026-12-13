@@ -273,6 +273,15 @@ void rt_keys_set_windows_key(bool on);
 int rt_keys_find_alt(int host, bool shift);
 
 /**
+ * @brief Find the key that CTRL and a key of the host stand for, when that is another key than the
+ *        host key alone presses: Ctrl+Tab is F47 (tabRule of spec/tdv2200/pc-keymap.json, Ronny,
+ *        2026-12-11). The key is pressed without the 4580's CTRL, which has no code for F47.
+ * @param host RT_HOST_ code.
+ * @return The key, or RT_KEYS_E_UNKNOWN: CTRL passes through to the key of rt_keys_find_host.
+ */
+int rt_keys_find_ctrl(int host);
+
+/**
  * @brief Get the short code of a layout: no dk sv de us fr sds fao en ch fi is.
  * @param language Layout.
  * @return The code, or NULL for a layout that does not exist.

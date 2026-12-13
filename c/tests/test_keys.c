@@ -29,11 +29,12 @@
  *       F9, F11 and F12 send nothing, as their keys have no plain code. Listed on 9 December
  *       2026 by PC key: Tab, PageUp, PageDown, End, PrtSc, Insert, F9-F12. Both sides use
  *       the PC map of spec/tdv2200/pc-keymap.json (c/tools/gen-pc-keymap.mjs).
+ *    2  Ctrl+Shift+Tab with the mode off, which is F47 with SHIFT: the same reason as the 30.
  * DIFFER_GRID, TDV keys with the mode off, without CTRL: G9 MERK 0E, F3 1B, F7 3D (want_grid).
  * DIFFER_PRESS, the virtual keyboard: D54 sends 20 (TypeScript its label), and a character
  *   without a 7-bit code is one byte.
  */
-#define DIFFER_TDV   (96 + 30)
+#define DIFFER_TDV   (96 + 30 + 2)
 #define DIFFER_VT    0
 #define DIFFER_GRID  (4 + 4 + 4)
 #define DIFFER_PRESS 76
@@ -259,6 +260,11 @@ static Want want_tdv_host(int vk, int mods, int modes)
     const bool alt = (mods & 4) != 0;
     const char *grid = alt ? alt_target(vk, (mods & 1) != 0) : vk_grid(vk);
 
+    if ((vk == 9) && ((mods & ~1) == 2))
+    {
+        /* Ctrl+Tab is F47 without the 4580's Ctrl (tabRule of spec/tdv2200/pc-keymap.json) */
+        return want_grid(grid_case("F47"), (mods & 1) | (((modes & 1) != 0) ? 8 : 0));
+    }
     if (((mods == 4) || (mods == 5)) && (grid != NULL))
     {
         return want_grid(grid_case(grid), (mods & 1) | 8);
@@ -273,7 +279,7 @@ static Want want_tdv_host(int vk, int mods, int modes)
     }
     if (alt || (grid == NULL))
     {
-        return (vk == 8) ? want_code("08") : want_error(RT_KEYS_E_UNKNOWN);
+        return want_error(RT_KEYS_E_UNKNOWN);
     }
     const GridCase *row = grid_case(grid);
     const bool mode_on = (modes & 1) != 0;

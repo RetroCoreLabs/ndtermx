@@ -629,6 +629,55 @@ static int host_of(const char *name)
     return -1;
 }
 
+/* The bytes of a PC key that is pressed, in both set-up states, against the bytes the spec's
+   keys.json measured for the 4580 key it stands for: the owner's decisions of 2026-12-11 (Tab,
+   Ctrl+Tab, Backspace, Left). The map's own cases only compare which key is pressed. */
+static int check_pc_bytes(void)
+{
+    static const struct
+    {
+        const char *id;
+        int host;
+        unsigned mods;
+        bool extended;
+        const char *want;
+    } k_cases[] = {
+        {"Tab/A", RT_HOST_TAB, 0u, false, "09"}, /* A49 */
+        {"Tab/B", RT_HOST_TAB, 0u, true, "1B 5B 34 30 5F"},
+        {"Shift+Tab/B", RT_HOST_TAB, RT_MOD_SHIFT, true, "1B 5B 34 31 5F"},
+        {"Ctrl+Tab/A", RT_HOST_TAB, RT_MOD_CTRL, false, "09"}, /* F47 */
+        {"Ctrl+Tab/B", RT_HOST_TAB, RT_MOD_CTRL, true, "1B 5B 31 36 5F"},
+        {"Ctrl+Shift+Tab/B", RT_HOST_TAB, (unsigned)RT_MOD_CTRL | (unsigned)RT_MOD_SHIFT, true,
+         "1B 5B 31 37 5F"},
+        {"Back/A", RT_HOST_BACKSPACE, 0u, false, "7F"}, /* E14 */
+        {"Back/B", RT_HOST_BACKSPACE, 0u, true, "7F"},
+        {"Left/A", RT_HOST_LEFT, 0u, false, "08"}, /* B47 */
+        {"Left/B", RT_HOST_LEFT, 0u, true, "08"},
+    };
+    const int count = (int)(sizeof k_cases / sizeof k_cases[0]);
+    int failed = 0;
+
+    for (int i = 0; i < count; i++)
+    {
+        uint8_t bytes[64];
+        char got[HEX_MAX];
+        const RtKeyModes modes = {.extended = k_cases[i].extended, .language = RT_LANG_NORWEGIAN};
+        const RtKeyPress press =
+            rt_keys_tdv_host(k_cases[i].host, k_cases[i].mods, &modes, bytes, sizeof bytes);
+
+        hex_of_bytes(bytes, (press.bytes > 0) ? (size_t)press.bytes : 0u, got, sizeof got);
+        if (strcmp(got, k_cases[i].want) != 0)
+        {
+            printf("FAIL PC key %s: sent \"%s\", must be \"%s\"\n", k_cases[i].id, got,
+                   k_cases[i].want);
+            failed++;
+        }
+    }
+    printf("%-20s %5d run, %5d passed, %5d failed\n", "PC key bytes", count, count - failed,
+           failed);
+    return failed;
+}
+
 static void run_pc_case(FileCount *count, JsonValue k)
 {
     char pc_key[48];
@@ -734,6 +783,7 @@ int main(void)
                files[i].run - files[i].failed, files[i].failed);
         failed += files[i].failed;
     }
+    failed += check_pc_bytes();
     for (size_t i = 0u; i < (sizeof s_differs / sizeof s_differs[0]); i++)
     {
         printf("differs on purpose: %s %s\n", s_differs[i].id,

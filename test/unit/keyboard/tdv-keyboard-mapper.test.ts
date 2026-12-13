@@ -113,13 +113,14 @@ describe('TDVKeyboardMapper', () => {
     });
   });
 
-  // --- Backspace fallback ---
+  // --- Backspace: E14, spec/tdv2200/pc-keymap.json (2026-12-11) ---
 
   describe('Backspace', () => {
-    it('should map VK_BACK (8) to BS', () => {
+    it('should map VK_BACK (8) to DEL (E14), and Left (37) to 08 (B47)', () => {
       const mapper = createMapper();
       const seq = mapper.mapKey(8, KeyModifiers.None, TerminalModes.None);
-      expect(seq).toBe('\x08');
+      expect(seq).toBe('\x7f');
+      expect(mapper.mapKey(37, KeyModifiers.None, TerminalModes.None)).toBe('\x08');
     });
   });
 
@@ -166,10 +167,13 @@ describe('TDVKeyboardMapper', () => {
       expect(seq).toBe('\x1B[28_'); // D47 ROLLUP normal
     });
 
-    it('should map Tab (VK 9) to TAB', () => {
+    it('should map Tab (VK 9) to tab right, and Ctrl+Tab to TAB', () => {
       const mapper = createMapper();
       const seq = mapper.mapKey(9, KeyModifiers.None, TerminalModes.None);
-      expect(seq).toBe('\x1B[16_'); // F47 TAB normal
+      expect(seq).toBe('\x1B[40_'); // A49 tab right
+      expect(mapper.mapKey(9, KeyModifiers.Ctrl, TerminalModes.None)).toBe('\x1B[16_'); // F47
+      expect(mapper.mapKey(9, KeyModifiers.Ctrl | KeyModifiers.Shift, TerminalModes.None))
+        .toBe('\x1B[17_'); // F47 with Shift
     });
   });
 });

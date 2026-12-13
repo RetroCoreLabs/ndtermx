@@ -215,6 +215,18 @@ int rt_keys_find_host(int host)
     return RT_KEYS_E_UNKNOWN;
 }
 
+int rt_keys_find_ctrl(int host)
+{
+    for (size_t i = 0; i < g_rt_pc_ctrl_key_count; i++)
+    {
+        if (g_rt_pc_ctrl_keys[i].host == host)
+        {
+            return rt_keys_find_grid(g_rt_pc_ctrl_keys[i].grid);
+        }
+    }
+    return RT_KEYS_E_UNKNOWN;
+}
+
 int rt_keys_find_alt(int host, bool shift)
 {
     int push = 0;

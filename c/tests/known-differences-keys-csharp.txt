@@ -25,6 +25,7 @@ alt:83  Alt key of spec/tdv2200/pc-keymap.json (nd-120's Alt keys); the C# has i
 alt:86  Alt key of spec/tdv2200/pc-keymap.json (nd-120's Alt keys); the C# has its DefaultAltMappings
 alt:87  Alt key of spec/tdv2200/pc-keymap.json (nd-120's Alt keys); the C# has its DefaultAltMappings
 alt:88  Alt key of spec/tdv2200/pc-keymap.json (nd-120's Alt keys); the C# has its DefaultAltMappings
+vk:9    PC Tab is A49 tab right, spec/tdv2200/pc-keymap.json tabRule (2026-12-11); the recorded C# has F47
 vk:112  F1-F8 press P1-P8 (G1-G8), spec/tdv2200/pc-keymap.json; the C# gives the TDV F keys
 vk:113  F1-F8 press P1-P8 (G1-G8), spec/tdv2200/pc-keymap.json; the C# gives the TDV F keys
 vk:114  F1-F8 press P1-P8 (G1-G8), spec/tdv2200/pc-keymap.json; the C# gives the TDV F keys

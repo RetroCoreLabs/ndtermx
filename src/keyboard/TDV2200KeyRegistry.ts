@@ -7,7 +7,7 @@
  */
 
 /** Key color on the physical ND-246 keyboard */
-import { PC_ALT_KEYS, PC_KEYS } from './PcKeymap';
+import { PC_ALT_KEYS, PC_CTRL_KEYS, PC_KEYS } from './PcKeymap';
 
 export const enum TDVKeyColor {
   White = 0,
@@ -647,6 +647,14 @@ export class TDV2200KeyRegistry {
 
   static getGridForVK(vkCode: number): string | null {
     return _vkToGrid.get(vkCode) ?? null;
+  }
+
+  /**
+   * The key Ctrl and a PC key stand for, when it is another key than the PC key alone presses
+   * (Ctrl+Tab is F47); null when Ctrl passes through. As rt_keys_find_ctrl in c/src/keys.c.
+   */
+  static getCtrlTarget(vkCode: number): string | null {
+    return PC_CTRL_KEYS.find(([vk]) => vk === vkCode)?.[1] ?? null;
   }
 
   static getGridForName(name: string): string | null {

@@ -1,10 +1,10 @@
 {
   "spec": "TDV 2200/9 S terminal",
   "file": "pc-keymap",
-  "specVersion": "1.0.0",
-  "generatedOn": "2026-12-09",
+  "specVersion": "1.1.0",
+  "generatedOn": "2026-12-11",
   "generator": "RetroCore Nuget/RetroCore.Machines.TDV2200/tests/Tdv2200SpecTests.cs GenerateTheTdv2200Spec (pc-keymap.json and SPEC.md also by RegenerateTheTdv2200KeyMapAndSpecMarkdown)",
-  "retroCoreCommit": "455d93292075e1c8c16e68ea793b1728e68d0dda",
+  "retroCoreCommit": "7f1e70f1f9ff50218ab7a73b5151fd5091d19f8e",
   "retroCoreHadUncommittedChanges": true,
   "firmware": "main board U93 965090-24 and U32 965094-24 (Rev. Lev. 24), keyboard ROM 965313, character ROM U63 965115, attribute PROM U55 961127; graphics board U61/U53 fitted",
   "setupStates": {
@@ -24,14 +24,15 @@
   "source": "decision",
   "decision": "Owner\u0027s decision 2026-12-07: \u0022RetroCore\u0027s map \u002B nd-120\u0027s Alt keys\u0022. RetroCore\u0027s PC map, plus the nd-120 terminal\u0027s keys where they do not clash with it. Where the two give the same PC key to different 4580 keys, RetroCore\u0027s key is in keys and both are listed under conflicts, decided for RetroCore.",
   "modifierRule": "PC Shift and Ctrl are the 4580\u0027s Shift and Ctrl on every mapped key (RetroCore Tdv4580Keyboard: modifiers pass through). Alt is used only by the nd-120 Alt\u002Bletter keys.",
+  "tabRule": "Owner\u0027s decision 2026-12-11: PC Tab is tab right (A49, the same key as Alt\u002BT): NOTIS-BG moves to the next form field only on A49. Ctrl\u002BTab is the TAB key left of Q (F47, TAB\u002B TAB-, which NOTIS-WP uses to set and remove tab stops) and is sent without the 4580\u0027s Ctrl. Until then (owner 2026-12-06) PC Tab was F47.",
   "keyNames": "PC key names are RetroCore HostKey names (Windows virtual-key names); names that share a value are joined with /. Back = Backspace, Return = Enter, Scroll = Scroll Lock, LWin = left Windows key.",
   "windowsKeyRule": "Owner\u0027s decision 2026-12-09: LWin = FUNK (G51) is for terminals with no operating system under them only: the nd-120 FPGA terminal and ndterm on the RP2350 PC. A program that runs under Windows, macOS or Linux (RetroCore, RetroTerm) does not use the Windows key and leaves it to the operating system. RetroTerm sends FUNK on Alt\u002BU (the nd-120 Alt key); RetroCore\u0027s 4580 model has no Alt keys yet (Tdv4580Keyboard), so it has no PC key for FUNK.",
   "keys": [
     {
       "pcKey": "Back",
       "pcModifiers": "",
-      "position": "B47",
-      "legend": "Left",
+      "position": "E14",
+      "legend": "Del",
       "positionModifiers": "",
       "from": "retrocore\u002Bnd-120",
       "source": "decision"
@@ -39,8 +40,8 @@
     {
       "pcKey": "Tab",
       "pcModifiers": "",
-      "position": "F47",
-      "legend": "TAB\u002B TAB-",
+      "position": "A49",
+      "legend": "TABRight",
       "positionModifiers": "",
       "from": "retrocore\u002Bnd-120",
       "source": "decision"
@@ -97,6 +98,15 @@
       "legend": "RollDown RollRight",
       "positionModifiers": "",
       "from": "retrocore",
+      "source": "decision"
+    },
+    {
+      "pcKey": "End",
+      "pcModifiers": "",
+      "position": "G54",
+      "legend": "SLUTT [BREAK]",
+      "positionModifiers": "",
+      "from": "retrocore\u002Bnd-120",
       "source": "decision"
     },
     {
@@ -811,6 +821,15 @@
       "source": "decision"
     },
     {
+      "pcKey": "Tab",
+      "pcModifiers": "Ctrl",
+      "position": "F47",
+      "legend": "TAB\u002B TAB-",
+      "positionModifiers": "",
+      "from": "retrocore\u002Bnd-120",
+      "source": "decision"
+    },
+    {
       "pcKey": "F9",
       "pcModifiers": "",
       "position": "G53",
@@ -842,15 +861,6 @@
       "pcModifiers": "",
       "position": "D99",
       "legend": "EKSP INNS",
-      "positionModifiers": "",
-      "from": "nd-120",
-      "source": "decision"
-    },
-    {
-      "pcKey": "End",
-      "pcModifiers": "",
-      "position": "G54",
-      "legend": "SLUTT [BREAK]",
       "positionModifiers": "",
       "from": "nd-120",
       "source": "decision"
@@ -1253,6 +1263,6 @@
   ],
   "sources": {
     "retrocore": "RetroCore Nuget/RetroCore.Machines.TDV2200/src/Tdv4580Keyboard.cs MapHostKeys and OnKeyDown, read through the model (PositionForHostKey), plus Ctrl\u002BF11 = MODE from the package README",
-    "nd-120": "nd-120 repository, Verilog/Terminals/README.md at commit 213f2b6e, tables \u0022PC key -\u003E TDV key\u0022 and \u0022Alt \u002B letter\u0022"
+    "nd-120": "nd-120 repository, Verilog/Terminals/README.md at commit 213f2b6e, tables \u0022PC key -\u003E TDV key\u0022 and \u0022Alt \u002B letter\u0022, with Tab = A49, Ctrl\u002BTab = F47 and Backspace = E14 from the owner\u0027s decisions 2026-12-11"
   }
 }

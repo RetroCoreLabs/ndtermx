@@ -5,11 +5,10 @@
  *
  * Resolution order:
  * 1. Alt key bindings (Alt+H → HELP, etc.)
- * 2. Control codes of CTRL with a key
+ * 2. CTRL with a key that has a TDV key of its own (Ctrl+Tab = F47), else control codes
  * 3. 2115 mode, or Extended Control Mode off: the simple code of the key, when it has one
  * 4. Registry lookup (fixed keys=C0, function/editing=CSI nn _)
- * 5. Backspace (PC-only key, sends BS=0x08)
- * 6. No fallback — keys without TDV equivalents return null
+ * 5. No fallback — keys without TDV equivalents return null
  */
 
 import type { IKeyboardMapper } from './KeyboardMapper';
@@ -84,11 +83,19 @@ export class TDVKeyboardMapper implements IKeyboardMapper {
       }
     }
 
-    // 2. Control codes
-    const control = mapUniversalControl(keyCode, modifiers);
-    if (control !== null) return control;
+    // 2. A Ctrl key with a TDV key of its own: Ctrl chose the key and is not pressed on the 4580
+    const ctrlTarget = (modifiers & ~KeyModifiers.Shift) === KeyModifiers.Ctrl
+      ? TDV2200KeyRegistry.getCtrlTarget(keyCode) : null;
+    if (ctrlTarget !== null) {
+      modifiers &= ~KeyModifiers.Ctrl;
+    } else {
+      // Control codes
+      const control = mapUniversalControl(keyCode, modifiers);
+      if (control !== null) return control;
+    }
 
-    const grid = (modifiers & KeyModifiers.Alt) ? null : TDV2200KeyRegistry.getGridForVK(keyCode);
+    const grid = ctrlTarget
+      ?? ((modifiers & KeyModifiers.Alt) ? null : TDV2200KeyRegistry.getGridForVK(keyCode));
     if (grid !== null) {
       // 3. Simple codes
       const isSimple = !this.extendedControlMode || !!(terminalModes & TerminalModes.TDV2115Mode);
@@ -104,10 +111,7 @@ export class TDVKeyboardMapper implements IKeyboardMapper {
       if (seq !== null) return seq;
     }
 
-    // 5. Backspace fallback (PC-only key)
-    if (keyCode === 8) return '\x08';
-
-    // 6. No fallback
+    // 5. No fallback
     return null;
   }
 

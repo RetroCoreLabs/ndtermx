@@ -137,11 +137,11 @@ describe('TDV2200 Keyboard Validation', () => {
     });
   });
 
-  describe('backspace fallback', () => {
-    it('Backspace (VK 8) should send BS (0x08)', () => {
+  describe('backspace', () => {
+    it('Backspace (VK 8) should send DEL (0x7F), the key E14', () => {
       const mapper = createMapper();
       const seq = mapper.mapKey(8, KeyModifiers.None, TerminalModes.None);
-      expect(seq).toBe('\x08');
+      expect(seq).toBe('\x7f');
     });
   });
 });

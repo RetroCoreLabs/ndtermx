@@ -1,17 +1,18 @@
 /**
  * The PC key map Ronny decided, written by c/tools/gen-pc-keymap.mjs from
- * spec/tdv2200/pc-keymap.json (2026-12-09). Do not edit: change the spec, run the tool.
+ * spec/tdv2200/pc-keymap.json (2026-12-11). Do not edit: change the spec, run the tool.
  * Each row is [virtual-key code, 4580 grid position]; keypad ENTER is 256 + 13.
  */
 export const PC_KEYS: ReadonlyArray<readonly [number, string]> = [
-  [8, 'B47'], // Back
-  [9, 'F47'], // Tab
+  [8, 'E14'], // Back
+  [9, 'A49'], // Tab
   [13, 'C13'], // Return/Enter
   [19, 'G14'], // Pause
   [27, 'G0'], // Escape
   [32, 'A5'], // Space
   [33, 'D47'], // PageUp/Prior
   [34, 'D49'], // PageDown/Next
+  [35, 'G54'], // End
   [36, 'B48'], // Home
   [37, 'B47'], // Left
   [38, 'C48'], // Up
@@ -93,7 +94,6 @@ export const PC_KEYS: ReadonlyArray<readonly [number, string]> = [
   [120, 'G53'], // F9
   [121, 'G51'], // F10
   [45, 'D99'], // Insert
-  [35, 'G54'], // End
 ];
 
 /** The Alt+ keys of the same map. */
@@ -123,4 +123,9 @@ export const PC_ALT_KEYS: ReadonlyArray<readonly [number, string]> = [
   [87, 'F48'], // Alt+W
   [81, 'F49'], // Alt+Q
   [90, 'C99'], // Alt+Z
+];
+
+/** The Ctrl+ keys of the same map that press a TDV key of their own, without the 4580's Ctrl. */
+export const PC_CTRL_KEYS: ReadonlyArray<readonly [number, string]> = [
+  [9, 'F47'], // Ctrl+Tab
 ];

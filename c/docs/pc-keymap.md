@@ -1,7 +1,7 @@
 # PC keys and the TDV 2200 keyboard
 
 This page is written by `c/tools/gen-pc-keymap.mjs` from `spec/tdv2200/pc-keymap.json`
-(2026-12-09). Do not edit it: change the spec and run
+(2026-12-11). Do not edit it: change the spec and run
 `node c/tools/gen-pc-keymap.mjs`.
 
 ## What it is
@@ -17,7 +17,7 @@ The same table is used by all programs, so a PC key presses the same TDV key eve
 
 | Program | Where the table is | Read by |
 |---|---|---|
-| C library (ndtermx on the PC, ndterm on the RP2350pc board) | `c/src/keys_pc_map.c` | `rt_keys_find_host`, `rt_keys_find_alt` in `c/src/keys.c` |
+| C library (ndtermx on the PC, ndterm on the RP2350pc board) | `c/src/keys_pc_map.c` | `rt_keys_find_host`, `rt_keys_find_alt`, `rt_keys_find_ctrl` in `c/src/keys.c` |
 | Web terminal | `src/keyboard/PcKeymap.ts` | `TDV2200KeyRegistry.ts` |
 
 A PC key that is not in the table keeps the TDV key the key table itself names
@@ -56,14 +56,15 @@ A setting names the key and the TDV key (grid position or key name), or `none`:
 
 | PC key | TDV key | Legend |
 |---|---|---|
-| Back | B47 | Left |
-| Tab | F47 | TAB+ TAB- |
+| Back | E14 | Del |
+| Tab | A49 | TABRight |
 | Return/Enter | C13 | CartridgeReturn |
 | Pause | G14 | LOKAL |
 | Escape | G0 | ESC |
 | Space | A5 | Space |
 | PageUp/Prior | D47 | RollUp RollLeft |
 | PageDown/Next | D49 | RollDown RollRight |
+| End | G54 | SLUTT [BREAK] |
 | Home | B48 | Home |
 | Left | B47 | Left |
 | Up | C48 | Up |
@@ -146,7 +147,6 @@ A setting names the key and the TDV key (grid position or key name), or `none`:
 | F10 | G51 | FUNK [STOP PRINT] |
 | LWin | G51 | FUNK [STOP PRINT] |
 | Insert | D99 | EKSP INNS |
-| End | G54 | SLUTT [BREAK] |
 
 ## Alt keys
 
@@ -180,4 +180,7 @@ A setting names the key and the TDV key (grid position or key name), or `none`:
 
 ## Ctrl
 
+Owner's decision 2026-12-11: PC Tab is tab right (A49, the same key as Alt+T): NOTIS-BG moves to the next form field only on A49. Ctrl+Tab is the TAB key left of Q (F47, TAB+ TAB-, which NOTIS-WP uses to set and remove tab stops) and is sent without the 4580's Ctrl. Until then (owner 2026-12-06) PC Tab was F47.
+
 - Ctrl+F11 presses G53 (HJELP [MODE])
+- Ctrl+Tab presses F47 (TAB+ TAB-)

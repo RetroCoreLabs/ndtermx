@@ -68,7 +68,7 @@ describe('TDVKeyboardMapper', () => {
   });
 
   it.each([
-    // Keys of the PC map Ronny decided (spec/tdv2200/pc-keymap.json): Tab = TAB (F47),
+    // Keys of the PC map Ronny decided (spec/tdv2200/pc-keymap.json): Tab = tab right (A49),
     // PageUp = ROLLUP (D47), Delete = DEL (E14), Insert = INNS (D99).
     [9, '\x09'], [33, '\x06'], [46, '\x7f'], [45, '\x07'],
     [120, '\x1b[46_'], // F9 = HJELP (G53): no simple code, the extended one

@@ -245,6 +245,13 @@ size_t rt_keymap_sent_by(const RtKeymap *map, int key, char *out, size_t cap)
         {
             add_name(out, cap, k_pc_keys[i].name);
         }
+        if (rt_keys_find_ctrl(k_pc_keys[i].host) == key)
+        {
+            char ctrl[32];
+
+            (void)snprintf(ctrl, sizeof ctrl, "Ctrl+%s", k_pc_keys[i].name);
+            add_name(out, cap, ctrl);
+        }
     }
     for (int i = ALT_SLOTS; i < RT_KEYMAP_SLOTS; i++)
     {

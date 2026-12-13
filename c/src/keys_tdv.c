@@ -328,7 +328,7 @@ int rt_keys_mode_off_ctrl(int key, int bytes, unsigned mods, bool extended)
 RtKeyPress rt_keys_tdv_host(int host, unsigned mods, const RtKeyModes *modes, uint8_t *out,
                             size_t cap)
 {
-    const unsigned held = mods & (RT_MOD_SHIFT | RT_MOD_CTRL | RT_MOD_ALT | RT_MOD_META);
+    unsigned held = mods & (RT_MOD_SHIFT | RT_MOD_CTRL | RT_MOD_ALT | RT_MOD_META);
     RtKeyPress press = {.bytes = RT_KEYS_E_ARGUMENT, .key = RT_KEYS_E_UNKNOWN, .mods = mods};
 
     if ((modes == NULL) || (out == NULL))
@@ -340,20 +340,33 @@ RtKeyPress rt_keys_tdv_host(int host, unsigned mods, const RtKeyModes *modes, ui
     {
         return press;
     }
-    press.bytes = rt_keys_host_control(host, mods, out, cap);
-    if (press.bytes != RT_KEYS_E_NOTHING)
+    if ((held & ~(unsigned)RT_MOD_SHIFT) == RT_MOD_CTRL)
     {
-        return press;
+        press.key = rt_keys_find_ctrl(host);
     }
-    if ((held & RT_MOD_ALT) == 0u)
+    if (press.key >= 0)
+    {
+        /* CTRL chose the key and is not pressed on the 4580. */
+        mods &= ~(unsigned)RT_MOD_CTRL;
+        held &= ~(unsigned)RT_MOD_CTRL;
+        press.mods = mods;
+    }
+    else
+    {
+        press.bytes = rt_keys_host_control(host, mods, out, cap);
+        if (press.bytes != RT_KEYS_E_NOTHING)
+        {
+            return press;
+        }
+    }
+    if ((press.key < 0) && ((held & RT_MOD_ALT) == 0u))
     {
         press.key = rt_keys_find_host(host);
     }
     if (press.key < 0)
     {
         press.key = RT_KEYS_E_UNKNOWN;
-        /* A PC has a Backspace key, a TDV 2200 has not. */
-        press.bytes = (host == RT_HOST_BACKSPACE) ? rt_keys_put("\b", out, cap) : RT_KEYS_E_UNKNOWN;
+        press.bytes = RT_KEYS_E_UNKNOWN;
         return press;
     }
     RtKeyModes used = *modes;

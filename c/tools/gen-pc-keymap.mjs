@@ -2,7 +2,7 @@
  * gen-pc-keymap.mjs - writes the PC key map Ronny decided (spec/tdv2200/pc-keymap.json) into
  * the two programs that use it, so the map is kept in one place:
  *
- *   c/src/keys_pc_map.c         the C library's table (keys.c, rt_keys_find_host and _alt)
+ *   c/src/keys_pc_map.c         the C library's table (keys.c, rt_keys_find_host, _alt and _ctrl)
  *   src/keyboard/PcKeymap.ts    the web terminal's table (TDV2200KeyRegistry.ts)
  *   c/docs/pc-keymap.md         the map as a table, for people
  *
@@ -48,12 +48,21 @@ function vkOf(pcKey) {
 
 const plain = [];
 const alt = [];
+const ctrl = [];
 for (const k of spec.keys) {
   const mods = k.pcModifiers ?? '';
   const row = { vk: vkOf(k.pcKey), grid: k.position, name: `${mods ? mods + '+' : ''}${k.pcKey}` };
   if (mods === 'Alt') alt.push(row);
   else if (mods === '') plain.push(row);
-  /* Ctrl+ rows: Ctrl passes through to the 4580 key the plain PC key presses (modifierRule). */
+  else if (mods === 'Ctrl' && (k.positionModifiers ?? '') === '') ctrl.push(row); /* own TDV key */
+  else if (mods !== 'Ctrl' || k.positionModifiers !== 'Ctrl')
+    throw new Error(`pc-keymap.json: no rule for ${mods}+${k.pcKey} with "${k.positionModifiers}"`);
+  /* A Ctrl+ row that keeps the 4580's Ctrl is the plain PC key's row with Ctrl passed through
+     (modifierRule); checked below, no row of its own. */
+}
+for (const k of spec.keys.filter((x) => x.pcModifiers === 'Ctrl' && x.positionModifiers === 'Ctrl')) {
+  if (!plain.some((r) => r.vk === vkOf(k.pcKey) && r.grid === k.position))
+    throw new Error(`pc-keymap.json: Ctrl+${k.pcKey} is not the plain key's ${k.position} with Ctrl`);
 }
 
 const source = `spec/tdv2200/pc-keymap.json (${spec.generatedOn ?? 'no date'})`;
@@ -82,6 +91,12 @@ const RtPcKey g_rt_pc_alt_keys[] =
 ${cRows(alt)}
 };
 const size_t g_rt_pc_alt_key_count = sizeof g_rt_pc_alt_keys / sizeof g_rt_pc_alt_keys[0];
+
+const RtPcKey g_rt_pc_ctrl_keys[] =
+{
+${cRows(ctrl)}
+};
+const size_t g_rt_pc_ctrl_key_count = sizeof g_rt_pc_ctrl_keys / sizeof g_rt_pc_ctrl_keys[0];
 `;
 
 /* windowsKeyRule of the spec (Ronny, 2026-12-09): LWin = FUNK is only for terminals with no
@@ -104,6 +119,11 @@ ${tsRows(plain)}
 /** The Alt+ keys of the same map. */
 export const PC_ALT_KEYS: ReadonlyArray<readonly [number, string]> = [
 ${tsRows(alt)}
+];
+
+/** The Ctrl+ keys of the same map that press a TDV key of their own, without the 4580's Ctrl. */
+export const PC_CTRL_KEYS: ReadonlyArray<readonly [number, string]> = [
+${tsRows(ctrl)}
 ];
 `;
 
@@ -133,7 +153,7 @@ The same table is used by all programs, so a PC key presses the same TDV key eve
 
 | Program | Where the table is | Read by |
 |---|---|---|
-| C library (ndtermx on the PC, ndterm on the RP2350pc board) | \`c/src/keys_pc_map.c\` | \`rt_keys_find_host\`, \`rt_keys_find_alt\` in \`c/src/keys.c\` |
+| C library (ndtermx on the PC, ndterm on the RP2350pc board) | \`c/src/keys_pc_map.c\` | \`rt_keys_find_host\`, \`rt_keys_find_alt\`, \`rt_keys_find_ctrl\` in \`c/src/keys.c\` |
 | Web terminal | \`src/keyboard/PcKeymap.ts\` | \`TDV2200KeyRegistry.ts\` |
 
 A PC key that is not in the table keeps the TDV key the key table itself names
@@ -181,6 +201,8 @@ ${mdRows(plain)}
 ${mdRows(alt)}
 
 ## Ctrl
+
+${spec.tabRule}
 
 ${spec.keys.filter((k) => (k.pcModifiers ?? '') !== '' && k.pcModifiers !== 'Alt').map((k) => `- ${k.pcModifiers}+${k.pcKey} presses ${k.position} (${k.legend ?? ''})`).join('\n')}
 `;

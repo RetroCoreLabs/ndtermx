@@ -1051,14 +1051,15 @@ Each case starts from a screen erased with EM. Cells are `row,col=char/attr` in 
 
 | PC key | PC modifiers | 4580 key | 4580 modifiers | from |
 |---|---|---|---|---|
-| Back |  | B47 Left |  | retrocore+nd-120 |
-| Tab |  | F47 TAB+ TAB- |  | retrocore+nd-120 |
+| Back |  | E14 Del |  | retrocore+nd-120 |
+| Tab |  | A49 TABRight |  | retrocore+nd-120 |
 | Return/Enter |  | C13 CartridgeReturn |  | retrocore+nd-120 |
 | Pause |  | G14 LOKAL |  | retrocore |
 | Escape |  | G0 ESC |  | retrocore+nd-120 |
 | Space |  | A5 Space |  | retrocore |
 | PageUp/Prior |  | D47 RollUp RollLeft |  | retrocore |
 | PageDown/Next |  | D49 RollDown RollRight |  | retrocore |
+| End |  | G54 SLUTT \[BREAK] |  | retrocore+nd-120 |
 | Home |  | B48 Home |  | retrocore+nd-120 |
 | Left |  | B47 Left |  | retrocore+nd-120 |
 | Up |  | C48 Up |  | retrocore+nd-120 |
@@ -1138,11 +1139,11 @@ Each case starts from a screen erased with EM. Cells are `row,col=char/attr` in 
 | CapsLock |  | E0 CAPS |  | retrocore |
 | Scroll |  | C0 LOCK |  | retrocore |
 | F11 | Ctrl | G53 HJELP \[MODE] | Ctrl | retrocore |
+| Tab | Ctrl | F47 TAB+ TAB- |  | retrocore+nd-120 |
 | F9 |  | G53 HJELP \[MODE] |  | nd-120 |
 | F10 |  | G51 FUNK \[STOP PRINT] |  | nd-120 |
 | LWin |  | G51 FUNK \[STOP PRINT] |  | nd-120 |
 | Insert |  | D99 EKSP INNS |  | nd-120 |
-| End |  | G54 SLUTT \[BREAK] |  | nd-120 |
 | S | Alt | G47 STRYK |  | nd-120 |
 | A | Alt | D48 ANGRE |  | nd-120 |
 | M | Alt | G9 MERK |  | nd-120 |

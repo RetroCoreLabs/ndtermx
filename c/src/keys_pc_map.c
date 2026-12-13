@@ -1,6 +1,6 @@
 /*
  * keys_pc_map.c - the PC key map Ronny decided, written by c/tools/gen-pc-keymap.mjs from
- * spec/tdv2200/pc-keymap.json (2026-12-09). Do not edit: change the spec, run the tool.
+ * spec/tdv2200/pc-keymap.json (2026-12-11). Do not edit: change the spec, run the tool.
  *
  * SPDX-License-Identifier: MIT
  * Copyright (c) 2026 RetroTerm Contributors
@@ -9,14 +9,15 @@
 
 const RtPcKey g_rt_pc_keys[] =
 {
-    {0x08, "B47"}, /* Back */
-    {0x09, "F47"}, /* Tab */
+    {0x08, "E14"}, /* Back */
+    {0x09, "A49"}, /* Tab */
     {0x0D, "C13"}, /* Return/Enter */
     {0x13, "G14"}, /* Pause */
     {0x1B, "G0"}, /* Escape */
     {0x20, "A5"}, /* Space */
     {0x21, "D47"}, /* PageUp/Prior */
     {0x22, "D49"}, /* PageDown/Next */
+    {0x23, "G54"}, /* End */
     {0x24, "B48"}, /* Home */
     {0x25, "B47"}, /* Left */
     {0x26, "C48"}, /* Up */
@@ -99,7 +100,6 @@ const RtPcKey g_rt_pc_keys[] =
     {0x79, "G51"}, /* F10 */
     {0x5B, "G51"}, /* LWin */
     {0x2D, "D99"}, /* Insert */
-    {0x23, "G54"}, /* End */
 };
 const size_t g_rt_pc_key_count = sizeof g_rt_pc_keys / sizeof g_rt_pc_keys[0];
 
@@ -132,3 +132,9 @@ const RtPcKey g_rt_pc_alt_keys[] =
     {0x5A, "C99"}, /* Alt+Z */
 };
 const size_t g_rt_pc_alt_key_count = sizeof g_rt_pc_alt_keys / sizeof g_rt_pc_alt_keys[0];
+
+const RtPcKey g_rt_pc_ctrl_keys[] =
+{
+    {0x09, "F47"}, /* Ctrl+Tab */
+};
+const size_t g_rt_pc_ctrl_key_count = sizeof g_rt_pc_ctrl_keys / sizeof g_rt_pc_ctrl_keys[0];

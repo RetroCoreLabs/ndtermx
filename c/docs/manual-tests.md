@@ -38,7 +38,7 @@ dotnet run --project src\tests\RetroTerm.TestServer\RetroTerm.TestServer.csproj 
 4. Pick the key detection menu. Press these keys, one at a time:
    Alt+H, Alt+X, Alt+U, Alt+P, Alt+1, Alt+8, the arrow keys, Home, Backspace, Alt+A.
    Expected: the server names each key: HJELP, SLUTT, FUNK, SKRIV, PUSH 1, PUSH 8, the arrows,
-   HOME, LEFT (Backspace is B47, spec/tdv2200/pc-keymap.json), ANGRE.
+   HOME, DEL (Backspace is E14, spec/tdv2200/pc-keymap.json), ANGRE.
    - [ ] every key named right
 5. Press F12. Expected: the menu box opens. Use "send a TDV key" to send SLUTT.
    Expected: the server names SLUTT.

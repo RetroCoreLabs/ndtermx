@@ -4,6 +4,10 @@ A machine-readable description of what the Tandberg TDV 2200/9 S terminal (the N
 ND-320, with its 4580 keyboard) does. Every TDV 2200 emulator (RetroTerm, ndterm / ndtermx, the
 nd-120 FPGA terminal and RetroCore itself) can test itself against the same data.
 
+**`pc-keymap.json` is version 1.1.0**, generated on 2026-12-11: PC Tab is A49 (tab right), Ctrl+Tab
+is F47, Backspace is E14 (DEL, 7F), and only the Left key is B47 (08). The measured files
+(`keys.json`, `host-sequences.json`) did not change and are still version 1.0.0.
+
 **Spec version 1.0.0**, generated on 2026-12-07 from RetroCore commit
 `f313dfb0fc4be2817168b6efcb7be376b818d911`. The generator came in with RetroCore commit
 `a7471a0a6`. When it ran, the package had one change not yet committed: the generator made its
