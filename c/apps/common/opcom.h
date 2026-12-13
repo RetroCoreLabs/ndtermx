@@ -29,6 +29,8 @@
 #define OPCOM_DUMP_MAX   256 /**< words a memory dump keeps */
 #define OPCOM_LEVELS     16  /**< program levels, 0 to 17 octal (OpcomRegisters.cs:132) */
 #define OPCOM_REGS       8   /**< working registers of a level (OpcomRegisters.cs:15) */
+#define OPCOM_INTERNALS  14  /**< internal registers read as I0 to I15 octal (OpcomRegisters.cs:35) */
+#define OPCOM_IRD_WORDS  15  /**< values an IRD dump prints, measured (OpcomRegisters.cs:43) */
 #define OPCOM_LOG_LINES  32  /**< text lines kept for the menu */
 #define OPCOM_LOG_LEN    72  /**< longest line, with the NUL */
 #define OPCOM_TIMEOUT_MS 2000u /**< silence that fails a command (OpcomProtocol.cs:127) */
@@ -47,7 +49,12 @@ typedef enum
     OPCOM_MACL,         /**< master clear */
     OPCOM_STEP,         /**< count instructions (1 or more) */
     OPCOM_START,        /**< address */
-    OPCOM_ESC           /**< leave OPCOM */
+    OPCOM_ESC,          /**< leave OPCOM */
+    OPCOM_READ_INTERNAL,  /**< reg: internal register 0..13, typed "I<reg octal>/" */
+    OPCOM_WRITE_INTERNAL, /**< reg, value: the write goes to the TRR register of that slot */
+    OPCOM_DUMP_INTERNAL,  /**< IRD: all internal registers into internal[] */
+    OPCOM_BREAK,          /**< address: "addr." - this RUNS the CPU until address is reached */
+    OPCOM_KIND_COUNT      /**< not a command: the number of kinds */
 } OpcomKind;
 
 /** One command. Fields a kind does not use are ignored. */
@@ -59,6 +66,8 @@ typedef struct
     int level;
     int reg;
     int count;
+    int last_level; /**< OPCOM_DUMP_REGS: the last level; below level means level only */
+    int tag;        /**< not used by the engine: given back to the done callback */
 } OpcomCommand;
 
 /** Where the engine is in a command. */
@@ -77,11 +86,20 @@ typedef enum
 /** Sends bytes on the line. */
 typedef void (*OpcomSendFn)(void *ctx, const uint8_t *data, size_t length);
 
+struct Opcom;
+
+/** A command has finished; the results of the engine (dump, regs, internal) are those of this
+    command while it runs. It may queue commands; it must not feed, reset or tick the engine. */
+typedef void (*OpcomDoneFn)(void *ctx, const struct Opcom *opcom, const OpcomCommand *command,
+                            bool ok, uint16_t value);
+
 /** The engine. Set up with opcom_init; the fields are for reading. */
-typedef struct
+typedef struct Opcom
 {
     OpcomSendFn send;
     void *send_ctx;
+    OpcomDoneFn done_fn; /**< opcom_set_done; NULL: none */
+    void *done_ctx;
     OpcomCommand queue[OPCOM_QUEUE_MAX];
     int queue_head;
     int queue_count;
@@ -101,7 +119,7 @@ typedef struct
     bool at_line_start;    /**< dump scanner (cs:1150) */
     bool run_is_label;
     int dump_left;         /**< values still due in a dump */
-    int reg_index;         /**< register of the next value in a register dump */
+    int reg_index;         /**< value of a register dump, counted from the first */
     uint64_t now_ms;       /**< of the last opcom_tick */
     bool watchdog_on;
     uint64_t watchdog_ms;  /**< when the watchdog was last armed */
@@ -112,6 +130,7 @@ typedef struct
     uint16_t last_value;   /**< of a read, or the value a write deposited */
     char last_error[OPCOM_LOG_LEN];
     uint16_t regs[OPCOM_LEVELS][OPCOM_REGS];
+    uint16_t internal[OPCOM_INTERNALS]; /**< as read (TRA side), PANS STS OPR PGS PVL ...*/
     uint16_t dump[OPCOM_DUMP_MAX];
     uint16_t dump_start;
     int dump_count;
@@ -129,6 +148,14 @@ typedef struct
  * @return 0, or -1 for a NULL pointer.
  */
 int opcom_init(Opcom *opcom, OpcomSendFn send, void *ctx);
+
+/**
+ * @brief Be told of each finished command, in order.
+ * @param opcom The engine.
+ * @param done  Called as each command ends (OpcomDoneFn); NULL: nothing is called.
+ * @param ctx   Given to done.
+ */
+void opcom_set_done(Opcom *opcom, OpcomDoneFn done, void *ctx);
 
 /**
  * @brief Queue a command; it starts at once when the engine is idle.

@@ -76,6 +76,22 @@ int opcom_init(Opcom *opcom, OpcomSendFn send, void *ctx)
     return 0;
 }
 
+void opcom_set_done(Opcom *opcom, OpcomDoneFn done, void *ctx)
+{
+    if (opcom == NULL)
+    {
+        return;
+    }
+    opcom->done_fn = done;
+    opcom->done_ctx = ctx;
+}
+
+/* Levels a register dump covers: level to last_level, or level alone (cs:1289-1291). */
+static int dump_levels(const OpcomCommand *c)
+{
+    return (c->last_level > c->level) ? ((c->last_level - c->level) + 1) : 1;
+}
+
 void opcom_reset(Opcom *opcom)
 {
     if (opcom == NULL)
@@ -136,7 +152,18 @@ static void describe(const OpcomCommand *c, char *text, size_t cap)
         (void)snprintf(text, cap, "level %o %s", (unsigned)c->level, opcom_reg_name(c->reg));
         break;
     case OPCOM_DUMP_REGS:
-        (void)snprintf(text, cap, "registers of level %o", (unsigned)c->level);
+        (void)snprintf(text, cap, "registers of level %o to %o", (unsigned)c->level,
+                       (unsigned)(c->level + dump_levels(c) - 1));
+        break;
+    case OPCOM_READ_INTERNAL:
+    case OPCOM_WRITE_INTERNAL:
+        (void)snprintf(text, cap, "I%o", (unsigned)c->reg);
+        break;
+    case OPCOM_DUMP_INTERNAL:
+        (void)snprintf(text, cap, "IRD");
+        break;
+    case OPCOM_BREAK:
+        (void)snprintf(text, cap, "break at %06o", (unsigned)c->address);
         break;
     case OPCOM_DUMP_MEMORY:
         (void)snprintf(text, cap, "dump %06o, %d words", (unsigned)c->address, c->count);
@@ -167,8 +194,10 @@ static void finish(Opcom *opcom, bool ok, uint16_t value, const char *error)
     char what[48];
     char line[OPCOM_LOG_LEN + 48];
     const OpcomKind kind = opcom->current.kind;
-    const bool has_value = (kind == OPCOM_READ_MEMORY) || (kind == OPCOM_WRITE_MEMORY) ||
-                           (kind == OPCOM_READ_REG) || (kind == OPCOM_WRITE_REG);
+    const bool is_write = (kind == OPCOM_WRITE_MEMORY) || (kind == OPCOM_WRITE_REG) ||
+                          (kind == OPCOM_WRITE_INTERNAL);
+    const bool has_value = is_write || (kind == OPCOM_READ_MEMORY) || (kind == OPCOM_READ_REG) ||
+                           (kind == OPCOM_READ_INTERNAL);
 
     if (!opcom->busy)
     {
@@ -186,8 +215,7 @@ static void finish(Opcom *opcom, bool ok, uint16_t value, const char *error)
     }
     else if (has_value)
     {
-        (void)snprintf(line, sizeof line, "%s%s %06o", what,
-                       ((kind == OPCOM_WRITE_MEMORY) || (kind == OPCOM_WRITE_REG)) ? " :=" : " =",
+        (void)snprintf(line, sizeof line, "%s%s %06o", what, is_write ? " :=" : " =",
                        (unsigned)value);
     }
     else
@@ -195,6 +223,10 @@ static void finish(Opcom *opcom, bool ok, uint16_t value, const char *error)
         (void)snprintf(line, sizeof line, "%s done", what);
     }
     add_log(opcom, line);
+    if (opcom->done_fn != NULL)
+    {
+        opcom->done_fn(opcom->done_ctx, opcom, &opcom->current, ok, value);
+    }
 }
 
 /* Finish, go idle and start the next queued command (cs:1540 CompleteCurrentCommand). */
@@ -233,7 +265,22 @@ static void command_text(const Opcom *opcom, const OpcomCommand *c, char *text, 
         break;
     case OPCOM_DUMP_REGS:
         octal_trimmed((unsigned)c->level, a, sizeof a);
-        (void)snprintf(text, cap, "%s<%sRD\r", a, a); /* "from<toRD" CR, cs:618-620 */
+        octal_trimmed((unsigned)(c->level + dump_levels(c) - 1), b, sizeof b);
+        (void)snprintf(text, cap, "%s<%sRD\r", a, b); /* "from<toRD" CR, cs:618-620 */
+        break;
+    case OPCOM_READ_INTERNAL:
+    case OPCOM_WRITE_INTERNAL:
+        /* "I" and the slot in octal, then '/' (OpcomRegisters.cs:69-80, cs:604-611); a write
+           deposits into the TRR register of the slot (OpcomDebugWindow.axaml.cs:234-237) */
+        octal_trimmed((unsigned)c->reg, a, sizeof a);
+        (void)snprintf(text, cap, "I%s/", a);
+        break;
+    case OPCOM_DUMP_INTERNAL:
+        (void)snprintf(text, cap, "IRD\r"); /* cs:623-634 */
+        break;
+    case OPCOM_BREAK:
+        octal_trimmed(c->address, a, sizeof a);
+        (void)snprintf(text, cap, "%s.", a); /* cs:687-700: this runs the CPU */
         break;
     case OPCOM_DUMP_MEMORY:
         /* "start<END" CR, END as six digits (cs:589) */
@@ -296,7 +343,11 @@ static void start_next(Opcom *opcom)
     }
     else if (opcom->current.kind == OPCOM_DUMP_REGS)
     {
-        opcom->dump_left = OPCOM_REGS; /* one level: eight values (cs:1291) */
+        opcom->dump_left = OPCOM_REGS * dump_levels(&opcom->current); /* cs:1289-1292 */
+    }
+    else if (opcom->current.kind == OPCOM_DUMP_INTERNAL)
+    {
+        opcom->dump_left = OPCOM_IRD_WORDS; /* fifteen, measured (cs:632) */
     }
     else
     {
@@ -314,13 +365,17 @@ int opcom_queue(Opcom *opcom, const OpcomCommand *command)
     }
     const bool reg = (command->kind == OPCOM_READ_REG) || (command->kind == OPCOM_WRITE_REG);
     const bool level = reg || (command->kind == OPCOM_DUMP_REGS);
+    const bool internal = (command->kind == OPCOM_READ_INTERNAL) ||
+                          (command->kind == OPCOM_WRITE_INTERNAL);
 
     if ((reg && ((command->reg < 0) || (command->reg >= OPCOM_REGS))) ||
+        (internal && ((command->reg < 0) || (command->reg >= OPCOM_INTERNALS))) ||
         (level && ((command->level < 0) || (command->level >= OPCOM_LEVELS))) ||
+        ((command->kind == OPCOM_DUMP_REGS) && (command->last_level >= OPCOM_LEVELS)) ||
         ((command->kind == OPCOM_DUMP_MEMORY) &&
          ((command->count < 1) || (command->count > OPCOM_DUMP_MAX))) ||
         ((command->kind == OPCOM_STEP) && (command->count < 1)) ||
-        ((unsigned)command->kind > (unsigned)OPCOM_ESC))
+        ((unsigned)command->kind >= (unsigned)OPCOM_KIND_COUNT))
     {
         return -1;
     }
@@ -380,6 +435,8 @@ static void after_echo(Opcom *opcom)
     case OPCOM_WRITE_MEMORY:
     case OPCOM_READ_REG:
     case OPCOM_WRITE_REG:
+    case OPCOM_READ_INTERNAL:
+    case OPCOM_WRITE_INTERNAL:
         opcom->state = OPCOM_STATE_READING; /* a write reads the old value first, cs:905 */
         opcom->digit_count = 0u;
         break;
@@ -387,13 +444,18 @@ static void after_echo(Opcom *opcom)
         opcom->state = OPCOM_STATE_DUMP_MEMORY;
         break;
     case OPCOM_DUMP_REGS:
-        opcom->state = OPCOM_STATE_DUMP_REGS;
+    case OPCOM_DUMP_INTERNAL:
+        opcom->state = OPCOM_STATE_DUMP_REGS; /* cs:921-925 */
         break;
     case OPCOM_MACL:
         opcom->state = OPCOM_STATE_MACL;
         break;
     case OPCOM_START:
-        opcom->cpu_running = true; /* no prompt follows a start (cs:936-940) */
+    case OPCOM_BREAK:
+        /* no prompt follows a start (cs:936-940). A breakpoint runs the CPU too (cs:687-700);
+           RetroTerm waits for a prompt after it (cs:943), but the tool closes at once and the
+           '.' of a hit comes much later, so it is done here as a start */
+        opcom->cpu_running = true;
         complete(opcom, true, 0u, "");
         break;
     case OPCOM_STOP:
@@ -479,7 +541,12 @@ static void value_read(Opcom *opcom, uint16_t value)
     {
         opcom->regs[c->level][c->reg] = value; /* cs:1072-1083 */
     }
-    if ((c->kind == OPCOM_WRITE_MEMORY) || (c->kind == OPCOM_WRITE_REG))
+    if ((c->kind == OPCOM_READ_INTERNAL) || (c->kind == OPCOM_WRITE_INTERNAL))
+    {
+        opcom->internal[c->reg] = value; /* the TRA value, also before a write (cs:1085-1100) */
+    }
+    if ((c->kind == OPCOM_WRITE_MEMORY) || (c->kind == OPCOM_WRITE_REG) ||
+        (c->kind == OPCOM_WRITE_INTERNAL))
     {
         /* now the new value: CR in STOP mode, DEP while running (cs:990-992) */
         octal_trimmed(c->value, v, sizeof v);
@@ -572,17 +639,32 @@ static void dump_value(Opcom *opcom)
         opcom->dump_count++;
         return;
     }
-    if (opcom->reg_index < OPCOM_REGS)
+    if (opcom->current.kind == OPCOM_DUMP_INTERNAL)
     {
-        opcom->regs[opcom->current.level][opcom->reg_index] = value; /* S D P B L A T X */
+        /* one value more than the table: counted, not kept (cs:1342-1349) */
+        if (opcom->reg_index < OPCOM_INTERNALS)
+        {
+            opcom->internal[opcom->reg_index] = value;
+        }
         opcom->reg_index++;
+        return;
     }
+    const int level = opcom->current.level + (opcom->reg_index / OPCOM_REGS);
+
+    if (level < OPCOM_LEVELS)
+    {
+        /* S D P B L A T X of each level in turn (cs:1352-1362) */
+        opcom->regs[level][opcom->reg_index % OPCOM_REGS] = value;
+    }
+    opcom->reg_index++;
 }
 
 static void on_dump(Opcom *opcom, uint8_t b)
 {
-    const int expected = (opcom->state == OPCOM_STATE_DUMP_MEMORY) ? opcom->current.count
-                                                                    : OPCOM_REGS;
+    const OpcomKind kind = opcom->current.kind;
+    const int expected = (kind == OPCOM_DUMP_MEMORY)     ? opcom->current.count
+                         : (kind == OPCOM_DUMP_INTERNAL) ? OPCOM_IRD_WORDS
+                                                         : (OPCOM_REGS * dump_levels(&opcom->current));
 
     if ((b == (uint8_t)'#') && (opcom->dump_left < expected))
     {
@@ -604,12 +686,12 @@ static void on_dump(Opcom *opcom, uint8_t b)
     }
 }
 
-/* The register line for the log after a register dump. */
-static void log_regs(Opcom *opcom)
+/* The register line of one level for the log after a register dump. */
+static void log_regs(Opcom *opcom, int level)
 {
     char line[OPCOM_LOG_LEN + 16];
     size_t at = 0u;
-    const uint16_t *const r = opcom->regs[opcom->current.level];
+    const uint16_t *const r = opcom->regs[level];
 
     for (int i = 0; (i < OPCOM_REGS) && (at < (sizeof line - 1u)); i++)
     {
@@ -720,7 +802,14 @@ static void settled(Opcom *opcom)
 
     if (opcom->current.kind == OPCOM_DUMP_REGS)
     {
-        log_regs(opcom);
+        for (int i = 0; i < dump_levels(&opcom->current); i++)
+        {
+            log_regs(opcom, opcom->current.level + i);
+        }
+    }
+    else if (opcom->current.kind == OPCOM_DUMP_INTERNAL)
+    {
+        /* the values are in internal[]; finish logs "IRD done" */
     }
     else
     {

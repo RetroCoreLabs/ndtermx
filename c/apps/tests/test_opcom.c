@@ -145,7 +145,7 @@ static void wait_ms(uint64_t ms)
 
 static void queue(OpcomKind kind, uint16_t address, uint16_t value, int level, int reg, int count)
 {
-    const OpcomCommand c = {kind, address, value, level, reg, count};
+    const OpcomCommand c = {kind, address, value, level, reg, count, 0, 0};
 
     CHECK_INT(opcom_queue(&s_op, &c), 0);
 }
@@ -313,6 +313,116 @@ static void test_register_dump(void)
               "S=000051 D=177777 P=000004 B=170400 L=000011 A=073567 T=000001 X=000002");
 }
 
+/* RegisterDumpFillsTwoLevelsAndIgnoresTheDanglingLineStart (replay tests): "0<1RD", verbatim,
+   with the "000020 /" it leaves hanging. */
+static void test_register_dump_two_levels(void)
+{
+    OpcomCommand c = {OPCOM_DUMP_REGS, 0u, 0u, 0, 0, 0, 1, 0};
+
+    fake_reset();
+    reply("0<1RD\r", CRLF_HASH "\r"
+                     "000000 /000051 177777 000004 170400 000011 073567 000001 000002 \r\n"
+                     "000010 /000000 000000 040440 000000 000000 000000 000000 000000 \r\n"
+                     "000020 /");
+    CHECK_INT(opcom_queue(&s_op, &c), 0);
+    pump();
+    wait_ms(OPCOM_SETTLE_MS);
+    CHECK_INT(s_op.done, 1);
+    CHECK_INT(s_op.regs[0][2], 0000004);
+    CHECK_INT(s_op.regs[1][2], 0040440);
+    CHECK_INT(s_op.regs[1][7], 0);
+    CHECK_STR(s_sent, "0<1RD\r");
+}
+
+/* InternalRegisterDumpCompletesAfterFifteenValues (replay tests), verbatim. */
+static void test_internal_dump(void)
+{
+    fake_reset();
+    reply("IRD\r", CRLF_HASH "\r"
+                   "000000 /140000 010051 000000 041361 153612 000000 000000 000000 \r\n"
+                   "000010 /000014 000001 020500 036000 051766 000000 000000 ");
+    queue(OPCOM_DUMP_INTERNAL, 0u, 0u, 0, 0, 0);
+    pump();
+    CHECK_INT(s_op.state, OPCOM_STATE_DRAIN); /* counted to fifteen */
+    wait_ms(OPCOM_SETTLE_MS);
+    CHECK_INT(s_op.done, 1);
+    CHECK(s_op.last_ok);
+    CHECK_INT(s_op.internal[0], 0140000); /* PANS */
+    CHECK_INT(s_op.internal[1], 0010051); /* STS */
+    CHECK_INT(s_op.internal[10], 0020500); /* ALD */
+    CHECK_INT(s_op.internal[12], 0051766); /* PCR */
+    CHECK_INT(s_op.state, OPCOM_STATE_IDLE);
+}
+
+/* One internal register: "I<octal>/" (OpcomRegisters.cs:69-80). The replies follow the shape
+   of a register examine and deposit (replay tests); no trace of "I12/" itself exists. */
+static void test_internal_read_write(void)
+{
+    fake_reset();
+    reply("I12/", "020500 ");
+    reply("I1/", "010051 ");
+    queue(OPCOM_READ_INTERNAL, 0u, 0u, 0, 10, 0);
+    queue(OPCOM_READ_INTERNAL, 0u, 0u, 0, 1, 0);
+    pump();
+    CHECK_INT(s_op.done, 2);
+    CHECK_INT(s_op.internal[10], 0020500);
+    CHECK_INT(s_op.internal[1], 0010051);
+    CHECK_STR(s_sent, "I12/ I1/ ");
+    fake_reset();
+    reply("I12/", "020500 ");
+    reply("1560\r", CRLF_HASH);
+    queue(OPCOM_WRITE_INTERNAL, 0u, 01560u, 0, 10, 0);
+    pump();
+    CHECK_INT(s_op.done, 1);
+    CHECK(s_op.last_ok);
+    CHECK_INT(s_op.last_value, 01560);
+    CHECK_STR(s_sent, "I12/1560\r");
+    CHECK_INT(s_op.state, OPCOM_STATE_IDLE);
+}
+
+/* A breakpoint is "addr." and runs the CPU (OpcomProtocol.cs:687-700). */
+static void test_break(void)
+{
+    fake_reset();
+    queue(OPCOM_BREAK, 0170006u, 0u, 0, 0, 0);
+    pump();
+    CHECK_INT(s_op.done, 1);
+    CHECK(s_op.cpu_running);
+    CHECK_STR(s_sent, "170006.");
+}
+
+static int s_done_calls;
+static int s_done_tag;
+static uint16_t s_done_dump0;
+
+static void on_done(void *ctx, const Opcom *opcom, const OpcomCommand *command, bool ok,
+                    uint16_t value)
+{
+    (void)ctx;
+    (void)ok;
+    (void)value;
+    s_done_calls++;
+    s_done_tag = command->tag;
+    s_done_dump0 = opcom->dump[0];
+}
+
+/* The done callback sees each command with its tag, while the dump is still that command's. */
+static void test_done_callback(void)
+{
+    OpcomCommand c = {OPCOM_DUMP_MEMORY, 0u, 0u, 0, 0, 2, 0, 42};
+
+    fake_reset();
+    s_done_calls = 0;
+    opcom_set_done(&s_op, on_done, NULL);
+    reply("0<000001\r", CRLF_HASH "\r000000 /114631 031463 ");
+    CHECK_INT(opcom_queue(&s_op, &c), 0);
+    pump();
+    wait_ms(OPCOM_SETTLE_MS);
+    CHECK_INT(s_done_calls, 1);
+    CHECK_INT(s_done_tag, 42);
+    CHECK_INT(s_done_dump0, 0114631);
+}
+
 /* ACommandThatGetsNoAnswerFailsWithTheWatchdogAndTheQueueMovesOn. */
 static void test_watchdog(void)
 {
@@ -354,14 +464,18 @@ static void test_parity(void)
 /* Bad commands are refused. */
 static void test_bad_commands(void)
 {
-    const OpcomCommand reg = {OPCOM_READ_REG, 0u, 0u, 0, 8, 0};
-    const OpcomCommand level = {OPCOM_DUMP_REGS, 0u, 0u, 16, 0, 0};
-    const OpcomCommand dump = {OPCOM_DUMP_MEMORY, 0u, 0u, 0, 0, OPCOM_DUMP_MAX + 1};
+    const OpcomCommand reg = {OPCOM_READ_REG, 0u, 0u, 0, 8, 0, 0, 0};
+    const OpcomCommand level = {OPCOM_DUMP_REGS, 0u, 0u, 16, 0, 0, 0, 0};
+    const OpcomCommand internal = {OPCOM_READ_INTERNAL, 0u, 0u, 0, OPCOM_INTERNALS, 0, 0, 0};
+    const OpcomCommand last = {OPCOM_DUMP_REGS, 0u, 0u, 0, 0, 0, OPCOM_LEVELS, 0};
+    const OpcomCommand dump = {OPCOM_DUMP_MEMORY, 0u, 0u, 0, 0, OPCOM_DUMP_MAX + 1, 0, 0};
 
     fake_reset();
     CHECK_INT(opcom_queue(&s_op, &reg), -1);
     CHECK_INT(opcom_queue(&s_op, &level), -1);
     CHECK_INT(opcom_queue(&s_op, &dump), -1);
+    CHECK_INT(opcom_queue(&s_op, &internal), -1);
+    CHECK_INT(opcom_queue(&s_op, &last), -1);
     CHECK_INT(opcom_queue(NULL, &reg), -1);
     CHECK_STR(s_sent, "");
 }
@@ -379,6 +493,11 @@ int main(int argc, char **argv)
         {"start", test_start},
         {"memory_dump", test_memory_dump},
         {"register_dump", test_register_dump},
+        {"register_dump_two_levels", test_register_dump_two_levels},
+        {"internal_dump", test_internal_dump},
+        {"internal_read_write", test_internal_read_write},
+        {"break", test_break},
+        {"done_callback", test_done_callback},
         {"watchdog", test_watchdog},
         {"parity", test_parity},
         {"bad_commands", test_bad_commands},
