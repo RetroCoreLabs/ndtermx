@@ -70,7 +70,8 @@ opening its USB serial port at 1200 baud. Details: [flashing](../c/docs/rp2350pc
 - A status line under the terminal (on or off: Win+B, or the menu).
 - Three video modes: 640 x 480, 720 x 400 and 720 x 480. Win+Left and Win+Right step through
   them, so a monitor that shows nothing can be fixed without seeing the menu.
-- The graphics board of the TDV 2200 and the Tektronix 4014 picture of the VT100.
+- The graphics board of the TDV 2200. The Tektronix 4014 picture of the VT100 is not shown on the board
+  yet; ndtermx shows it.
 - A light pen test (TDV 2200), with the USB mouse as the pen.
 - Screen savers, started after some minutes with no key (a setting) or at once with Win+Space.
   Saver 10 is a plain black screen.
