@@ -124,6 +124,10 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
     add_executable(test_kermit tests/test_kermit.c)
     target_link_libraries(test_kermit PRIVATE app_common test_support rt_warnings)
     add_test(NAME kermit COMMAND test_kermit)
+    # The OPCOM engine against the replies of a real ND-120/CX.
+    add_executable(test_opcom tests/test_opcom.c)
+    target_link_libraries(test_opcom PRIVATE app_common test_support rt_warnings)
+    add_test(NAME opcom COMMAND test_opcom)
     # The labels of the drawn keyboard in the real font: only where ndtermx is built.
     if(TARGET ndtermx)
         add_executable(test_key_font tests/test_key_font.c ndtermx/key_font.c ndtermx/screen_font.c
