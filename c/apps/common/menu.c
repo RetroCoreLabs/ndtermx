@@ -2245,7 +2245,7 @@ MenuAction menu_event(Menu *menu, const KeyEvent *event)
 }
 
 /* One row of the box: frame, text cut or filled to the width, frame. */
-static void box_row(Writer *w, int row, int col, int width, const char *text, bool chosen)
+void menu_box_row(Writer *w, int row, int col, int width, const char *text, bool chosen)
 {
     const int room = width - 4;
     int used = 0;
@@ -2278,6 +2278,34 @@ static void box_row(Writer *w, int row, int col, int width, const char *text, bo
 /* The help line at the foot of a page: a bar of black on cyan across the inside of the frame,
  * so it is never taken for a menu row (white on blue) or the chosen row (black on white).
  * Ronny, 4 December 2026. The help texts are ASCII, one byte a column. */
+void menu_key_columns(const char *const *keys, const char *const *names, size_t count,
+                      char *key_line, char *name_line, size_t cap)
+{
+    size_t at = 0u;
+
+    if ((keys == NULL) || (names == NULL) || (key_line == NULL) || (name_line == NULL) ||
+        (cap == 0u))
+    {
+        return;
+    }
+    for (size_t i = 0u; i < count; i++)
+    {
+        const size_t key = strlen(keys[i]);
+        const size_t name = strlen(names[i]);
+        const size_t wide = ((key > name) ? key : name) + 2u; /* two blanks between columns */
+
+        if ((at + wide) >= cap)
+        {
+            break;
+        }
+        (void)snprintf(&key_line[at], cap - at, "%-*s", (int)wide, keys[i]);
+        (void)snprintf(&name_line[at], cap - at, "%-*s", (int)wide, names[i]);
+        at += wide;
+    }
+    key_line[at] = '\0';
+    name_line[at] = '\0';
+}
+
 /* The two footer lines of the Files page: each F-key over the word for what it does, in
    columns (Ronny, 11 December 2026: one line of "F1plot F2slow ..." was too cramped). */
 static void files_footer(char *keys, char *names, size_t cap)
@@ -2286,24 +2314,8 @@ static void files_footer(char *keys, char *names, size_t cap)
                                          "F6", "F7", "F8", "F9", "F10"};
     static const char *const k_names[] = {"plot", "slow",   "view",  "send",   "copy",
                                           "rename", "mkdir", "delete", "stick/SD", "kermit"};
-    size_t at = 0u;
 
-    for (size_t i = 0u; i < (sizeof k_keys / sizeof k_keys[0]); i++)
-    {
-        const size_t key = strlen(k_keys[i]);
-        const size_t name = strlen(k_names[i]);
-        const size_t wide = ((key > name) ? key : name) + 2u; /* two blanks between columns */
-
-        if ((at + wide) >= cap)
-        {
-            break;
-        }
-        (void)snprintf(&keys[at], cap - at, "%-*s", (int)wide, k_keys[i]);
-        (void)snprintf(&names[at], cap - at, "%-*s", (int)wide, k_names[i]);
-        at += wide;
-    }
-    keys[at] = '\0';
-    names[at] = '\0';
+    menu_key_columns(k_keys, k_names, sizeof k_keys / sizeof k_keys[0], keys, names, cap);
 }
 
 static void box_footer(Writer *w, int row, int col, int width, const char *text)
@@ -2325,7 +2337,7 @@ static void box_footer(Writer *w, int row, int col, int width, const char *text)
     writer_text(w, ESC_TEXT "[0;1;37;44m" FRAME_V);
 }
 
-static void box_edge(Writer *w, int row, int col, int width, const char *title)
+void menu_box_edge(Writer *w, int row, int col, int width, const char *title)
 {
     const bool top = (title != NULL);
     int used = 0;
@@ -2368,12 +2380,13 @@ static int own_rows(const Menu *menu, Writer *w, int row, int col, int width)
         {
             const int at = first + i;
 
-            box_row(w, row + i, col, width,
-                    ((menu->log_lines != NULL) && (at < menu->log_count)) ? menu->log_lines[at] : "",
-                    false);
+            menu_box_row(w, row + i, col, width,
+                         ((menu->log_lines != NULL) && (at < menu->log_count)) ? menu->log_lines[at]
+                                                                               : "",
+                         false);
         }
         (void)snprintf(text, sizeof text, "> %s_", shown);
-        box_row(w, row + MENU_COMMAND_ROWS, col, width, text, true);
+        menu_box_row(w, row + MENU_COMMAND_ROWS, col, width, text, true);
         return MENU_COMMAND_ROWS + 1;
     }
     if (menu->page == MENU_PAGE_FILE_NAME)
@@ -2386,23 +2399,23 @@ static int own_rows(const Menu *menu, Writer *w, int row, int col, int width)
         {
             (void)snprintf(text, sizeof text, "New name for %s:", chosen_file(menu));
         }
-        box_row(w, row, col, width, text, false);
-        box_row(w, row + 1, col, width, "  (nothing of that name may be there)", false);
+        menu_box_row(w, row, col, width, text, false);
+        menu_box_row(w, row + 1, col, width, "  (nothing of that name may be there)", false);
     }
     else if (menu->page == MENU_PAGE_PUSH_EDIT)
     {
         (void)snprintf(text, sizeof text, "P%d, at most %u bytes. A control byte as hex:",
                        menu->slot + 1, (unsigned)rt_term_push_capacity(menu->slot + 1));
-        box_row(w, row, col, width, text, false);
-        box_row(w, row + 1, col, width, "  <0D> CR  <0A> LF  <1B> ESC  <3C> is <", false);
+        menu_box_row(w, row, col, width, text, false);
+        menu_box_row(w, row + 1, col, width, "  <0D> CR  <0A> LF  <1B> ESC  <3C> is <", false);
     }
     else
     {
-        box_row(w, row, col, width, "Text colour, then background, as hex:", false);
-        box_row(w, row + 1, col, width, "  #00FF88 #001911   #FFBF00 #0A0800", false);
+        menu_box_row(w, row, col, width, "Text colour, then background, as hex:", false);
+        menu_box_row(w, row + 1, col, width, "  #00FF88 #001911   #FFBF00 #0A0800", false);
     }
     (void)snprintf(text, sizeof text, "> %s_", shown);
-    box_row(w, row + 2, col, width, text, true);
+    menu_box_row(w, row + 2, col, width, text, true);
     return 3;
 }
 
@@ -2433,7 +2446,7 @@ size_t menu_draw(const Menu *menu, int rows, int cols, char *buf, size_t cap)
     int row = top_row + 1;
 
     writer_text(&w, ESC_TEXT "[?25l");
-    box_edge(&w, top_row, col, width, page_title(menu));
+    menu_box_edge(&w, top_row, col, width, page_title(menu));
     if (typing)
     {
         row += own_rows(menu, &w, row, col, width);
@@ -2441,10 +2454,10 @@ size_t menu_draw(const Menu *menu, int rows, int cols, char *buf, size_t cap)
     for (int i = 0; !typing && (i < list); i++)
     {
         item_text(menu, first + i, text, sizeof text);
-        box_row(&w, row, col, width, text, (first + i) == menu->selected);
+        menu_box_row(&w, row, col, width, text, (first + i) == menu->selected);
         row++;
     }
-    box_row(&w, row, col, width, menu->message, false);
+    menu_box_row(&w, row, col, width, menu->message, false);
     if (files)
     {
         char keys[TEXT_MAX];
@@ -2453,7 +2466,7 @@ size_t menu_draw(const Menu *menu, int rows, int cols, char *buf, size_t cap)
         files_footer(keys, names, sizeof keys);
         box_footer(&w, row + 1, col, width, keys);
         box_footer(&w, row + 2, col, width, names);
-        box_edge(&w, row + 3, col, width, NULL);
+        menu_box_edge(&w, row + 3, col, width, NULL);
         writer_text(&w, ESC_TEXT "[0m");
         buf[w.used] = '\0';
         return w.full ? 0u : w.used;
@@ -2465,7 +2478,7 @@ size_t menu_draw(const Menu *menu, int rows, int cols, char *buf, size_t cap)
                : typing ? "Return: use   Esc: back   F12: close"
                : (menu->page == MENU_PAGE_VIEW) ? "Up/Down PgUp/PgDn Home/End   Esc: back"
                         : "Up/Down, Return   Esc: back   F12: close");
-    box_edge(&w, row + 2, col, width, NULL);
+    menu_box_edge(&w, row + 2, col, width, NULL);
     writer_text(&w, ESC_TEXT "[0m");
     buf[w.used] = '\0';
     return w.full ? 0u : w.used;

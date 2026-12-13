@@ -27,6 +27,7 @@
 #include "keys_in.h"
 #include "rtnet/rt_conn.h"
 #include "settings.h"
+#include "writer.h"
 
 #define MENU_LINE_MAX    120u /**< longest typed address, without the NUL */
 #define MENU_MESSAGE_MAX 80u  /**< longest message, without the NUL */
@@ -266,6 +267,42 @@ MenuAction menu_event(Menu *menu, const KeyEvent *event);
  *         or for a NULL pointer.
  */
 size_t menu_draw(const Menu *menu, int rows, int cols, char *buf, size_t cap);
+
+/**
+ * @brief One row of a menu box: frame, the text cut or filled to the width, frame. Shared by
+ *        every box drawn over the terminal (the menu, the OPCOM tool), so they look the same.
+ * @param w      The writer.
+ * @param row    Screen row, from 0.
+ * @param col    Screen column of the left frame, from 0.
+ * @param width  Columns of the box with its frame.
+ * @param text   The text, UTF-8; counted in characters.
+ * @param chosen Drawn inverted (black on white), as the chosen row.
+ */
+void menu_box_row(Writer *w, int row, int col, int width, const char *text, bool chosen);
+
+/**
+ * @brief The top edge of a menu box with its title, or the bottom edge.
+ * @param w     The writer.
+ * @param row   Screen row, from 0.
+ * @param col   Screen column, from 0.
+ * @param width Columns of the box.
+ * @param title The title on the top edge; NULL for the bottom edge.
+ */
+void menu_box_edge(Writer *w, int row, int col, int width, const char *title);
+
+/**
+ * @brief The two lines of a key bar: each key over its word, in columns as wide as the longer
+ *        of the two and two blanks (the Files page, Ronny 11 December 2026). Columns that do
+ *        not fit in cap are left out.
+ * @param keys      The keys ("F1", "Return").
+ * @param names     The word for each.
+ * @param count     How many.
+ * @param key_line  Gets the line of keys, ended with NUL.
+ * @param name_line Gets the line of words, ended with NUL.
+ * @param cap       Room in each of the two.
+ */
+void menu_key_columns(const char *const *keys, const char *const *names, size_t count,
+                      char *key_line, char *name_line, size_t cap);
 
 /**
  * @brief The English name of a keyboard language, for example "Norwegian".
