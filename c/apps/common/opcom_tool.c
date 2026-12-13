@@ -424,6 +424,7 @@ void opcom_tool_open(OpcomTool *tool, Opcom *opcom)
     tool->opcom = opcom;
     tool->machine = OPCOM_TOOL_STOPPED;
     tool->page = OPCOM_TOOL_DEBUG;
+    tool->in_page = false;
     tool->leaving = false;
     tool->edit = EDIT_NONE;
     if (tool->step_count < 1)
@@ -720,10 +721,13 @@ static void debug_letter(OpcomTool *tool, uint32_t c)
     }
     else if (c == (uint32_t)'e')
     {
-        /* ESC leaves OPCOM; what the CPU then does is unverified, so the tool leaves too */
+        /* ESC leaves OPCOM's examine and command state; what the CPU then holds is
+           unverified, so every value counts as unknown, as after master clear; the tool
+           stays (decided by Ronny's design: only run, break and boot close it) */
         if (queue_kind(tool, OPCOM_ESC, TAG_NONE, 0) == 0)
         {
-            tool->leaving = true;
+            forget_all(tool);
+            (void)snprintf(tool->detail, sizeof tool->detail, "ESC sent");
         }
     }
     else
@@ -887,6 +891,46 @@ static void move_key(OpcomTool *tool, int host)
     }
 }
 
+/* The list of pages has the keys (layout C of the design): Up and Down choose a page, Right
+   (or Return) goes into it, if the state allows it. */
+static void list_key(OpcomTool *tool, const KeyEvent *event)
+{
+    if (event->kind != KEY_EVENT_KEY)
+    {
+        return;
+    }
+    if ((event->host == RT_HOST_UP) || (event->host == RT_HOST_DOWN))
+    {
+        tool->page = (OpcomToolPage)clamp((int)tool->page + ((event->host == RT_HOST_UP) ? -1 : 1),
+                                          0, OPCOM_TOOL_PAGES - 1);
+    }
+    else if (((event->host == RT_HOST_RIGHT) || (event->host == RT_HOST_RETURN)) &&
+             opcom_tool_page_allowed(tool->machine, tool->page))
+    {
+        tool->in_page = true;
+    }
+    else
+    {
+        /* other keys do nothing in the list */
+    }
+}
+
+/* Left goes back to the list only where it does not move a cursor in the page. */
+static bool at_left_edge(const OpcomTool *tool)
+{
+    switch (tool->page)
+    {
+    case OPCOM_TOOL_REGISTERS:
+        return tool->reg_col == 0;
+    case OPCOM_TOOL_INTERNAL:
+        return (tool->internal_sel % 4) == 0;
+    case OPCOM_TOOL_MEMORY:
+        return (tool->mem_sel % OPCOM_TOOL_MEM_COLS) == 0;
+    default:
+        return true;
+    }
+}
+
 OpcomToolAction opcom_tool_event(OpcomTool *tool, const KeyEvent *event)
 {
     if ((tool == NULL) || (event == NULL) || !tool->open)
@@ -908,17 +952,15 @@ OpcomToolAction opcom_tool_event(OpcomTool *tool, const KeyEvent *event)
         edit_event(tool, event);
         return OPCOM_TOOL_STAY;
     }
-    if (is_key && (event->host == RT_HOST_TAB))
+    if (!tool->in_page)
     {
-        /* Tab and Shift+Tab: the next and the page before in the list */
-        const int step =
-            ((event->mods & (unsigned)RT_MOD_SHIFT) != 0u) ? (OPCOM_TOOL_PAGES - 1) : 1;
-
-        tool->page = (OpcomToolPage)(((int)tool->page + step) % OPCOM_TOOL_PAGES);
+        list_key(tool, event);
         return OPCOM_TOOL_STAY;
     }
-    if (!opcom_tool_page_allowed(tool->machine, tool->page))
+    if (is_key &&
+        ((event->host == RT_HOST_ESCAPE) || ((event->host == RT_HOST_LEFT) && at_left_edge(tool))))
     {
+        tool->in_page = false; /* back to the list of pages (layout C) */
         return OPCOM_TOOL_STAY;
     }
     if (event->kind == KEY_EVENT_TEXT)
@@ -1234,24 +1276,30 @@ static size_t bar_keys(const OpcomTool *tool, const char **keys, const char **na
         {"0-7", "digit"}, {"Return", "write"}, {"Esc", "cancel"}, {"F12", "exit"}};
     static const char *const k_debug[][2] = {
         {"Z", "step"},        {"B", "break"},     {"R", "run from"}, {"M", "macl"},  {"E", "esc"},
-        {"Space", "refresh"}, {"Up/Dn", "field"}, {"Tab", "page"},   {"F12", "exit"}};
+        {"Space", "refresh"}, {"Up/Dn", "field"}, {"Left", "list"},  {"F12", "exit"}};
     static const char *const k_regs[][2] = {
         {"Space", "refresh"}, {"arrows", "pick"}, {"Return", "read one"}, {"0-7 Ret", "set"},
-        {"+ -", "level"},     {"Tab", "page"},    {"F12", "exit"}};
+        {"+ -", "level"},     {"Left", "list"},   {"F12", "exit"}};
     static const char *const k_internal_keys[][2] = {{"Space", "refresh"},   {"arrows", "pick"},
                                                      {"Return", "read one"}, {"0-7 Ret", "set"},
-                                                     {"Tab", "page"},        {"F12", "exit"}};
+                                                     {"Left", "list"},       {"F12", "exit"}};
     static const char *const k_memory[][2] = {
         {"Space", "refresh"}, {"arrows", "move"}, {"PgUp/Dn", "page"}, {"F", "address"},
-        {"0-7 Ret", "set"},   {"Tab", "page"},    {"F12", "exit"}};
+        {"0-7 Ret", "set"},   {"Left", "list"},   {"F12", "exit"}};
     static const char *const k_code[][2] = {
         {"Space", "refresh"}, {"Up/Dn", "line"}, {"PgUp/Dn", "page"}, {"F", "address"},
-        {"0-7 Ret", "set"},   {"Tab", "page"},   {"F12", "exit"}};
-    static const char *const k_other[][2] = {{"Tab", "page"}, {"F12", "exit"}};
+        {"0-7 Ret", "set"},   {"Left", "list"},  {"F12", "exit"}};
+    static const char *const k_other[][2] = {{"Left", "list"}, {"F12", "exit"}};
+    static const char *const k_list[][2] = {{"Up/Dn", "page"}, {"Right", "open"}, {"F12", "exit"}};
     const char *const(*table)[2] = k_other;
     size_t count = sizeof k_other / sizeof k_other[0];
 
-    if (tool->edit != EDIT_NONE)
+    if (!tool->in_page)
+    {
+        table = k_list;
+        count = sizeof k_list / sizeof k_list[0];
+    }
+    else if (tool->edit != EDIT_NONE)
     {
         table = k_edit;
         count = sizeof k_edit / sizeof k_edit[0];

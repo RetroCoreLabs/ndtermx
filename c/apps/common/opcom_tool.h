@@ -81,6 +81,7 @@ typedef struct
     Opcom *opcom;
     OpcomToolMachine machine;
     OpcomToolPage page;
+    bool in_page; /**< the keys go to the page; false: to the list of pages on the left */
     bool leaving; /**< a start was sent: leave once its bytes are out (opcom_tool_tick) */
     char detail[OPCOM_TOOL_DETAIL_MAX]; /**< top line: "CPU stopped", "stepped to 170005" */
     char clock[OPCOM_TOOL_CLOCK_MAX];   /**< the time of the last opcom_tool_tick */

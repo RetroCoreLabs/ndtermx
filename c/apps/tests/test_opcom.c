@@ -514,12 +514,16 @@ static OpcomToolAction tool_key(int host)
     return opcom_tool_event(&s_tool, &e);
 }
 
+/* Up and Down in the list of pages, then Right into the page (layout C). */
 static void tool_page(OpcomToolPage page)
 {
+    s_tool.in_page = false;
     while (s_tool.page != page)
     {
-        (void)tool_key(RT_HOST_TAB);
+        (void)tool_key((s_tool.page < page) ? RT_HOST_DOWN : RT_HOST_UP);
     }
+    (void)tool_key(RT_HOST_RIGHT);
+    CHECK(s_tool.in_page);
 }
 
 /* Nothing is read by itself: opening sends nothing, and every value is "------". */
@@ -545,6 +549,7 @@ static void test_tool_reads_nothing_by_itself(void)
 static void test_tool_step(void)
 {
     tool_reset();
+    tool_page(OPCOM_TOOL_DEBUG);
     reply("Z\r", CRLF_HASH);
     reply("0<17RD\r", CRLF_HASH "\r"
                       "000000 /000051 177777 000005 170400 000011 073567 000001 000002 \r\n"
@@ -570,6 +575,7 @@ static void test_tool_run_closes(void)
 {
     tool_reset();
     s_tool.regs_known[0][2] = true;
+    tool_page(OPCOM_TOOL_DEBUG);
     (void)tool_key(RT_HOST_DOWN);
     (void)tool_key(RT_HOST_DOWN); /* Run from */
     (void)tool_text("170000");
@@ -606,6 +612,25 @@ static void test_tool_memory_edit(void)
     (void)tool_key(RT_HOST_RETURN);
     CHECK_INT(s_tool.mem_base, 0170000);
     CHECK(!s_tool.mem_known[0]); /* a new address is not read by itself */
+}
+
+/* E sends ESC and stays; every value is unknown after it. Left goes back to the list. */
+static void test_tool_esc_stays(void)
+{
+    tool_reset();
+    tool_page(OPCOM_TOOL_DEBUG);
+    s_tool.regs_known[0][2] = true;
+    (void)tool_text("e");
+    pump();
+    CHECK_STR(s_sent, "\x1b");
+    CHECK(!s_tool.leaving);
+    CHECK(s_tool.open);
+    CHECK(!s_tool.regs_known[0][2]);
+    CHECK_INT(opcom_tool_tick(&s_tool, "12:41:06"), OPCOM_TOOL_STAY);
+    (void)tool_key(RT_HOST_LEFT);
+    CHECK(!s_tool.in_page);
+    (void)tool_key(RT_HOST_DOWN);
+    CHECK_INT(s_tool.page, OPCOM_TOOL_REGISTERS);
 }
 
 /* F12 leaves at once from any page. */
@@ -659,6 +684,7 @@ int main(int argc, char **argv)
         {"tool_run_closes", test_tool_run_closes},
         {"tool_memory_edit", test_tool_memory_edit},
         {"tool_f12", test_tool_f12},
+        {"tool_esc_stays", test_tool_esc_stays},
         {"tool_pil_and_ald", test_tool_pil_and_ald},
     };
 
