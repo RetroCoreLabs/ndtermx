@@ -46,6 +46,20 @@ void app_host_settings_load(App *app, AppSettings *settings, char *error, size_t
 }
 
 /* The names of serial_rp2350pc.c: uext1, uext2 (or its older name uart1), usb, usb1, usb2. */
+void app_host_clock(const App *app, char *out, size_t cap)
+{
+    /* the board keeps no time of day (no clock is set at start): the time since the start,
+       from the clock of app_tick */
+    const unsigned seconds = (app != NULL) ? (unsigned)(app->now_ms / 1000u) : 0u;
+
+    if ((out == NULL) || (cap == 0u))
+    {
+        return;
+    }
+    (void)snprintf(out, cap, "%02u:%02u:%02u", (seconds / 3600u) % 100u, (seconds / 60u) % 60u,
+                   seconds % 60u);
+}
+
 void app_host_line_name(const char *host, char *out, size_t cap)
 {
     if ((out == NULL) || (cap == 0u))

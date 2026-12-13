@@ -357,6 +357,12 @@ static void menu_action(App *app, MenuAction action)
         app->saved.kermitauto = app->menu.settings.kermitauto;
         save_settings(app);
         break;
+    case MENU_OPCOM:
+        /* the engine first: opcom_init clears it, and the tool sets its done callback */
+        app_opcom(app, true);
+        opcom_tool_open(&app->opcom_tool, &app->opcom);
+        app->menu.opcom_tool = &app->opcom_tool;
+        break;
     case MENU_KERMIT_RECEIVE:
         app->kermit_receive_wanted = true; /* the board does it (ports/rp2350pc/main.c) */
         break;
@@ -686,6 +692,15 @@ void app_activity(App *app)
     }
 }
 
+/* The OPCOM tool closed: OPCOM mode ends and the terminal is the user's again (spec "The
+   machine states": "the tool closes and the terminal is handed back"). */
+static void opcom_tool_close(App *app)
+{
+    app_opcom(app, false);
+    app->menu.open = false;
+    app->menu_changed = true;
+}
+
 bool app_event(App *app, const KeyEvent *event)
 {
     if ((app == NULL) || (event == NULL))
@@ -718,6 +733,17 @@ bool app_event(App *app, const KeyEvent *event)
            transfer's, so Esc is not sent either. */
         app->kermit_cancel_wanted = true;
         return true;
+    }
+    if (app->menu.open && app->opcom_tool.open)
+    {
+        /* the tool takes every key but Ctrl+F12; Text for keys it took is left out, as for
+           the menu */
+        if (opcom_tool_event(&app->opcom_tool, event) == OPCOM_TOOL_LEAVE)
+        {
+            opcom_tool_close(app);
+        }
+        app->menu_changed = true;
+        return is_key && (typed_char(event) == 0u);
     }
     if (app->menu.open)
     {
@@ -844,6 +870,7 @@ void app_opcom(App *app, bool on)
 
 static int saver_pick(App *app);
 
+
 void app_tick(App *app, uint64_t now_ms)
 {
     RtConnStatus status;
@@ -863,6 +890,16 @@ void app_tick(App *app, uint64_t now_ms)
         {
             app->opcom_serial = app->opcom.log_serial;
             app->menu_changed = true; /* new answers for the menu to show */
+        }
+        if (app->opcom_tool.open)
+        {
+            char clock[OPCOM_TOOL_CLOCK_MAX];
+
+            app_host_clock(app, clock, sizeof clock);
+            if (opcom_tool_tick(&app->opcom_tool, clock) == OPCOM_TOOL_LEAVE)
+            {
+                opcom_tool_close(app);
+            }
         }
     }
     keep_push_loads(app);

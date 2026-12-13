@@ -1,0 +1,181 @@
+/*
+ * opcom_tool.h - the OPCOM tool: the screens over the OPCOM engine (opcom.h) that read, set,
+ * step and start an ND-100 through the OPCOM console microcode. The same in ndterm, ndtermx
+ * and the RP2350pc board; the screen and its keys are decided in c/docs/opcom-tool.md.
+ *
+ * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 RetroTerm Contributors
+ *
+ * No operating system. The program opens the tool with the engine running (app_opcom), gives
+ * it the keys (opcom_tool_event) and the clock (opcom_tool_tick), and writes the box that
+ * opcom_tool_draw gives over the screen. The tool reads nothing by itself: a value is read when
+ * the user presses Space or Return, or again after a step (c/docs/opcom-tool.md, "The machine
+ * states"). After a start every value counts as unknown and is drawn as "------".
+ *
+ * One OpcomTool is used by one thread, with its engine.
+ */
+#ifndef OPCOM_TOOL_H
+#define OPCOM_TOOL_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "keys_in.h"
+#include "opcom.h"
+
+#define OPCOM_TOOL_INTERNALS  20 /**< rows of the Internal page (c/docs/opcom-tool.md) */
+#define OPCOM_TOOL_MEM_ROWS   16 /**< rows of the Memory page */
+#define OPCOM_TOOL_MEM_COLS   8  /**< words in a row of the Memory page */
+#define OPCOM_TOOL_MEM_WORDS  (OPCOM_TOOL_MEM_ROWS * OPCOM_TOOL_MEM_COLS)
+#define OPCOM_TOOL_CODE_WORDS 15 /**< lines of the Code page */
+#define OPCOM_TOOL_AROUND     8  /**< words around P on the Debug page: P-3 to P+4 */
+#define OPCOM_TOOL_CLOCK_MAX  12 /**< "12:41:05" and the NUL */
+#define OPCOM_TOOL_DETAIL_MAX                                                                      \
+    (OPCOM_LOG_LEN + 8)       /**< the top line detail: "failed: " and an error */
+#define OPCOM_TOOL_EDIT_MAX 7 /**< octal digits typed on the edit line: 6, and the NUL */
+
+/** The pages, in the order of the list on the left. */
+typedef enum
+{
+    OPCOM_TOOL_DEBUG,
+    OPCOM_TOOL_REGISTERS,
+    OPCOM_TOOL_INTERNAL,
+    OPCOM_TOOL_MEMORY,
+    OPCOM_TOOL_CODE,
+    OPCOM_TOOL_IOX,
+    OPCOM_TOOL_BOOT,
+    OPCOM_TOOL_FILES,
+    OPCOM_TOOL_CONSOLE,
+    OPCOM_TOOL_LOG,
+    OPCOM_TOOL_PAGES /**< not a page: how many */
+} OpcomToolPage;
+
+/** What the machine is doing while the tool is open; Running means the tool has closed. */
+typedef enum
+{
+    OPCOM_TOOL_STOPPED,     /**< OPCOM answers */
+    OPCOM_TOOL_SPEED_LOADER /**< NDBoot runs (fast load); OPCOM does not answer */
+} OpcomToolMachine;
+
+/** When the values of a page were read, for the right of the top line. */
+typedef enum
+{
+    OPCOM_TOOL_NOT_READ,            /**< never read while the tool was open */
+    OPCOM_TOOL_READ_AT,             /**< read at OpcomTool.read_clock */
+    OPCOM_TOOL_READ_AFTER_STEP,     /**< read again after a step */
+    OPCOM_TOOL_NOT_READ_SINCE_START /**< the CPU was started since: every value unknown */
+} OpcomToolRead;
+
+/** What the program does after an event or a tick. */
+typedef enum
+{
+    OPCOM_TOOL_STAY, /**< nothing; draw again */
+    OPCOM_TOOL_LEAVE /**< the tool closed: stop OPCOM mode and give the terminal back */
+} OpcomToolAction;
+
+/** The tool. Zero it before the first opcom_tool_open; the fields are for reading. */
+typedef struct
+{
+    bool open;
+    Opcom *opcom;
+    OpcomToolMachine machine;
+    OpcomToolPage page;
+    bool leaving; /**< a start was sent: leave once its bytes are out (opcom_tool_tick) */
+    char detail[OPCOM_TOOL_DETAIL_MAX]; /**< top line: "CPU stopped", "stepped to 170005" */
+    char clock[OPCOM_TOOL_CLOCK_MAX];   /**< the time of the last opcom_tool_tick */
+    OpcomToolRead read[OPCOM_TOOL_PAGES];
+    char read_clock[OPCOM_TOOL_PAGES][OPCOM_TOOL_CLOCK_MAX];
+    /* The values, kept here and not in the engine: opcom_init clears the engine each time the
+       tool opens, and the values must outlive that until a start. */
+    uint16_t regs[OPCOM_LEVELS][OPCOM_REGS]; /**< S D P B L A T X, as opcom.h */
+    bool regs_known[OPCOM_LEVELS][OPCOM_REGS];
+    uint16_t internal[OPCOM_TOOL_INTERNALS]; /**< by row of the Internal page */
+    bool internal_known[OPCOM_TOOL_INTERNALS];
+    uint16_t mem_base;
+    uint16_t mem[OPCOM_TOOL_MEM_WORDS];
+    bool mem_known[OPCOM_TOOL_MEM_WORDS];
+    uint16_t code_base;
+    uint16_t code[OPCOM_TOOL_CODE_WORDS];
+    bool code_known[OPCOM_TOOL_CODE_WORDS];
+    uint16_t around_base;
+    uint16_t around[OPCOM_TOOL_AROUND];
+    bool around_known;
+    /* Where the user is on each page. */
+    int reg_level;    /**< Registers: the level row, 0 to 15 */
+    int reg_col;      /**< Registers: the column, 0 to 7 in the order P X T A D L S B */
+    int internal_sel; /**< Internal: the row */
+    int mem_sel;      /**< Memory: the word, 0 to OPCOM_TOOL_MEM_WORDS - 1 */
+    int code_sel;     /**< Code: the line */
+    int debug_sel;    /**< Debug: 0 step count, 1 break at, 2 run from */
+    int step_count;
+    uint16_t break_at;
+    uint16_t run_from;
+    /* The edit line: a value or an address being typed. */
+    int edit;                            /**< 0 none, else what is typed (opcom_tool.c) */
+    char edit_text[OPCOM_TOOL_EDIT_MAX]; /**< the octal digits */
+} OpcomTool;
+
+/**
+ * @brief Open the tool on the Debug page. The values read before stay, unless the CPU was
+ *        started since. The engine is to be set up (opcom_init) just before: the tool sets its
+ *        done callback.
+ * @param tool  The tool.
+ * @param opcom The engine, running in OPCOM mode.
+ */
+void opcom_tool_open(OpcomTool *tool, Opcom *opcom);
+
+/**
+ * @brief Take one key or typed character.
+ * @param tool  The tool.
+ * @param event The event.
+ * @return OPCOM_TOOL_LEAVE when the tool closed (F12, or Esc of OPCOM), else OPCOM_TOOL_STAY.
+ */
+OpcomToolAction opcom_tool_event(OpcomTool *tool, const KeyEvent *event);
+
+/**
+ * @brief The clock: after a start the tool leaves when the engine has sent it.
+ * @param tool  The tool.
+ * @param clock The time of day as "HH:MM:SS", for the "read" note of the top line.
+ * @return OPCOM_TOOL_LEAVE when the tool closed, else OPCOM_TOOL_STAY.
+ */
+OpcomToolAction opcom_tool_tick(OpcomTool *tool, const char *clock);
+
+/**
+ * @brief Write the tool over the screen, as ANSI codes and UTF-8, in the menu's box.
+ * @param tool The tool.
+ * @param rows Rows the box may use from the top.
+ * @param cols Columns of the window.
+ * @param buf  Gets the bytes, and a 0 after them.
+ * @param cap  Room in buf, the 0 included.
+ * @return Number of bytes, the 0 not counted; 0 when closed, the box did not fit or for a NULL
+ *         pointer.
+ */
+size_t opcom_tool_draw(const OpcomTool *tool, int rows, int cols, char *buf, size_t cap);
+
+/**
+ * @brief Tell if a page can be used in a machine state; one that cannot is marked in the list.
+ * @param machine The state.
+ * @param page    The page.
+ * @return true when it can.
+ */
+bool opcom_tool_page_allowed(OpcomToolMachine machine, OpcomToolPage page);
+
+/**
+ * @brief The program level the CPU is on: bits 8 to 11 of STS (nd100x src/cpu/cpu_types.h:642,
+ *        CURR_LEVEL).
+ * @param sts The STS register (internal register I1).
+ * @return 0 to 15.
+ */
+int opcom_tool_pil(uint16_t sts);
+
+/**
+ * @brief ALD (internal register I12) as words: "bootstrap from device 500, load and run"
+ *        (RetroTerm OpcomAldDecoder.cs Decode).
+ * @param ald  The value.
+ * @param text Gets the words.
+ * @param cap  Room in text.
+ */
+void opcom_tool_ald_text(uint16_t ald, char *text, size_t cap);
+
+#endif

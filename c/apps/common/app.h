@@ -25,6 +25,7 @@
 #include "keys_in.h"
 #include "menu.h"
 #include "opcom.h"
+#include "opcom_tool.h"
 #include "options.h"
 #include "saver.h"
 
@@ -124,6 +125,7 @@ typedef struct
                                                                                  before, put back
                                                                                  when it ends */
     void *opcom_saved_ctx;
+    OpcomTool opcom_tool; /**< the OPCOM tool (F12 Send, "OPCOM tool"): the menu's page */
 } App;
 
 /**

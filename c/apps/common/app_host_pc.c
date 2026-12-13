@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <time.h>
 
 #include "mcp.h"
 #include "settings_file.h"
@@ -49,6 +50,25 @@ void app_host_settings_load(App *app, AppSettings *settings, char *error, size_t
 
     /* bad lines left out */
     (void)settings_load(settings, use_old ? old : app->settings_file, error, cap);
+}
+
+void app_host_clock(const App *app, char *out, size_t cap)
+{
+    const time_t now = time(NULL);
+    /* localtime, not localtime_r: Windows has no localtime_r, and one thread calls this */
+    const struct tm *const local = localtime(&now);
+
+    (void)app;
+    if ((out == NULL) || (cap == 0u))
+    {
+        return;
+    }
+    if (local == NULL)
+    {
+        out[0] = '\0';
+        return;
+    }
+    (void)snprintf(out, cap, "%02d:%02d:%02d", local->tm_hour, local->tm_min, local->tm_sec);
 }
 
 void app_host_line_name(const char *host, char *out, size_t cap)

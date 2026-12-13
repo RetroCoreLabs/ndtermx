@@ -36,6 +36,15 @@ void app_host_settings_load(App *app, AppSettings *settings, char *error, size_t
 void app_host_line_name(const char *host, char *out, size_t cap);
 
 /**
+ * @brief The time as "HH:MM:SS", for the OPCOM tool's "read 12:41:05": the time of day on a
+ *        PC; the time since the start on the RP2350pc, which has no clock of the day set.
+ * @param app The program.
+ * @param out Gets the text.
+ * @param cap Bytes of out.
+ */
+void app_host_clock(const App *app, char *out, size_t cap);
+
+/**
  * @brief Keep the settings for the next start.
  * @param app      The program.
  * @param settings The settings to keep.

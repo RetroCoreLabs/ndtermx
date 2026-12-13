@@ -25,6 +25,7 @@
 #include <stddef.h>
 
 #include "keys_in.h"
+#include "opcom_tool.h"
 #include "rtnet/rt_conn.h"
 #include "settings.h"
 #include "writer.h"
@@ -67,6 +68,8 @@ typedef enum
     MENU_PAGE_VIEW,      /**< one file as text or hex (view_line), for reading */
     MENU_PAGE_FILE_NAME, /**< a new name for the chosen file, typed on a line */
     MENU_PAGE_FILE_DELETE, /**< asks before the chosen file is deleted; Y or N */
+    MENU_PAGE_OPCOM,       /**< the OPCOM tool (opcom_tool), drawn by opcom_tool_draw; its
+                                keys go to opcom_tool_event, not to menu_event */
     MENU_PAGE_QUIT       /**< "Disconnect and quit?" while connected; Y or N; the last page */
 } MenuPage;
 
@@ -107,6 +110,7 @@ typedef enum
     MENU_TEST_GRID,    /**< show the grid test picture (RP2350pc); the menu closed */
     MENU_TEST_FRAME,   /**< show the frame-and-characters test picture (RP2350pc); menu closed */
     MENU_FILE,         /**< do menu.key (a MenuFile) with file menu.slot (file_names) */
+    MENU_OPCOM,        /**< open the OPCOM tool (opcom_tool) on MENU_PAGE_OPCOM */
     MENU_QUIT          /**< end the program */
 } MenuAction;
 
@@ -200,6 +204,7 @@ typedef struct
                                                  Telnet or SSH is chosen, the host while Serial */
     char stats[MENU_STATS_MAX][MENU_STAT_LEN + 1u];
     int stat_count;
+    const OpcomTool *opcom_tool; /**< drawn on MENU_PAGE_OPCOM; set by the program */
 } Menu;
 
 /**

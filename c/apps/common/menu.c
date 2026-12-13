@@ -75,6 +75,7 @@ enum
     ITEM_SEND,
     ITEM_BREAK,
     ITEM_KERMIT_RECEIVE, /* wait for a file from the host by Kermit, a board only */
+    ITEM_OPCOM,          /* the OPCOM tool (opcom_tool.h): it talks over the line */
     /* Screen (GROUP_SCREEN): actions only */
     ITEM_CLEAR,     /* clear the text screen (Ronny, 10 December 2026: under Screen) */
     ITEM_MONITOR,   /* what the monitor says of itself (EDID), when the program gives it */
@@ -143,7 +144,7 @@ static const char *chosen_file(const Menu *menu)
    Screen; the test rows are in GROUP_TESTS. */
 static int item_group(int item)
 {
-    if ((item >= ITEM_SEND) && (item <= ITEM_KERMIT_RECEIVE))
+    if ((item >= ITEM_SEND) && (item <= ITEM_OPCOM))
     {
         return GROUP_SEND;
     }
@@ -742,6 +743,9 @@ static void main_item(const Menu *menu, int item, char *text, size_t cap)
     case ITEM_KERMIT_RECEIVE:
         (void)snprintf(text, cap, "Kermit receive (a file from the host, to DOWNLOADS)");
         break;
+    case ITEM_OPCOM:
+        (void)snprintf(text, cap, "OPCOM tool ...");
+        break;
     case ITEM_KERMITAUTO:
         (void)snprintf(text, cap, "%-17s : %s", "Kermit auto-recv",
                        menu->settings.kermitauto ? "on (a Kermit send from the host starts it)"
@@ -1135,6 +1139,7 @@ static const char *page_title(const Menu *menu)
                                                              "View",
                                                              "Rename",
                                                              "Delete?",
+                                                             "OPCOM",
                                                              "Disconnect and quit?"};
     /* one title per page: a missing one put every later title on the wrong page (Hardware,
        9 December 2026) */
@@ -1337,6 +1342,9 @@ static MenuAction take_main(Menu *menu)
     case ITEM_KERMIT_RECEIVE:
         menu->open = false;
         return MENU_KERMIT_RECEIVE;
+    case ITEM_OPCOM:
+        go(menu, MENU_PAGE_OPCOM, 0); /* the program opens the tool and draws it (menu_draw) */
+        return MENU_OPCOM;
     case ITEM_KERMITAUTO:
         menu->settings.kermitauto = !menu->settings.kermitauto; /* stays on the row */
         return MENU_SET_KERMITAUTO;
@@ -2425,6 +2433,11 @@ size_t menu_draw(const Menu *menu, int rows, int cols, char *buf, size_t cap)
         (cols < 20))
     {
         return 0u;
+    }
+    if (menu->page == MENU_PAGE_OPCOM)
+    {
+        /* the tool has its own box; drawn from here so every program shows it as the menu */
+        return opcom_tool_draw(menu->opcom_tool, rows, cols, buf, cap);
     }
     /* one byte kept for the 0 at the end: callers and tests read buf as a C string, and
        without it a shorter draw showed the end of a longer one before it */

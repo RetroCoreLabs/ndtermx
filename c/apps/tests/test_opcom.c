@@ -13,6 +13,8 @@
 #include <string.h>
 
 #include "opcom.h"
+#include "opcom_tool.h"
+#include "retroterm/rt_keys.h"
 
 #define FAKE_MAX    4096
 #define REPLIES_MAX 8
@@ -480,6 +482,157 @@ static void test_bad_commands(void)
     CHECK_STR(s_sent, "");
 }
 
+/* ---- the OPCOM tool (opcom_tool.h): the rules of c/docs/opcom-tool.md --------------------- */
+
+static OpcomTool s_tool;
+
+static void tool_reset(void)
+{
+    fake_reset();
+    memset(&s_tool, 0, sizeof s_tool);
+    opcom_tool_open(&s_tool, &s_op);
+    (void)opcom_tool_tick(&s_tool, "12:41:05");
+}
+
+static OpcomToolAction tool_text(const char *text)
+{
+    OpcomToolAction action = OPCOM_TOOL_STAY;
+
+    for (size_t i = 0u; text[i] != '\0'; i++)
+    {
+        const KeyEvent e = {.kind = KEY_EVENT_TEXT, .codepoint = (uint32_t)(uint8_t)text[i]};
+
+        action = opcom_tool_event(&s_tool, &e);
+    }
+    return action;
+}
+
+static OpcomToolAction tool_key(int host)
+{
+    const KeyEvent e = {.kind = KEY_EVENT_KEY, .host = host};
+
+    return opcom_tool_event(&s_tool, &e);
+}
+
+static void tool_page(OpcomToolPage page)
+{
+    while (s_tool.page != page)
+    {
+        (void)tool_key(RT_HOST_TAB);
+    }
+}
+
+/* Nothing is read by itself: opening sends nothing, and every value is "------". */
+static void test_tool_reads_nothing_by_itself(void)
+{
+    static char buf[16384];
+
+    tool_reset();
+    CHECK_STR(s_sent, "");
+    CHECK(!s_tool.regs_known[0][2]);
+    CHECK(opcom_tool_draw(&s_tool, 24, 80, buf, sizeof buf) > 0u);
+    CHECK(strstr(buf, "OPCOM  Stopped") != NULL);
+    CHECK(strstr(buf, "------") != NULL);
+    CHECK(strstr(buf, "not read") != NULL);
+    tool_page(OPCOM_TOOL_REGISTERS);
+    CHECK_STR(s_sent, "");
+    CHECK_INT(tool_text(" "), OPCOM_TOOL_STAY); /* Space: all 16 levels */
+    pump();
+    CHECK_STR(s_sent, "0<17RD\r");
+}
+
+/* After a step: the registers of all 16 levels, STS and PVL are read again, and only they. */
+static void test_tool_step(void)
+{
+    tool_reset();
+    reply("Z\r", CRLF_HASH);
+    reply("0<17RD\r", CRLF_HASH "\r"
+                      "000000 /000051 177777 000005 170400 000011 073567 000001 000002 \r\n"
+                      "#");
+    reply("I1/", "000051 ");
+    reply("I4/", "000000 ");
+    (void)tool_text("z");
+    pump();
+    wait_ms(OPCOM_SETTLE_MS);
+    pump();
+    CHECK_STR(s_sent, "Z\r0<17RD\rI1/ I4/ ");
+    CHECK(s_tool.regs_known[0][2]);
+    CHECK_INT(s_tool.regs[0][2], 05);
+    CHECK(s_tool.internal_known[1]);
+    CHECK_INT(s_tool.read[OPCOM_TOOL_REGISTERS], OPCOM_TOOL_READ_AFTER_STEP);
+    CHECK_INT(s_tool.read[OPCOM_TOOL_DEBUG], OPCOM_TOOL_READ_AFTER_STEP);
+    CHECK_INT(s_tool.read[OPCOM_TOOL_MEMORY], OPCOM_TOOL_NOT_READ);
+    CHECK_STR(s_tool.detail, "stepped to 000005");
+}
+
+/* Run from: the command is sent, the tool closes once it is out, and every value is unknown. */
+static void test_tool_run_closes(void)
+{
+    tool_reset();
+    s_tool.regs_known[0][2] = true;
+    (void)tool_key(RT_HOST_DOWN);
+    (void)tool_key(RT_HOST_DOWN); /* Run from */
+    (void)tool_text("170000");
+    (void)tool_key(RT_HOST_RETURN);
+    CHECK_INT(s_tool.run_from, 0170000);
+    CHECK_STR(s_sent, "");
+    CHECK_INT(tool_text("r"), OPCOM_TOOL_STAY);
+    CHECK(s_tool.leaving);
+    CHECK(!s_tool.regs_known[0][2]);
+    CHECK_INT(s_tool.read[OPCOM_TOOL_REGISTERS], OPCOM_TOOL_NOT_READ_SINCE_START);
+    CHECK_INT(opcom_tool_tick(&s_tool, "12:41:06"), OPCOM_TOOL_STAY); /* not all out yet */
+    pump();
+    CHECK_STR(s_sent, "170000!");
+    CHECK_INT(opcom_tool_tick(&s_tool, "12:41:06"), OPCOM_TOOL_LEAVE);
+    CHECK(!s_tool.open);
+}
+
+/* Editing a word: the first digit opens the edit line, Return writes and reads back. */
+static void test_tool_memory_edit(void)
+{
+    tool_reset();
+    reply("0/", "114631 ");
+    reply("77\r", CRLF_HASH "000077 ");
+    tool_page(OPCOM_TOOL_MEMORY);
+    (void)tool_text("77");
+    CHECK_STR(s_tool.edit_text, "77");
+    (void)tool_key(RT_HOST_RETURN);
+    pump();
+    CHECK_STR(s_sent, "0/77\r 0/ ");
+    CHECK(s_tool.mem_known[0]);
+    s_tool.edit = 0;
+    (void)tool_text("f");
+    (void)tool_text("170000");
+    (void)tool_key(RT_HOST_RETURN);
+    CHECK_INT(s_tool.mem_base, 0170000);
+    CHECK(!s_tool.mem_known[0]); /* a new address is not read by itself */
+}
+
+/* F12 leaves at once from any page. */
+static void test_tool_f12(void)
+{
+    tool_reset();
+    tool_page(OPCOM_TOOL_CODE);
+    CHECK_INT(tool_key(RT_HOST_F1 + 11), OPCOM_TOOL_LEAVE);
+    CHECK(!s_tool.open);
+}
+
+/* PIL is STS bits 8-11 (nd100x cpu_types.h:642); ALD as OpcomAldDecoder.cs reads it, with the
+   two values its comment names (021540 and 101560). */
+static void test_tool_pil_and_ald(void)
+{
+    char text[64];
+
+    CHECK_INT(opcom_tool_pil(0x0D00u), 13);
+    CHECK_INT(opcom_tool_pil(0010051u), 0);
+    opcom_tool_ald_text(021540u, text, sizeof text);
+    CHECK_STR(text, "bootstrap from SMD disk 1540, load and run");
+    opcom_tool_ald_text(0101560u, text, sizeof text);
+    CHECK_STR(text, "BPUN from floppy 1 1560, load only");
+    opcom_tool_ald_text(0u, text, sizeof text);
+    CHECK_STR(text, "stop, no load");
+}
+
 int main(int argc, char **argv)
 {
     static const TestCase k_tests[] = {
@@ -501,6 +654,12 @@ int main(int argc, char **argv)
         {"watchdog", test_watchdog},
         {"parity", test_parity},
         {"bad_commands", test_bad_commands},
+        {"tool_reads_nothing_by_itself", test_tool_reads_nothing_by_itself},
+        {"tool_step", test_tool_step},
+        {"tool_run_closes", test_tool_run_closes},
+        {"tool_memory_edit", test_tool_memory_edit},
+        {"tool_f12", test_tool_f12},
+        {"tool_pil_and_ald", test_tool_pil_and_ald},
     };
 
     return run_tests(k_tests, sizeof k_tests / sizeof k_tests[0], (argc > 1) ? argv[1] : NULL);
