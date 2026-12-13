@@ -30,6 +30,7 @@ static void octal_trimmed(unsigned value, char *text, size_t cap)
 static void add_log(Opcom *opcom, const char *text)
 {
     int at = 0;
+    size_t length = 0u;
 
     if (opcom->log_count < OPCOM_LOG_LINES)
     {
@@ -41,7 +42,15 @@ static void add_log(Opcom *opcom, const char *text)
         at = opcom->log_first;
         opcom->log_first = (opcom->log_first + 1) % OPCOM_LOG_LINES;
     }
-    (void)snprintf(opcom->log[at], sizeof opcom->log[at], "%s", text);
+    /* cut to the line on purpose: a bounded copy, as snprintf here draws a truncation warning
+       from the board's compiler */
+    length = strlen(text);
+    if (length >= sizeof opcom->log[at])
+    {
+        length = sizeof opcom->log[at] - 1u;
+    }
+    memcpy(opcom->log[at], text, length);
+    opcom->log[at][length] = '\0';
     opcom->log_serial++;
 }
 
