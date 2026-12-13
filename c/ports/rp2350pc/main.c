@@ -235,6 +235,15 @@ static void on_mouse(uint8_t buttons, int dx, int dy, void *context)
     {
         pen_test_pointer(&s_app.pen, dot_x, dot_y); /* shown on the status line */
     }
+    /* the mouse is the TD720 keyboard cross-hair while it is up (NOTIS-DRAW), as in ndtermx
+       (c/apps/ndtermx/main.c, SDL_MOUSEMOTION) */
+    const bool cross = (s_app.session.term != NULL) && !s_app.menu.open &&
+                       rt_term_crosshair(s_app.session.term);
+
+    if (cross && ((dx != 0) || (dy != 0)))
+    {
+        (void)rt_term_crosshair_to(s_app.session.term, dot_x, dot_y);
+    }
     if (pressed != 0u)
     {
         if (s_app.pen.on)
@@ -252,6 +261,15 @@ static void on_mouse(uint8_t buttons, int dx, int dy, void *context)
            bytes only when ESC " 1 q, ESC SUB made the board wait for one */
         const bool hit = (s_app.session.term != NULL) &&
                          rt_term_light_pen(s_app.session.term, dot_x, dot_y);
+
+        /* NOTIS-DRAW: the mouse button is the SPACE key on a graphic terminal (handbook
+           ND-63.045.1 page 17), so the left button places the cross-hair and picks with SPACE,
+           as ndtermx does; the other buttons do nothing for it */
+        if (!hit && cross && ((pressed & 0x01u) != 0u) &&
+            rt_term_crosshair_to(s_app.session.term, dot_x, dot_y))
+        {
+            (void)rt_term_crosshair_key(s_app.session.term, (uint8_t)' ', false);
+        }
 
         LOG(LOG_CAT_USB, LOG_INFO, "mouse: button %u down at %d,%d (board dot %d,%d)%s",
             (unsigned)pressed, s_pointer_x, s_pointer_y, dot_x, dot_y,
