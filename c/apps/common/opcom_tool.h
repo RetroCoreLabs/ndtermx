@@ -32,8 +32,15 @@
 #define OPCOM_TOOL_AROUND     8  /**< words around P on the Debug page: P-3 to P+4 */
 #define OPCOM_TOOL_CLOCK_MAX  12 /**< "12:41:05" and the NUL */
 #define OPCOM_TOOL_DETAIL_MAX                                                                      \
-    (OPCOM_LOG_LEN + 8)       /**< the top line detail: "failed: " and an error */
-#define OPCOM_TOOL_EDIT_MAX 7 /**< octal digits typed on the edit line: 6, and the NUL */
+    (OPCOM_LOG_LEN + 8)             /**< the top line detail: "failed: " and an error */
+#define OPCOM_TOOL_EDIT_MAX  7      /**< octal digits typed on the edit line: 6, and the NUL */
+#define OPCOM_TOOL_CON_LINES 32     /**< lines of the Console page kept */
+#define OPCOM_TOOL_CON_LEN   72     /**< longest console line, with the NUL */
+#define OPCOM_TOOL_TYPED_MAX 23     /**< a typed console line, with the NUL and room for CR */
+#define OPCOM_TOOL_HISTORY   8      /**< earlier console lines for Up and Down */
+#define OPCOM_TOOL_RAW_MAX   1024   /**< bytes both ways kept for the hex view of the Log page */
+#define OPCOM_TOOL_FILE_MAX  65536u /**< bytes of the one file buffer (load, save) */
+#define OPCOM_TOOL_NAME_MAX  64     /**< a file name, with the NUL */
 
 /** The pages, in the order of the list on the left. */
 typedef enum
@@ -70,8 +77,12 @@ typedef enum
 /** What the program does after an event or a tick. */
 typedef enum
 {
-    OPCOM_TOOL_STAY, /**< nothing; draw again */
-    OPCOM_TOOL_LEAVE /**< the tool closed: stop OPCOM mode and give the terminal back */
+    OPCOM_TOOL_STAY,  /**< nothing; draw again */
+    OPCOM_TOOL_LEAVE, /**< the tool closed: stop OPCOM mode and give the terminal back */
+    OPCOM_TOOL_SAVE,  /**< write opcom_tool_buffer (save_length bytes) as save_name, then call
+                           opcom_tool_saved */
+    OPCOM_TOOL_PICK   /**< open the file list in pick mode; the program reads the file chosen
+                           into opcom_tool_buffer and calls opcom_tool_file */
 } OpcomToolAction;
 
 /** The tool. Zero it before the first opcom_tool_open; the fields are for reading. */
@@ -123,6 +134,25 @@ typedef struct
     int boot_button; /**< 0 [boot], 1 [master clear + boot] */
     int ask;         /**< a question box over the page: 0 none, else what it asks (opcom_tool.c) */
     bool ask_yes;    /**< Yes is chosen in it (Cancel otherwise) */
+    /* Console page */
+    char con[OPCOM_TOOL_CON_LINES][OPCOM_TOOL_CON_LEN]; /**< what came back, a ring */
+    int con_first;
+    int con_count;
+    char typed[OPCOM_TOOL_TYPED_MAX];
+    char history[OPCOM_TOOL_HISTORY][OPCOM_TOOL_TYPED_MAX];
+    int history_count;
+    int history_at; /**< Up and Down: how far back; 0 the line being typed */
+    /* Log page */
+    uint16_t raw[OPCOM_TOOL_RAW_MAX]; /**< the bytes, a ring; bit 8 set for a received one */
+    int raw_first;
+    int raw_count;
+    bool log_hex;         /**< H: the bytes in hex, not the text log */
+    bool log_hold;        /**< A: the view stays where it is; false: the newest line is in sight */
+    int log_top;          /**< the first line shown while log_hold */
+    OpcomToolAction want; /**< what the event being taken gives back (save, pick) */
+    /* Saving (OPCOM_TOOL_SAVE) */
+    char save_name[OPCOM_TOOL_NAME_MAX];
+    size_t save_length;
     /* The edit line: a value or an address being typed. */
     int edit;                            /**< 0 none, else what is typed (opcom_tool.c) */
     char edit_text[OPCOM_TOOL_EDIT_MAX]; /**< the octal digits */
@@ -178,6 +208,20 @@ int opcom_tool_boot_preset(int index, const char **name);
  * @return The count.
  */
 int opcom_tool_boot_presets(void);
+
+/**
+ * @brief The one file buffer of the tool: a file read for loading, or bytes to be saved.
+ * @param cap Gets its size in bytes; may be NULL.
+ * @return The buffer, aligned for 16-bit words.
+ */
+uint8_t *opcom_tool_buffer(size_t *cap);
+
+/**
+ * @brief The program wrote the file of OPCOM_TOOL_SAVE, or could not.
+ * @param tool The tool.
+ * @param ok   true when it was written.
+ */
+void opcom_tool_saved(OpcomTool *tool, bool ok);
 
 /**
  * @brief Tell if a page can be used in a machine state; one that cannot is marked in the list.

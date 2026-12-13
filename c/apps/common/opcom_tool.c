@@ -120,6 +120,52 @@ static const int k_reg_order[OPCOM_REGS] = {2, 7, 6, 5, 1, 4, 0, 3};
 
 static void on_done(void *ctx, const Opcom *opcom, const OpcomCommand *command, bool ok,
                     uint16_t value);
+static void on_raw(void *ctx, const uint8_t *data, size_t length, bool received);
+
+/* Append to a line; text past the end is left out. */
+static void add(char *line, size_t cap, const char *text)
+{
+    /* a bounded copy, as opcom.c add_log: snprintf here draws a truncation warning from the
+       board's compiler */
+    const size_t at = strlen(line);
+    size_t length = strlen(text);
+
+    if (at >= cap)
+    {
+        return;
+    }
+    if (length > (cap - at - 1u))
+    {
+        length = cap - at - 1u;
+    }
+    memcpy(&line[at], text, length);
+    line[at + length] = '\0';
+}
+
+static void on_raw_char(char *line, uint8_t b)
+{
+    const size_t length = strlen(line);
+
+    line[length] = (char)b;
+    line[length + 1u] = '\0';
+}
+
+/* The one buffer for a file: bytes read or written, and the words parsed from them in place
+   (opcom_file.c). A union, so it is aligned for the words. */
+static union
+{
+    uint8_t bytes[OPCOM_TOOL_FILE_MAX];
+    uint16_t words[OPCOM_TOOL_FILE_MAX / 2u];
+} s_file;
+
+uint8_t *opcom_tool_buffer(size_t *cap)
+{
+    if (cap != NULL)
+    {
+        *cap = sizeof s_file.bytes;
+    }
+    return s_file.bytes;
+}
 
 int opcom_tool_boot_presets(void)
 {
@@ -469,6 +515,84 @@ static void on_done(void *ctx, const Opcom *opcom, const OpcomCommand *command, 
     }
 }
 
+/* ---- the console and the byte log ----------------------------------------------------- */
+
+static char *con_line(OpcomTool *tool, int index)
+{
+    return tool->con[(tool->con_first + index) % OPCOM_TOOL_CON_LINES];
+}
+
+static void con_new_line(OpcomTool *tool)
+{
+    if (tool->con_count < OPCOM_TOOL_CON_LINES)
+    {
+        tool->con_count++;
+    }
+    else
+    {
+        tool->con_first = (tool->con_first + 1) % OPCOM_TOOL_CON_LINES;
+    }
+    con_line(tool, tool->con_count - 1)[0] = '\0';
+}
+
+/* A received byte on the Console page: printable text goes on the last line, CR or LF starts a
+   new one; parity is stripped as the engine does (OpcomProtocol.cs:421). */
+static void con_byte(OpcomTool *tool, uint8_t byte)
+{
+    const uint8_t b = (uint8_t)(byte & 0x7Fu);
+
+    if (tool->con_count == 0)
+    {
+        con_new_line(tool);
+    }
+    char *const line = con_line(tool, tool->con_count - 1);
+    const size_t length = strlen(line);
+
+    if ((b == (uint8_t)'\r') || (b == (uint8_t)'\n'))
+    {
+        if (length > 0u)
+        {
+            con_new_line(tool);
+        }
+        return;
+    }
+    if ((b < 0x20u) || (b > 0x7Eu))
+    {
+        return;
+    }
+    if (length >= (OPCOM_TOOL_CON_LEN - 1u))
+    {
+        con_new_line(tool);
+        on_raw_char(con_line(tool, tool->con_count - 1), b);
+        return;
+    }
+    on_raw_char(line, b);
+}
+
+static void on_raw(void *ctx, const uint8_t *data, size_t length, bool received)
+{
+    OpcomTool *const tool = ctx;
+
+    for (size_t i = 0u; i < length; i++)
+    {
+        const int at = (tool->raw_first + tool->raw_count) % OPCOM_TOOL_RAW_MAX;
+
+        tool->raw[at] = (uint16_t)(data[i] | (received ? 0x100u : 0u));
+        if (tool->raw_count < OPCOM_TOOL_RAW_MAX)
+        {
+            tool->raw_count++;
+        }
+        else
+        {
+            tool->raw_first = (tool->raw_first + 1) % OPCOM_TOOL_RAW_MAX;
+        }
+        if (received)
+        {
+            con_byte(tool, data[i]);
+        }
+    }
+}
+
 /* ---- opening, starting, leaving -------------------------------------------------------- */
 
 void opcom_tool_open(OpcomTool *tool, Opcom *opcom)
@@ -490,6 +614,7 @@ void opcom_tool_open(OpcomTool *tool, Opcom *opcom)
     }
     (void)snprintf(tool->detail, sizeof tool->detail, "CPU stopped");
     opcom_set_done(opcom, on_done, tool);
+    opcom_set_raw(opcom, on_raw, tool);
 }
 
 /* A start was typed: the CPU runs, every value is unknown, and the tool leaves once the
@@ -1037,6 +1162,220 @@ static void move_key(OpcomTool *tool, int host)
     }
 }
 
+/* The Console page: what is typed goes on the line, Return sends it with CR (an OPCOM command
+   line ends with CR, OpcomProtocol.cs:649), Up and Down bring back earlier lines. Esc and Left
+   are left to the caller (back to the list). */
+static bool console_event(OpcomTool *tool, const KeyEvent *event)
+{
+    const size_t length = strlen(tool->typed);
+
+    if (event->kind == KEY_EVENT_TEXT)
+    {
+        if ((event->codepoint >= 0x20u) && (event->codepoint < 0x7Fu) &&
+            (length < (sizeof tool->typed - 2u)))
+        {
+            tool->typed[length] = (char)event->codepoint;
+            tool->typed[length + 1u] = '\0';
+        }
+        return true;
+    }
+    switch (event->host)
+    {
+    case RT_HOST_BACKSPACE:
+        if (length > 0u)
+        {
+            tool->typed[length - 1u] = '\0';
+        }
+        return true;
+    case RT_HOST_RETURN:
+    {
+        OpcomCommand c = {.kind = OPCOM_RAW};
+
+        (void)snprintf(c.text, sizeof c.text, "%s\r", tool->typed);
+        if ((length > 0u) && (queue(tool, c, TAG_NONE, 0) == 0))
+        {
+            memmove(&tool->history[1], &tool->history[0],
+                    sizeof tool->history - sizeof tool->history[0]);
+            (void)snprintf(tool->history[0], sizeof tool->history[0], "%s", tool->typed);
+            tool->history_count += (tool->history_count < OPCOM_TOOL_HISTORY) ? 1 : 0;
+        }
+        tool->typed[0] = '\0';
+        tool->history_at = 0;
+        return true;
+    }
+    case RT_HOST_UP:
+    case RT_HOST_DOWN:
+        tool->history_at = clamp(tool->history_at + ((event->host == RT_HOST_UP) ? 1 : -1), 0,
+                                 tool->history_count);
+        if (tool->history_at > 0)
+        {
+            (void)snprintf(tool->typed, sizeof tool->typed, "%s",
+                           tool->history[tool->history_at - 1]);
+        }
+        else
+        {
+            tool->typed[0] = '\0';
+        }
+        return true;
+    default:
+        return false;
+    }
+}
+
+/* One line of the bytes in hex: a run of one direction, at most 16; "> " sent, "< " received.
+   Returns false past the last line. */
+static bool hex_line(const OpcomTool *tool, int wanted, char *out, size_t cap)
+{
+    int line = 0;
+    int i = 0;
+
+    while (i < tool->raw_count)
+    {
+        const uint16_t first = tool->raw[(tool->raw_first + i) % OPCOM_TOOL_RAW_MAX];
+        const bool received = (first & 0x100u) != 0u;
+        int n = 0;
+
+        if (line == wanted)
+        {
+            (void)snprintf(out, cap, "%s", received ? " <" : " >");
+        }
+        while ((i < tool->raw_count) && (n < 16))
+        {
+            const uint16_t v = tool->raw[(tool->raw_first + i) % OPCOM_TOOL_RAW_MAX];
+
+            if (((v & 0x100u) != 0u) != received)
+            {
+                break;
+            }
+            if (line == wanted)
+            {
+                char part[4];
+
+                (void)snprintf(part, sizeof part, " %02X", (unsigned)(v & 0xFFu));
+                add(out, cap, part);
+            }
+            i++;
+            n++;
+        }
+        if (line == wanted)
+        {
+            return true;
+        }
+        line++;
+    }
+    return false;
+}
+
+static int log_lines(const OpcomTool *tool)
+{
+    char scratch[80];
+    int count = 0;
+
+    if (!tool->log_hex)
+    {
+        return tool->opcom->log_count;
+    }
+    while (hex_line(tool, count, scratch, sizeof scratch))
+    {
+        count++;
+    }
+    return count;
+}
+
+static void log_line(const OpcomTool *tool, int index, char *out, size_t cap)
+{
+    out[0] = '\0';
+    if (tool->log_hex)
+    {
+        (void)hex_line(tool, index, out, cap);
+        return;
+    }
+    (void)snprintf(out, cap, " %s", opcom_log_line(tool->opcom, index));
+}
+
+/* F on the Log page: the lines as shown into the file buffer, to be saved as OPCOM.LOG. */
+static void log_save(OpcomTool *tool)
+{
+    const int count = log_lines(tool);
+    size_t at = 0u;
+
+    for (int i = 0; i < count; i++)
+    {
+        char line[LINE_MAX];
+        size_t length = 0u;
+
+        log_line(tool, i, line, sizeof line);
+        length = strlen(line);
+        if ((at + length + 2u) > sizeof s_file.bytes)
+        {
+            break;
+        }
+        memcpy(&s_file.bytes[at], line, length);
+        at += length;
+        s_file.bytes[at++] = (uint8_t)'\r';
+        s_file.bytes[at++] = (uint8_t)'\n';
+    }
+    (void)snprintf(tool->save_name, sizeof tool->save_name, "OPCOM.LOG");
+    tool->save_length = at;
+    tool->want = OPCOM_TOOL_SAVE;
+}
+
+/* The Log page: H hex, A hold or follow, Del clear, F save, Up/Down and PgUp/PgDn while held. */
+static bool log_event(OpcomTool *tool, const KeyEvent *event)
+{
+    const uint32_t c = event->codepoint | 0x20u;
+
+    if (event->kind == KEY_EVENT_TEXT)
+    {
+        if (c == (uint32_t)'h')
+        {
+            tool->log_hex = !tool->log_hex;
+        }
+        else if (c == (uint32_t)'a')
+        {
+            tool->log_hold = !tool->log_hold;
+        }
+        else if (c == (uint32_t)'f')
+        {
+            log_save(tool);
+        }
+        else
+        {
+            /* no other letter on the Log page */
+        }
+        return true;
+    }
+    if (event->host == RT_HOST_DELETE)
+    {
+        opcom_log_clear(tool->opcom);
+        tool->raw_count = 0;
+        tool->log_top = 0;
+        return true;
+    }
+    if ((event->host == RT_HOST_UP) || (event->host == RT_HOST_DOWN) ||
+        (event->host == RT_HOST_PAGEUP) || (event->host == RT_HOST_PAGEDOWN))
+    {
+        const int step = ((event->host == RT_HOST_UP) || (event->host == RT_HOST_DOWN)) ? 1 : 16;
+        const int sign = ((event->host == RT_HOST_UP) || (event->host == RT_HOST_PAGEUP)) ? -1 : 1;
+
+        tool->log_hold = true; /* moving the view holds it */
+        tool->log_top = clamp(tool->log_top + (sign * step), 0, log_lines(tool));
+        return true;
+    }
+    return false;
+}
+
+void opcom_tool_saved(OpcomTool *tool, bool ok)
+{
+    if (tool == NULL)
+    {
+        return;
+    }
+    /* the name cut to 40: the detail has room for an engine error, not a long name */
+    (void)snprintf(tool->detail, sizeof tool->detail, "%.40s %s", tool->save_name,
+                   ok ? "saved" : "could not be saved");
+}
+
 /* The list of pages has the keys (layout C of the design): Up and Down choose a page, Right
    (or Return) goes into it, if the state allows it. */
 static void list_key(OpcomTool *tool, const KeyEvent *event)
@@ -1105,6 +1444,17 @@ OpcomToolAction opcom_tool_event(OpcomTool *tool, const KeyEvent *event)
         ask_event(tool, event);
         return OPCOM_TOOL_STAY;
     }
+    if (tool->in_page && (tool->page == OPCOM_TOOL_CONSOLE) && console_event(tool, event))
+    {
+        return OPCOM_TOOL_STAY;
+    }
+    if (tool->in_page && (tool->page == OPCOM_TOOL_LOG) && log_event(tool, event))
+    {
+        const OpcomToolAction want = tool->want;
+
+        tool->want = OPCOM_TOOL_STAY;
+        return want;
+    }
     if (!tool->in_page)
     {
         list_key(tool, event);
@@ -1154,25 +1504,6 @@ static void value_text(bool known, uint16_t value, char *text, size_t cap)
     }
 }
 
-/* Append to a line; text past the end is left out. */
-static void add(char *line, size_t cap, const char *text)
-{
-    /* a bounded copy, as opcom.c add_log: snprintf here draws a truncation warning from the
-       board's compiler */
-    const size_t at = strlen(line);
-    size_t length = strlen(text);
-
-    if (at >= cap)
-    {
-        return;
-    }
-    if (length > (cap - at - 1u))
-    {
-        length = cap - at - 1u;
-    }
-    memcpy(&line[at], text, length);
-    line[at + length] = '\0';
-}
 
 static void add_value(char *line, size_t cap, bool chosen, bool known, uint16_t value)
 {
@@ -1503,7 +1834,34 @@ static int boot_page(const OpcomTool *tool, char lines[][LINE_MAX])
     return 12;
 }
 
-static int page_lines(const OpcomTool *tool, char lines[][LINE_MAX])
+static int console_page(const OpcomTool *tool, char lines[][LINE_MAX], int body)
+{
+    const int shown = body - 1; /* the typed line is the last */
+    const int first = (tool->con_count > shown) ? (tool->con_count - shown) : 0;
+
+    for (int i = 0; (i < shown) && ((first + i) < tool->con_count); i++)
+    {
+        (void)snprintf(lines[i], LINE_MAX, " %s",
+                       tool->con[(tool->con_first + first + i) % OPCOM_TOOL_CON_LINES]);
+    }
+    (void)snprintf(lines[shown], LINE_MAX, " > %s_", tool->typed);
+    return body;
+}
+
+static int log_page(const OpcomTool *tool, char lines[][LINE_MAX], int body)
+{
+    const int count = log_lines(tool);
+    const int newest = (count > body) ? (count - body) : 0;
+    const int first = tool->log_hold ? ((tool->log_top < count) ? tool->log_top : newest) : newest;
+
+    for (int i = 0; (i < body) && ((first + i) < count); i++)
+    {
+        log_line(tool, first + i, lines[i], LINE_MAX);
+    }
+    return body;
+}
+
+static int page_lines(const OpcomTool *tool, char lines[][LINE_MAX], int body)
 {
     switch (tool->page)
     {
@@ -1521,6 +1879,10 @@ static int page_lines(const OpcomTool *tool, char lines[][LINE_MAX])
         return iox_page(tool, lines);
     case OPCOM_TOOL_BOOT:
         return boot_page(tool, lines);
+    case OPCOM_TOOL_CONSOLE:
+        return console_page(tool, lines, body);
+    case OPCOM_TOOL_LOG:
+        return log_page(tool, lines, body);
     default:
         return 0; /* IOX, Boot, Files, Console, Log: not built yet */
     }
@@ -1561,6 +1923,11 @@ static const char *const k_bar_iox[][2] = {{"Up/Dn", "field"}, {"0-7 Ret", "set"
 static const char *const k_bar_boot[][2] = {
     {"Lt/Rt", "device"}, {"Up/Dn", "button"}, {"Return", "do"}, {"Esc", "list"}, {"F12", "exit"}};
 static const char *const k_bar_other[][2] = {{"Left", "list"}, {"F12", "exit"}};
+static const char *const k_bar_console[][2] = {
+    {"type", "line"}, {"Up/Dn", "earlier"}, {"Return", "send"}, {"Esc", "back"}, {"F12", "exit"}};
+static const char *const k_bar_log[][2] = {{"H", "hex"},   {"A", "scroll"},   {"Del", "clear"},
+                                           {"F", "save"},  {"Up/Dn", "move"}, {"Esc", "back"},
+                                           {"F12", "exit"}};
 
 static KeyBar page_bar(const OpcomTool *tool)
 {
@@ -1573,8 +1940,8 @@ static KeyBar page_bar(const OpcomTool *tool)
         [OPCOM_TOOL_IOX] = KEY_BAR(k_bar_iox),
         [OPCOM_TOOL_BOOT] = KEY_BAR(k_bar_boot),
         [OPCOM_TOOL_FILES] = KEY_BAR(k_bar_other),
-        [OPCOM_TOOL_CONSOLE] = KEY_BAR(k_bar_other),
-        [OPCOM_TOOL_LOG] = KEY_BAR(k_bar_other)};
+        [OPCOM_TOOL_CONSOLE] = KEY_BAR(k_bar_console),
+        [OPCOM_TOOL_LOG] = KEY_BAR(k_bar_log)};
     static const KeyBar k_list = KEY_BAR(k_bar_list);
     static const KeyBar k_edit = KEY_BAR(k_bar_edit);
     static const KeyBar k_ask = KEY_BAR(k_bar_ask);
@@ -1675,7 +2042,7 @@ size_t opcom_tool_draw(const OpcomTool *tool, int rows, int cols, char *buf, siz
     const char *names[KEYS_MAX];
 
     memset(lines, 0, sizeof lines);
-    (void)page_lines(tool, lines);
+    (void)page_lines(tool, lines, body);
     if (tool->edit != EDIT_NONE)
     {
         edit_line(tool, lines[body - 1]);

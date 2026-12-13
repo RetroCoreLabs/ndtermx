@@ -107,9 +107,49 @@ void opcom_reset(Opcom *opcom)
     opcom->state = OPCOM_STATE_IDLE;
 }
 
+static void send_bytes(Opcom *opcom, const uint8_t *data, size_t length)
+{
+    if (opcom->raw_fn != NULL)
+    {
+        opcom->raw_fn(opcom->raw_ctx, data, length, false);
+    }
+    opcom->send(opcom->send_ctx, data, length);
+}
+
 static void send_byte(Opcom *opcom, uint8_t byte)
 {
-    opcom->send(opcom->send_ctx, &byte, 1u);
+    send_bytes(opcom, &byte, 1u);
+}
+
+void opcom_set_raw(Opcom *opcom, OpcomRawFn raw, void *ctx)
+{
+    if (opcom == NULL)
+    {
+        return;
+    }
+    opcom->raw_fn = raw;
+    opcom->raw_ctx = ctx;
+}
+
+int opcom_send_raw(Opcom *opcom, const uint8_t *data, size_t length)
+{
+    if ((opcom == NULL) || (data == NULL) || opcom->busy || (opcom->state != OPCOM_STATE_IDLE))
+    {
+        return -1;
+    }
+    send_bytes(opcom, data, length);
+    return 0;
+}
+
+void opcom_log_clear(Opcom *opcom)
+{
+    if (opcom == NULL)
+    {
+        return;
+    }
+    opcom->log_first = 0;
+    opcom->log_count = 0;
+    opcom->log_serial++;
 }
 
 static void arm_watchdog(Opcom *opcom)
@@ -173,6 +213,9 @@ static void describe(const OpcomCommand *c, char *text, size_t cap)
         break;
     case OPCOM_BOOT:
         (void)snprintf(text, cap, "boot %o", (unsigned)c->value);
+        break;
+    case OPCOM_RAW:
+        (void)snprintf(text, cap, "typed %.20s", c->text);
         break;
     case OPCOM_DUMP_MEMORY:
         (void)snprintf(text, cap, "dump %06o, %d words", (unsigned)c->address, c->count);
@@ -301,6 +344,9 @@ static void command_text(const Opcom *opcom, const OpcomCommand *c, char *text, 
     case OPCOM_BOOT:
         octal_trimmed(c->value, a, sizeof a);
         (void)snprintf(text, cap, "%s&", a); /* cs:735-737 */
+        break;
+    case OPCOM_RAW:
+        (void)snprintf(text, cap, "%s", c->text); /* the user's own line (Console page) */
         break;
     case OPCOM_DUMP_MEMORY:
         /* "start<END" CR, END as six digits (cs:589) */
@@ -479,6 +525,10 @@ static void after_echo(Opcom *opcom)
            RetroTerm waits for a prompt after it (cs:943), but the tool closes at once and the
            '.' of a hit comes much later, so it is done here as a start */
         opcom->cpu_running = true;
+        complete(opcom, true, 0u, "");
+        break;
+    case OPCOM_RAW:
+        /* what the line answers is the user's to read (cs:720-725 RawSend waits for nothing) */
         complete(opcom, true, 0u, "");
         break;
     case OPCOM_STOP:
@@ -799,6 +849,10 @@ void opcom_feed(Opcom *opcom, const uint8_t *data, size_t length)
     if ((opcom == NULL) || (data == NULL))
     {
         return;
+    }
+    if (opcom->raw_fn != NULL)
+    {
+        opcom->raw_fn(opcom->raw_ctx, data, length, true);
     }
     for (size_t i = 0u; i < length; i++)
     {

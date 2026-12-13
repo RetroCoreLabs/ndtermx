@@ -16,6 +16,10 @@
 #include "mcp.h"
 #include "settings_file.h"
 
+/* The folder of the OPCOM tool's file list, ending with a separator; "" is the folder the
+   program was started in. */
+static char s_folder[APP_PATH_MAX];
+
 /* ndterm and ndtermx keep one settings file, so a host saved in one shows in the other (Ronny,
  * 6 December 2026). Before that each had its own, named after the program. */
 #define SHARED_SETTINGS "ndterm"
@@ -50,6 +54,30 @@ void app_host_settings_load(App *app, AppSettings *settings, char *error, size_t
 
     /* bad lines left out */
     (void)settings_load(settings, use_old ? old : app->settings_file, error, cap);
+}
+
+int app_host_file_save(App *app, const char *name, const uint8_t *data, size_t length)
+{
+    char path[APP_PATH_MAX];
+    FILE *file = NULL;
+    size_t written = 0u;
+
+    if ((app == NULL) || (name == NULL) || ((data == NULL) && (length > 0u)))
+    {
+        return -1;
+    }
+    (void)snprintf(path, sizeof path, "%s%s", s_folder, name);
+    file = fopen(path, "wb");
+    if (file == NULL)
+    {
+        return -1;
+    }
+    written = fwrite(data, 1u, length, file);
+    if ((fclose(file) != 0) || (written != length))
+    {
+        return -1;
+    }
+    return 0;
 }
 
 void app_host_clock(const App *app, char *out, size_t cap)

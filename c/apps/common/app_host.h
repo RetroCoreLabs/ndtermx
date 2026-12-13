@@ -45,6 +45,18 @@ void app_host_line_name(const char *host, char *out, size_t cap);
 void app_host_clock(const App *app, char *out, size_t cap);
 
 /**
+ * @brief Write a file for the OPCOM tool (a log, memory as BPUN): a new file, or one of that
+ *        name made again. On a PC in the folder of the file list (the folder the program was
+ *        started in); on the RP2350pc in the top folder of the drive in use.
+ * @param app    The program.
+ * @param name   The file name.
+ * @param data   The bytes.
+ * @param length How many.
+ * @return 0, or -1 when it could not be written.
+ */
+int app_host_file_save(App *app, const char *name, const uint8_t *data, size_t length);
+
+/**
  * @brief Keep the settings for the next start.
  * @param app      The program.
  * @param settings The settings to keep.

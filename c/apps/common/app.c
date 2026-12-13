@@ -701,6 +701,28 @@ static void opcom_tool_close(App *app)
     app->menu_changed = true;
 }
 
+/* What the OPCOM tool asked for after a key or a tick. */
+static void opcom_tool_act(App *app, OpcomToolAction action)
+{
+    if (action == OPCOM_TOOL_LEAVE)
+    {
+        opcom_tool_close(app);
+    }
+    else if (action == OPCOM_TOOL_SAVE)
+    {
+        const OpcomTool *const tool = &app->opcom_tool;
+
+        opcom_tool_saved(&app->opcom_tool,
+                         app_host_file_save(app, tool->save_name, opcom_tool_buffer(NULL),
+                                            tool->save_length) == 0);
+        app->menu_changed = true;
+    }
+    else
+    {
+        /* nothing to do */
+    }
+}
+
 bool app_event(App *app, const KeyEvent *event)
 {
     if ((app == NULL) || (event == NULL))
@@ -738,10 +760,7 @@ bool app_event(App *app, const KeyEvent *event)
     {
         /* the tool takes every key but Ctrl+F12; Text for keys it took is left out, as for
            the menu */
-        if (opcom_tool_event(&app->opcom_tool, event) == OPCOM_TOOL_LEAVE)
-        {
-            opcom_tool_close(app);
-        }
+        opcom_tool_act(app, opcom_tool_event(&app->opcom_tool, event));
         app->menu_changed = true;
         return is_key && (typed_char(event) == 0u);
     }
@@ -896,10 +915,7 @@ void app_tick(App *app, uint64_t now_ms)
             char clock[OPCOM_TOOL_CLOCK_MAX];
 
             app_host_clock(app, clock, sizeof clock);
-            if (opcom_tool_tick(&app->opcom_tool, clock) == OPCOM_TOOL_LEAVE)
-            {
-                opcom_tool_close(app);
-            }
+            opcom_tool_act(app, opcom_tool_tick(&app->opcom_tool, clock));
         }
     }
     keep_push_loads(app);

@@ -57,6 +57,7 @@ typedef enum
     OPCOM_IOX,            /**< address = device: "devIO/" runs an IOX and reads its value */
     OPCOM_WRITE_OPR,      /**< value into OPR ("OPR/" value CR): the data of an output IOX */
     OPCOM_BOOT,           /**< value: "value&" loads from the device (ALD form); the CPU runs */
+    OPCOM_RAW,            /**< text: typed one byte at a time on the echo; done when echoed */
     OPCOM_KIND_COUNT      /**< not a command: the number of kinds */
 } OpcomKind;
 
@@ -71,6 +72,7 @@ typedef struct
     int count;
     int last_level; /**< OPCOM_DUMP_REGS: the last level; below level means level only */
     int tag;        /**< not used by the engine: given back to the done callback */
+    char text[24];  /**< OPCOM_RAW: what to type, ended with NUL */
 } OpcomCommand;
 
 /** Where the engine is in a command. */
@@ -91,6 +93,10 @@ typedef void (*OpcomSendFn)(void *ctx, const uint8_t *data, size_t length);
 
 struct Opcom;
 
+/** Every byte that comes or goes, before the engine reads it: received true for a byte from
+    the line. */
+typedef void (*OpcomRawFn)(void *ctx, const uint8_t *data, size_t length, bool received);
+
 /** A command has finished; the results of the engine (dump, regs, internal) are those of this
     command while it runs. It may queue commands; it must not feed, reset or tick the engine. */
 typedef void (*OpcomDoneFn)(void *ctx, const struct Opcom *opcom, const OpcomCommand *command,
@@ -103,6 +109,8 @@ typedef struct Opcom
     void *send_ctx;
     OpcomDoneFn done_fn; /**< opcom_set_done; NULL: none */
     void *done_ctx;
+    OpcomRawFn raw_fn; /**< opcom_set_raw; NULL: none */
+    void *raw_ctx;
     OpcomCommand queue[OPCOM_QUEUE_MAX];
     int queue_head;
     int queue_count;
@@ -159,6 +167,30 @@ int opcom_init(Opcom *opcom, OpcomSendFn send, void *ctx);
  * @param ctx   Given to done.
  */
 void opcom_set_done(Opcom *opcom, OpcomDoneFn done, void *ctx);
+
+/**
+ * @brief Be shown every byte that is sent and received (the console and the log of a tool).
+ * @param opcom The engine.
+ * @param raw   Called for each block of bytes; NULL: nothing is called.
+ * @param ctx   Given to raw.
+ */
+void opcom_set_raw(Opcom *opcom, OpcomRawFn raw, void *ctx);
+
+/**
+ * @brief Send bytes as they are, outside any command (a speed loader frame). The engine must
+ *        be idle; what comes back is not read by it.
+ * @param opcom  The engine.
+ * @param data   The bytes.
+ * @param length How many.
+ * @return 0, or -1 for a NULL pointer or an engine that is not idle.
+ */
+int opcom_send_raw(Opcom *opcom, const uint8_t *data, size_t length);
+
+/**
+ * @brief Forget the text log (the Log page's Del).
+ * @param opcom The engine.
+ */
+void opcom_log_clear(Opcom *opcom);
 
 /**
  * @brief Queue a command; it starts at once when the engine is idle.

@@ -46,6 +46,26 @@ void app_host_settings_load(App *app, AppSettings *settings, char *error, size_t
 }
 
 /* The names of serial_rp2350pc.c: uext1, uext2 (or its older name uart1), usb, usb1, usb2. */
+int app_host_file_save(App *app, const char *name, const uint8_t *data, size_t length)
+{
+    (void)app;
+#if RP2350PC_DEBUG && RP2350PC_USB_KEYBOARD
+    /* the top folder of the drive in use (stick first, usb_storage.h) */
+    if ((name == NULL) || (usb_storage_create(name) != 0))
+    {
+        return -1;
+    }
+    const int wrote = usb_storage_write(data, length);
+
+    return ((usb_storage_close() == 0) && (wrote == 0)) ? 0 : -1;
+#else
+    (void)name;
+    (void)data;
+    (void)length;
+    return -1;
+#endif
+}
+
 void app_host_clock(const App *app, char *out, size_t cap)
 {
     /* the board keeps no time of day (no clock is set at start): the time since the start,

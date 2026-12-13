@@ -147,7 +147,7 @@ static void wait_ms(uint64_t ms)
 
 static void queue(OpcomKind kind, uint16_t address, uint16_t value, int level, int reg, int count)
 {
-    const OpcomCommand c = {kind, address, value, level, reg, count, 0, 0};
+    const OpcomCommand c = {kind, address, value, level, reg, count, 0, 0, ""};
 
     CHECK_INT(opcom_queue(&s_op, &c), 0);
 }
@@ -319,7 +319,7 @@ static void test_register_dump(void)
    with the "000020 /" it leaves hanging. */
 static void test_register_dump_two_levels(void)
 {
-    OpcomCommand c = {OPCOM_DUMP_REGS, 0u, 0u, 0, 0, 0, 1, 0};
+    OpcomCommand c = {OPCOM_DUMP_REGS, 0u, 0u, 0, 0, 0, 1, 0, ""};
 
     fake_reset();
     reply("0<1RD\r", CRLF_HASH "\r"
@@ -411,7 +411,7 @@ static void on_done(void *ctx, const Opcom *opcom, const OpcomCommand *command, 
 /* The done callback sees each command with its tag, while the dump is still that command's. */
 static void test_done_callback(void)
 {
-    OpcomCommand c = {OPCOM_DUMP_MEMORY, 0u, 0u, 0, 0, 2, 0, 42};
+    OpcomCommand c = {OPCOM_DUMP_MEMORY, 0u, 0u, 0, 0, 2, 0, 42, ""};
 
     fake_reset();
     s_done_calls = 0;
@@ -494,11 +494,11 @@ static void test_parity(void)
 /* Bad commands are refused. */
 static void test_bad_commands(void)
 {
-    const OpcomCommand reg = {OPCOM_READ_REG, 0u, 0u, 0, 8, 0, 0, 0};
-    const OpcomCommand level = {OPCOM_DUMP_REGS, 0u, 0u, 16, 0, 0, 0, 0};
-    const OpcomCommand internal = {OPCOM_READ_INTERNAL, 0u, 0u, 0, OPCOM_INTERNALS, 0, 0, 0};
-    const OpcomCommand last = {OPCOM_DUMP_REGS, 0u, 0u, 0, 0, 0, OPCOM_LEVELS, 0};
-    const OpcomCommand dump = {OPCOM_DUMP_MEMORY, 0u, 0u, 0, 0, OPCOM_DUMP_MAX + 1, 0, 0};
+    const OpcomCommand reg = {OPCOM_READ_REG, 0u, 0u, 0, 8, 0, 0, 0, ""};
+    const OpcomCommand level = {OPCOM_DUMP_REGS, 0u, 0u, 16, 0, 0, 0, 0, ""};
+    const OpcomCommand internal = {OPCOM_READ_INTERNAL, 0u, 0u, 0, OPCOM_INTERNALS, 0, 0, 0, ""};
+    const OpcomCommand last = {OPCOM_DUMP_REGS, 0u, 0u, 0, 0, 0, OPCOM_LEVELS, 0, ""};
+    const OpcomCommand dump = {OPCOM_DUMP_MEMORY, 0u, 0u, 0, 0, OPCOM_DUMP_MAX + 1, 0, 0, ""};
 
     fake_reset();
     CHECK_INT(opcom_queue(&s_op, &reg), -1);
@@ -709,6 +709,51 @@ static void test_tool_boot(void)
     CHECK_INT(opcom_tool_tick(&s_tool, "12:41:07"), OPCOM_TOOL_LEAVE);
 }
 
+/* Console page: a typed line goes out with CR on the echo; the answers show as lines; Up
+   brings the line back. */
+static void test_tool_console(void)
+{
+    tool_reset();
+    tool_page(OPCOM_TOOL_CONSOLE);
+    reply("A/\r", "\r\n#");
+    (void)tool_text("A/");
+    (void)tool_key(RT_HOST_RETURN);
+    pump();
+    CHECK_STR(s_sent, "A/\r");
+    CHECK_INT(s_op.done, 1);
+    CHECK(s_tool.con_count >= 2);
+    CHECK_STR(s_tool.con[0], "A/");
+    CHECK_STR(s_tool.typed, "");
+    (void)tool_key(RT_HOST_UP);
+    CHECK_STR(s_tool.typed, "A/");
+}
+
+/* Log page: H shows the bytes in hex by direction; F asks the program to save the log. */
+static void test_tool_log(void)
+{
+    char line[80];
+
+    tool_reset();
+    reply("P/", "000004 ");
+    queue(OPCOM_READ_REG, 0u, 0u, 0, 2, 0);
+    pump();
+    tool_page(OPCOM_TOOL_LOG);
+    (void)tool_text("h");
+    CHECK(s_tool.log_hex);
+    CHECK(s_tool.raw_count > 0);
+    CHECK_INT(tool_text("f"), OPCOM_TOOL_SAVE);
+    CHECK_STR(s_tool.save_name, "OPCOM.LOG");
+    CHECK(s_tool.save_length > 0u);
+    memcpy(line, opcom_tool_buffer(NULL), 5u);
+    line[5] = '\0';
+    CHECK_STR(line, " > 50"); /* the P that was sent first */
+    opcom_tool_saved(&s_tool, true);
+    CHECK_STR(s_tool.detail, "OPCOM.LOG saved");
+    (void)tool_key(RT_HOST_DELETE);
+    CHECK_INT(s_tool.raw_count, 0);
+    CHECK_INT(s_op.log_count, 0);
+}
+
 /* F12 leaves at once from any page. */
 static void test_tool_f12(void)
 {
@@ -764,6 +809,8 @@ int main(int argc, char **argv)
         {"boot", test_boot},
         {"tool_iox", test_tool_iox},
         {"tool_boot", test_tool_boot},
+        {"tool_console", test_tool_console},
+        {"tool_log", test_tool_log},
         {"tool_esc_stays", test_tool_esc_stays},
         {"tool_pil_and_ald", test_tool_pil_and_ald},
     };
