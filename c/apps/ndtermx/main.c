@@ -864,6 +864,16 @@ static void handle(Window *w, const SDL_Event *event)
             {
                 break;
             }
+            /* NOTIS-DRAW: "press the button of the mouse" is the SPACE key on a graphic terminal
+               (handbook ND-63.045.1 page 17), so the left button places the cross-hair and picks
+               with SPACE. What ND's own Mouse Option sends is not known, nor what its right button
+               ("snap to the grid") is here: the others do nothing. */
+            if (on_board && (event->button.button == SDL_BUTTON_LEFT) &&
+                rt_term_crosshair_to(w->app.session.term, dot_x, dot_y))
+            {
+                (void)rt_term_crosshair_key(w->app.session.term, (uint8_t)' ', false);
+                break;
+            }
         }
         if (event->button.button == SDL_BUTTON_LEFT)
         {
@@ -871,6 +881,17 @@ static void handle(Window *w, const SDL_Event *event)
         }
         break;
     case SDL_MOUSEMOTION:
+        if (rt_term_crosshair(w->app.session.term) && !w->app.menu.open)
+        {
+            int cross_x = 0;
+            int cross_y = 0;
+
+            if (board_dot_at(w, event->motion.x, event->motion.y, &cross_x, &cross_y))
+            {
+                (void)rt_term_crosshair_to(w->app.session.term, cross_x, cross_y);
+            }
+            break; /* the mouse is the cross-hair */
+        }
         if (w->app.pen.on)
         {
             int dot_x = 0;
@@ -1418,6 +1439,33 @@ static bool pc_key(void *ctx, const char *key, const char *mods, char *out, size
     return true;
 }
 
+/* MCP terminal_mouse: a move, then a press and a release, through the handler of SDL's events. */
+static void pc_mouse(void *ctx, int x, int y, int button)
+{
+    static const Uint8 k_sdl[4] = {0u, SDL_BUTTON_LEFT, SDL_BUTTON_MIDDLE, SDL_BUTTON_RIGHT};
+    Window *const w = ctx;
+    float at_x = 0.0f;
+    float at_y = 0.0f;
+    SDL_Event e;
+
+    /* SDL gives real events in the renderer's logical size; the caller has window pixels */
+    SDL_RenderWindowToLogical(w->renderer, x, y, &at_x, &at_y);
+    memset(&e, 0, sizeof e);
+    e.type = SDL_MOUSEMOTION;
+    e.motion.x = (Sint32)at_x;
+    e.motion.y = (Sint32)at_y;
+    handle(w, &e);
+    for (int i = 0; (i < 2) && (button > 0) && (button < 4); i++)
+    {
+        memset(&e, 0, sizeof e);
+        e.type = (i == 0) ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP;
+        e.button.button = k_sdl[button];
+        e.button.x = (Sint32)at_x;
+        e.button.y = (Sint32)at_y;
+        handle(w, &e);
+    }
+}
+
 static bool run(Window *w)
 {
     bool ok = true;
@@ -1467,6 +1515,7 @@ int main(int argc, char **argv)
     w.app.screenshot = screenshot; /* MCP terminal_screenshot */
     w.app.screenshot_ctx = &w;
     w.app.pc_key = pc_key; /* MCP terminal_pckey */
+    w.app.pc_mouse = pc_mouse; /* MCP terminal_mouse */
     if (options.keylog != NULL)
     {
         w.keylog = fopen(options.keylog, "w");

@@ -11,6 +11,7 @@
 
 #include "options.h"
 #include "retroterm/rt_keys.h"
+#include "retroterm/rt_tek.h"
 
 #define READ_CHUNK 4096u
 #define READS_MAX  16 /* chunks taken at a time, so that keys and drawing are not held up */
@@ -231,10 +232,59 @@ int session_pump(Session *session)
 }
 
 /* Carry out the answer to a key: bytes, the text of a PUSH key, or a thing the TDV does itself. */
+/*
+ * While the graphics board's cross-hair is up the main board hands it every key and none goes to
+ * the host (U32 9794). An arrow moves it; a typing key is the pick. Measured: the typing keys are
+ * the ones whose keyboard code is below 7Fh (spec/tdv2200/keys.json); the keypad, RETURN, HOME and
+ * the rest have codes above. The pick carries the character typed. The real keyboard's own code is
+ * the same for SPACE, digits and letters, but not for some Norwegian signs (key B0 "<" has 5Ch)
+ * nor for letters under CAPS.
+ */
+#define CROSS_AGAIN_MS 100u /* 5 board ticks at 50 Hz, as the C# RetroTerm assumes */
+
+static void cross_key(Session *session, uint8_t code)
+{
+    const bool again = (session->now_ms - session->cross_ms) <= CROSS_AGAIN_MS;
+
+    session->cross_ms = session->now_ms;
+    (void)rt_term_crosshair_key(session->term, code, again);
+    session->keys++;
+}
+
+/* The keyboard code of a TDV key for the cross-hair. */
+static uint8_t cross_code(int key, const uint8_t *bytes, int length)
+{
+    static const struct
+    {
+        const char *grid;
+        uint8_t code;
+    } k_arrows[4] = {{"C48", RT_TD720_KEY_UP},
+                     {"A48", RT_TD720_KEY_DOWN},
+                     {"B49", RT_TD720_KEY_RIGHT},
+                     {"B47", RT_TD720_KEY_LEFT}};
+    const RtKeyInfo *const info = rt_keys_info(key);
+
+    for (size_t i = 0u; (info != NULL) && (i < (sizeof k_arrows / sizeof k_arrows[0])); i++)
+    {
+        if (strcmp(info->grid, k_arrows[i].grid) == 0)
+        {
+            return k_arrows[i].code;
+        }
+    }
+    const bool types = (info != NULL) && ((info->flags & RT_KEY_TYPEWRITER) != 0u);
+
+    return (types && (length == 1) && (bytes[0] < 0x7Fu)) ? bytes[0] : RT_TD720_KEY_OTHER;
+}
+
 static void carry_out(Session *session, const RtKeyPress *press, const uint8_t *bytes)
 {
     size_t length = 0u;
 
+    if (rt_term_crosshair(session->term))
+    {
+        cross_key(session, cross_code(press->key, bytes, press->bytes));
+        return;
+    }
     if (press->bytes > 0)
     {
         send_typed(session, bytes, (size_t)press->bytes);
@@ -329,7 +379,8 @@ bool session_key(Session *session, int host, unsigned mods)
     {
         return false;
     }
-    if ((host == (int)RT_HOST_RETURN) && (mods == 0u) && (session->settings.enter != 0))
+    if ((host == (int)RT_HOST_RETURN) && (mods == 0u) && (session->settings.enter != 0) &&
+        !rt_term_crosshair(session->term))
     {
         /* Return as set in F12 Terminal: LF or CR LF; CR goes the normal way below */
         static const uint8_t k_lf[] = {0x0Au};
@@ -386,10 +437,18 @@ void session_text(Session *session, uint32_t codepoint, unsigned mods)
     const int length = rt_keys_char(codepoint, mods, language,
                                     rt_keys_encoding(session->settings.model), bytes, sizeof bytes);
 
-    if (length > 0)
+    if ((length > 0) && rt_term_crosshair(session->term))
+    {
+        cross_key(session, ((length == 1) && (bytes[0] < 0x7Fu)) ? bytes[0] : RT_TD720_KEY_OTHER);
+    }
+    else if (length > 0)
     {
         send_typed(session, bytes, (size_t)length);
         session->keys++;
+    }
+    else
+    {
+        /* a character the terminal's language does not have */
     }
 }
 

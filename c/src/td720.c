@@ -25,6 +25,13 @@
 #define TEK_MAX_X 1023
 #define TEK_MAX_Y 779
 
+/* The keyboard cross-hair: its start (0080, 0085), arms (1E76, 1E9E) and largest step (1CBD). */
+#define CROSS_START_X     0x168
+#define CROSS_START_Y     0xA8
+#define CROSS_HALF_WIDTH  12
+#define CROSS_HALF_HEIGHT 9
+#define CROSS_STEP_MAX    20
+
 #define USER_AREA   10 /* bytes of one host pattern */
 #define MAX_NUMBERS 11 /* numbers the board's parser keeps (04FF) */
 
@@ -84,6 +91,18 @@ void rt_td720_reset(RtTd720 *b)
     b->report_end[0] = 0x0Du; /* CR and none, as the C# (TDV2200Emulator _reportEnd1, 2) */
     b->report_end[1] = 0xFFu;
     b->skip_text = false;
+    b->cross_active = false;
+    b->cross_shown = false;
+    b->cross_step_grows = true; /* on after start-up, as the C# (CrosshairStepGrows) */
+    b->cross_draws = false;
+    b->cross_x = CROSS_START_X;
+    b->cross_y = CROSS_START_Y;
+    b->cross_step = 1;
+    b->cross_last_key = 0;
+    b->cross_last_byte = 0u;
+    b->cross_saved_mode = 0;
+    b->cross_saved_x = 0;
+    b->cross_saved_y = 0;
 }
 
 bool rt_td720_set_writing_mode(RtTd720 *b, int mode)
@@ -530,12 +549,24 @@ bool rt_td720_sequence(RtTd720 *b, const int *numbers, int count, uint8_t final)
         }
         return true;
     case 'h':
-        if ((first == 5) && ((second == 0) || (second == 1)))
+        if ((second != 0) && (second != 1))
         {
+            return false; /* 1BC6 stores only 0 or 1 */
+        }
+        switch (first)
+        {
+        case 5:
             b->coordinates_are_dots = (second == 1); /* F09F, as the C# (ESC " 5 ; 1 h) */
             return true;
+        case 15:
+            b->cross_step_grows = (second == 1); /* F05E, 04DD */
+            return true;
+        case 16:
+            b->cross_draws = (second == 1); /* F060, 04E8 */
+            return true;
+        default:
+            return false;
         }
-        return false;
     case 'l':
         if (count > 0)
         {
@@ -560,38 +591,192 @@ bool rt_td720_start_pen(RtTd720 *b)
     return true;
 }
 
+static int clamp_to(int value, int highest)
+{
+    return (value < 0) ? 0 : ((value > highest) ? highest : value);
+}
+
+/* The end bytes of a report, FFh for none (0764). */
+static int put_end(const RtTd720 *b, uint8_t *out)
+{
+    int n = 0;
+
+    for (int i = 0; i < 2; i++)
+    {
+        if (b->report_end[i] != 0xFFu)
+        {
+            out[n++] = b->report_end[i];
+        }
+    }
+    return n;
+}
+
+/* A place as X high, X low, Y high, Y low and the end bytes (0741): Tektronix units, or dots
+   after ESC " 5 ; 1 h. */
+static int put_place(const RtTd720 *b, int x, int y, uint8_t *out)
+{
+    if (!b->coordinates_are_dots)
+    {
+        x = scale_rounded(x, TEK_MAX_X, DOT_MAX_X);
+        y = scale_rounded(y, TEK_MAX_Y, DOT_MAX_Y);
+    }
+    out[0] = (uint8_t)((((unsigned)x >> 5u) & 0x1Fu) + 0x20u);
+    out[1] = (uint8_t)(((unsigned)x & 0x1Fu) + 0x20u);
+    out[2] = (uint8_t)((((unsigned)y >> 5u) & 0x1Fu) + 0x20u);
+    out[3] = (uint8_t)(((unsigned)y & 0x1Fu) + 0x20u);
+    return 4 + put_end(b, &out[4]);
+}
+
 int rt_td720_pen_hit(RtTd720 *b, int dot_x, int dot_y, uint8_t out[7])
 {
     if ((b == NULL) || (out == NULL) || !b->pen_waiting)
     {
         return 0;
     }
-    int x = (dot_x < 0) ? 0 : ((dot_x > DOT_MAX_X) ? DOT_MAX_X : dot_x);
-    int y = (dot_y < 0) ? 0 : ((dot_y > DOT_MAX_Y) ? DOT_MAX_Y : dot_y);
-    int n = 0;
+    out[0] = 0x40u; /* '@' (F324) */
+    const int n = 1 + put_place(b, clamp_to(dot_x, DOT_MAX_X), clamp_to(dot_y, DOT_MAX_Y), &out[1]);
 
-    if (!b->coordinates_are_dots)
-    {
-        x = scale_rounded(x, TEK_MAX_X, DOT_MAX_X); /* 0741: Tektronix units */
-        y = scale_rounded(y, TEK_MAX_Y, DOT_MAX_Y);
-    }
-    out[n++] = 0x40u; /* '@' (F324) */
-    out[n++] = (uint8_t)((((unsigned)x >> 5u) & 0x1Fu) + 0x20u);
-    out[n++] = (uint8_t)(((unsigned)x & 0x1Fu) + 0x20u);
-    out[n++] = (uint8_t)((((unsigned)y >> 5u) & 0x1Fu) + 0x20u);
-    out[n++] = (uint8_t)(((unsigned)y & 0x1Fu) + 0x20u);
-    for (int i = 0; i < 2; i++)
-    {
-        if (b->report_end[i] != 0xFFu)
-        {
-            out[n++] = b->report_end[i]; /* 0764 */
-        }
-    }
     b->pen_waiting = false;
     b->skip_text = true; /* 080B */
     b->text_x = b->pen_saved_x;
     b->text_y = b->pen_saved_y;
     return n;
+}
+
+/* 1E55 and 1E60: put the cross-hair into the picture or take it out. 1E73 inverts the two bars;
+   the middle dot is inverted by both, so it is the one dot that does not change. */
+static void cross_show(RtTd720 *b, bool show)
+{
+    if (b->cross_shown == show)
+    {
+        return;
+    }
+    for (int x = b->cross_x - CROSS_HALF_WIDTH; x <= (b->cross_x + CROSS_HALF_WIDTH); x++)
+    {
+        rt_td720_invert_dot(b, x, b->cross_y);
+    }
+    for (int y = b->cross_y - CROSS_HALF_HEIGHT; y <= (b->cross_y + CROSS_HALF_HEIGHT); y++)
+    {
+        rt_td720_invert_dot(b, b->cross_x, y);
+    }
+    b->cross_shown = show;
+}
+
+void rt_td720_start_cross(RtTd720 *b)
+{
+    if (b == NULL)
+    {
+        return;
+    }
+    b->cross_active = true;
+    b->cross_saved_x = b->text_x;
+    b->cross_saved_y = b->text_y;
+    b->cross_saved_mode = b->writing_mode;
+    b->writing_mode = 2;
+    b->cross_last_byte = 0u;
+    b->skip_text = true; /* 080B */
+    cross_show(b, true);
+}
+
+/* 1C67-1C7B: the writing mode and the text point back. */
+static void cross_end(RtTd720 *b)
+{
+    cross_show(b, false);
+    b->cross_active = false;
+    b->writing_mode = b->cross_saved_mode;
+    b->text_x = b->cross_saved_x;
+    b->text_y = b->cross_saved_y;
+}
+
+void rt_td720_cross_to(RtTd720 *b, int dot_x, int dot_y)
+{
+    if ((b == NULL) || !b->cross_active)
+    {
+        return;
+    }
+    const int from_x = b->cross_x;
+    const int from_y = b->cross_y;
+
+    cross_show(b, false);
+    b->cross_x = clamp_to(dot_x, DOT_MAX_X);
+    b->cross_y = clamp_to(dot_y, DOT_MAX_Y);
+    if (b->cross_draws)
+    {
+        /* 1DAB-1DBE: the line in the writing mode from before ESC SUB, then invert again */
+        b->writing_mode = b->cross_saved_mode;
+        rt_td720_line(b, from_x, from_y, b->cross_x, b->cross_y);
+        b->writing_mode = 2;
+    }
+    cross_show(b, true);
+}
+
+int rt_td720_cross_key(RtTd720 *b, uint8_t code, bool again, uint8_t out[RT_TD720_REPORT_MAX])
+{
+    if ((b == NULL) || (out == NULL) || !b->cross_active)
+    {
+        return 0;
+    }
+    if (code < 0x7Fu)
+    {
+        cross_end(b);
+        out[0] = code;
+        return 1 + put_place(b, b->cross_x, b->cross_y, &out[1]); /* 1C88 */
+    }
+    cross_show(b, false);
+    if (!again || !b->cross_step_grows || ((int)code != b->cross_last_key))
+    {
+        b->cross_step = 1; /* 1C9A-1CB0 */
+        b->cross_last_key = (int)code;
+    }
+    const int step = b->cross_step;
+
+    switch (code)
+    {
+    case RT_TD720_KEY_UP:
+        rt_td720_cross_to(b, b->cross_x, b->cross_y + step);
+        break;
+    case RT_TD720_KEY_DOWN:
+        rt_td720_cross_to(b, b->cross_x, b->cross_y - step);
+        break;
+    case RT_TD720_KEY_RIGHT:
+        rt_td720_cross_to(b, b->cross_x + step, b->cross_y);
+        break;
+    case RT_TD720_KEY_LEFT:
+        rt_td720_cross_to(b, b->cross_x - step, b->cross_y);
+        break;
+    default:
+        break; /* 1C95: only hidden */
+    }
+    b->cross_step = ((step + 2) > CROSS_STEP_MAX) ? CROSS_STEP_MAX : (step + 2); /* 1CB5-1CDA */
+    return 0;
+}
+
+int rt_td720_cross_host(RtTd720 *b, uint8_t byte, uint8_t out[RT_TD720_REPORT_MAX])
+{
+    if ((b == NULL) || (out == NULL) || !b->cross_active)
+    {
+        return 0;
+    }
+    const bool escaped = (b->cross_last_byte == 0x1Bu);
+
+    b->cross_last_byte = byte;
+    if (byte == 0x0Du)
+    {
+        cross_end(b); /* nothing is sent */
+        return 0;
+    }
+    if (escaped && (byte == 0x05u))
+    {
+        cross_end(b);
+        return put_place(b, b->cross_x, b->cross_y, out); /* 1D13 */
+    }
+    if (escaped && (byte == 0x0Cu))
+    {
+        cross_end(b);
+        rt_td720_clear(b);
+        return put_end(b, out); /* 1D02 */
+    }
+    return 0;
 }
 
 bool rt_td720_dot_at(RtRect area, int px, int py, int *dot_x, int *dot_y)

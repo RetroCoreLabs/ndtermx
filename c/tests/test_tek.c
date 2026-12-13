@@ -913,6 +913,152 @@ static void test_csharp_streams(void)
     CHECK_INT(files, 11);
 }
 
+/* Where a report says: X high, X low, Y high, Y low. */
+static int report_x(const char *r)
+{
+    return ((r[0] - 0x20) << 5) | (r[1] - 0x20);
+}
+
+static int report_y(const char *r)
+{
+    return ((r[2] - 0x20) << 5) | (r[3] - 0x20);
+}
+
+/* A TDV 2200 in graphics with an empty picture and the cross-hair up, after a set-up text. */
+static Fixture cross_fixture(const char *setup)
+{
+    Fixture f = open_fixture(RT_MODEL_TDV2200, NULL);
+
+    put(&f, "\x1f\x1b\x0c");
+    put(&f, setup);
+    put(&f, "\x1b\x1a");
+    return f;
+}
+
+static void cross_keys(Fixture *f, uint8_t code, int times)
+{
+    for (int i = 0; i < times; i++)
+    {
+        CHECK(rt_term_crosshair_key(f->t, code, true));
+    }
+}
+
+/* Tdv2200CrosshairTests of the C# RetroTerm: board ROM 1BF7-1EB0. */
+static void test_crosshair(void)
+{
+    Fixture f = cross_fixture("");
+    const RtTd720 *b = rt_term_graphics(f.t);
+
+    /* EscSubDrawsTheCrossWithItsMiddleDotUnchanged: 25 + 19 dots less the middle, twice */
+    CHECK(rt_term_crosshair(f.t) && !rt_term_light_pen_waiting(f.t));
+    CHECK_INT(count_lit(b), 42);
+    CHECK(rt_td720_is_lit(b, 348, 168) && rt_td720_is_lit(b, 372, 168));
+    CHECK(rt_td720_is_lit(b, 360, 159) && rt_td720_is_lit(b, 360, 177));
+    CHECK(!rt_td720_is_lit(b, 360, 168));
+    CHECK_STR(f.sent, "");
+    /* TheSameArrowAgainStepsFurtherEachTime */
+    cross_keys(&f, RT_TD720_KEY_UP, 3);
+    CHECK_INT(b->cross_y, 168 + 1 + 3 + 5);
+    cross_keys(&f, RT_TD720_KEY_RIGHT, 1);
+    CHECK_INT(b->cross_x, 361);
+    CHECK(rt_term_crosshair_key(f.t, RT_TD720_KEY_RIGHT, false)); /* later than 100 ms: 1 */
+    CHECK_INT(b->cross_x, 362);
+    /* AKeyAboveSevenFHidesItAndSendsNothing */
+    cross_keys(&f, RT_TD720_KEY_OTHER, 1);
+    CHECK_INT(count_lit(b), 0);
+    CHECK(rt_term_crosshair(f.t));
+    CHECK_STR(f.sent, "");
+    close_fixture(&f);
+
+    /* TheStepStopsAtTwentyAndTheCrossStopsAtTheEdge */
+    f = cross_fixture("");
+    cross_keys(&f, RT_TD720_KEY_DOWN, 13);
+    CHECK_INT(rt_term_graphics(f.t)->cross_y, 168 - 100 - 60);
+    cross_keys(&f, RT_TD720_KEY_DOWN, 5);
+    CHECK_INT(rt_term_graphics(f.t)->cross_y, 0);
+    close_fixture(&f);
+
+    /* WithModeFifteenOffTheStepStaysOne */
+    f = cross_fixture("\x1b\x22" "15;0h");
+    cross_keys(&f, RT_TD720_KEY_UP, 3);
+    CHECK_INT(rt_term_graphics(f.t)->cross_y, 171);
+    close_fixture(&f);
+
+    /* APickKeyGoesToTheHostWithThePositionAndEndsIt */
+    f = cross_fixture("");
+    cross_keys(&f, 'A', 1);
+    CHECK_INT((int)strlen(f.sent), 6);
+    CHECK_INT(f.sent[0], 'A');
+    CHECK_INT(report_x(&f.sent[1]), 512);
+    CHECK_INT(report_y(&f.sent[1]), 391);
+    CHECK_INT(f.sent[5], 0x0D);
+    CHECK(!rt_term_crosshair(f.t) && !rt_term_crosshair_key(f.t, 'A', false));
+    CHECK_INT(picture_lit(f.t), 0);
+    CHECK_INT(rt_term_graphics(f.t)->writing_mode, 0);
+    close_fixture(&f);
+
+    /* HostCrEndsItQuietly */
+    f = cross_fixture("");
+    put(&f, "\r");
+    CHECK(!rt_term_crosshair(f.t));
+    CHECK_STR(f.sent, "");
+    CHECK_INT(picture_lit(f.t), 0);
+    close_fixture(&f);
+
+    /* HostEscEnqSendsThePositionAndEndsIt */
+    f = cross_fixture("");
+    put(&f, "\x1b\x05");
+    CHECK_INT((int)strlen(f.sent), 5);
+    CHECK_INT(report_x(f.sent), 512);
+    CHECK_INT(report_y(f.sent), 391);
+    CHECK(!rt_term_crosshair(f.t));
+    close_fixture(&f);
+
+    /* HostEscFfSendsTheEndBytesAndErases */
+    f = cross_fixture("\x1d\x2c\x60\x20\x40\x2c\x60\x3f\x5f\x1f");
+    CHECK(rt_td720_is_lit(rt_term_graphics(f.t), 100, 165));
+    put(&f, "\x1b\x0c");
+    CHECK_STR(f.sent, "\r");
+    CHECK(!rt_term_crosshair(f.t));
+    CHECK_INT(picture_lit(f.t), 0);
+    close_fixture(&f);
+
+    /* EscSlashFPutsItAtTheTextPoint: Tektronix (0, 384) is dot (0, 165) */
+    f = cross_fixture("\x1d\x2c\x60\x20\x40\x1f\x1b/f");
+    CHECK_INT(rt_term_graphics(f.t)->cross_x, 0);
+    CHECK_INT(rt_term_graphics(f.t)->cross_y, 165);
+    close_fixture(&f);
+
+    /* WithModeSixteenTheMovesDrawALine */
+    f = cross_fixture("\x1b\x22" "16;1h");
+    cross_keys(&f, RT_TD720_KEY_RIGHT, 2);
+    put(&f, "\r");
+    CHECK_INT(picture_lit(f.t), 5); /* 360 to 364 */
+    CHECK(rt_td720_is_lit(rt_term_graphics(f.t), 364, 168));
+    close_fixture(&f);
+
+    /* the mouse: to a dot, then SPACE; one end byte as NOTIS-DRAW sets it (ESC " 13;255 l) */
+    f = cross_fixture("\x1b\x22" "5;1h\x1b\x22" "13;255l");
+    CHECK(rt_term_crosshair_to(f.t, 100, 50));
+    cross_keys(&f, ' ', 1);
+    CHECK_INT((int)strlen(f.sent), 6);
+    CHECK_INT(report_x(&f.sent[1]), 100);
+    CHECK_INT(report_y(&f.sent[1]), 50);
+    CHECK_INT(picture_lit(f.t), 0);
+    CHECK(!rt_term_crosshair_to(f.t, 1, 1));
+    close_fixture(&f);
+}
+
+/* ESC " 17 h in US: the board's name, as the real firmware sends it to the host. */
+static void test_identity(void)
+{
+    Fixture f = open_fixture(RT_MODEL_TDV2200, NULL);
+
+    put(&f, "\x1f\x1b\x22" "17h");
+    CHECK_STR(f.sent, "TD720 FW067 V1.4 (C) Copyright Digital Engineering, Inc. 1984\r");
+    close_fixture(&f);
+}
+
 int main(int argc, char **argv)
 {
     static const TestCase k_tests[] = {
@@ -929,6 +1075,8 @@ int main(int argc, char **argv)
         {"first_vector", test_first_vector},
         {"graphics_mode", test_graphics_mode},
         {"light_pen", test_light_pen},
+        {"crosshair", test_crosshair},
+        {"identity", test_identity},
         {"dot_at", test_dot_at},
         {"tek4014", test_tek4014},
         {"csharp_streams", test_csharp_streams},

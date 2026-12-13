@@ -67,6 +67,8 @@ typedef struct
         ndtermx --keylog and MCP terminal_pckey); the first sizeof typed are kept. */
     uint8_t typed[64];
     size_t typed_count;
+    uint64_t now_ms;   /**< the program's clock, set by app_tick */
+    uint64_t cross_ms; /**< when the graphics board's cross-hair last got a key */
 } Session;
 
 /**

@@ -102,6 +102,19 @@ typedef struct RtTd720
     int pen_saved_y;
     uint8_t report_end[2]; /**< F0A7, F0A8: bytes after a report; FFh is none (ESC " p1;p2 l) */
     bool skip_text;        /**< F059: after a reply, printable bytes are dropped (080B) */
+    /* The keyboard cross-hair, ESC SUB with the pen not selected (ROM 1BF7-1EB0) */
+    bool cross_active;     /**< F072 = 4: the board has the keyboard and reads the host itself */
+    bool cross_shown;      /**< F322: it is in the picture now */
+    bool cross_step_grows; /**< F05E, ESC " 15 ; n h: a repeated arrow steps 1, 3, 5 ... 20 dots */
+    bool cross_draws;      /**< F060, ESC " 16 ; n h: a move draws a line */
+    int cross_x;           /**< F035, dots; kept from one ESC SUB to the next */
+    int cross_y;           /**< F037, dots from the bottom */
+    int cross_step;        /**< F31C and F31E, which always hold the same value */
+    int cross_last_key;    /**< F320 */
+    uint8_t cross_last_byte; /**< F321: the host byte before, to see ESC FF and ESC ENQ */
+    int cross_saved_mode;  /**< F061: the writing mode before ESC SUB */
+    int cross_saved_x;     /**< the text point, kept while it is up (1BFC, 1C00) */
+    int cross_saved_y;
 } RtTd720;
 
 /**
@@ -189,8 +202,8 @@ bool rt_td720_text(RtTd720 *b, uint8_t byte);
 /**
  * @brief An ESC " sequence of the board: p q selects the light pen (1) or the cross-hair (0) for
  *        ESC SUB, other values ignored (0394, 1BC6); 5 ; n h takes points as board dots (n 1) or
- *        Tektronix units (n 0); p1 ; p2 l sets the two report end bytes (03EB). Others are not
- *        built.
+ *        Tektronix units (n 0); 15 and 16 ; n h are the cross-hair's switches (04DD, 04E8);
+ *        p1 ; p2 l sets the two report end bytes (03EB). Others are not built.
  * @param b       The board.
  * @param numbers The numbers, missing ones 0.
  * @param count   How many were given.
@@ -201,7 +214,7 @@ bool rt_td720_sequence(RtTd720 *b, const int *numbers, int count, uint8_t final)
 
 /**
  * @brief ESC SUB: with the light pen selected the board waits for one hit (1EB1), keeping the
- *        text point. The keyboard cross-hair (pen not selected) is not built.
+ *        text point. Without it the keyboard cross-hair starts (rt_td720_start_cross).
  * @param b The board.
  * @return true when the pen now waits.
  */
@@ -218,6 +231,55 @@ bool rt_td720_start_pen(RtTd720 *b);
  * @return The length of the report (5 to 7), or 0 when no hit was awaited.
  */
 int rt_td720_pen_hit(RtTd720 *b, int dot_x, int dot_y, uint8_t out[7]);
+
+/** Keyboard codes of the arrow keys (spec/tdv2200/keys.json C48, A48, B49, B47). */
+enum
+{
+    RT_TD720_KEY_UP = 0xB1,
+    RT_TD720_KEY_DOWN = 0xB2,
+    RT_TD720_KEY_RIGHT = 0xB3,
+    RT_TD720_KEY_LEFT = 0xB4,
+    RT_TD720_KEY_OTHER = 0xFF /**< any key with a code of 7Fh and up: no pick, no move */
+};
+
+#define RT_TD720_REPORT_MAX 7 /**< key, X, Y (two bytes each) and two end bytes */
+
+/**
+ * @brief ESC SUB with the light pen not selected: the keyboard cross-hair (1BF7), 25 dots wide
+ *        and 19 high, drawn by inverting. The blinking of ESC " 12 ; 1 h is not built: it stays.
+ * @param b The board.
+ */
+void rt_td720_start_cross(RtTd720 *b);
+
+/**
+ * @brief A key while the cross-hair is up (1C7E): an arrow moves it, a code below 7Fh is the pick
+ *        and ends it, any other code hides it until the next move.
+ * @param b     The board.
+ * @param code  The key's keyboard code, or RT_TD720_KEY_OTHER.
+ * @param again The same key within 5 board ticks of the last (100 ms at the 50 Hz that RetroTerm
+ *              assumes): the step grows.
+ * @param out   Gets the report of a pick: the key, X, Y as rt_td720_pen_hit, the end bytes.
+ * @return Length of the report, 0 when there is none.
+ */
+int rt_td720_cross_key(RtTd720 *b, uint8_t code, bool again, uint8_t out[RT_TD720_REPORT_MAX]);
+
+/**
+ * @brief A host byte while the cross-hair is up (1CE1): CR ends it, ESC ENQ reports X and Y and
+ *        ends it, ESC FF sends the end bytes, erases the picture and ends it; others do nothing.
+ * @param b    The board.
+ * @param byte The byte.
+ * @param out  Gets what goes to the host.
+ * @return Its length, 0 for nothing. cross_active tells whether the cross-hair ended.
+ */
+int rt_td720_cross_host(RtTd720 *b, uint8_t byte, uint8_t out[RT_TD720_REPORT_MAX]);
+
+/**
+ * @brief Put the cross-hair at a dot, for a mouse. Not on the TD720, which moves it by keys only.
+ * @param b     The board.
+ * @param dot_x 0-719, clamped.
+ * @param dot_y 0-335 from the bottom, clamped.
+ */
+void rt_td720_cross_to(RtTd720 *b, int dot_x, int dot_y);
 
 /**
  * @brief The board dot under a pixel of a surface the picture was painted on with

@@ -77,6 +77,24 @@ Test programs on ubuntu18lts (ssh ronny@ubuntu18lts from WSL): gnuplot 6.0 (`~/g
 C# test file sin.tek40xx) and vttest 2.7 in `~/rt-vttest/vttest-20251205`, menu 11, 8, 6 (5-byte
 12-bit addresses, GS BEL lines, fonts, GIN: a plain 4014 / xterm test, not the TDV board).
 
+**NOTIS-DRAW and its mouse (13 December 2026).**
+- The TDV 2200's two ROM sets have no mouse code (emu-tdv2200-9, read). ND sold two graphics
+  boards for the terminal: the Graphic Option ND 103211 and the Tracer Graphics Option ND 110072;
+  only the Tracer takes the Mouse Option ND 110073 (NDInsight ND-103200-A1-EN, "Available
+  Options"). That the ROMs at hand are those of the first is inferred: no Tracer ROM is known.
+- NOTIS-DRAW B04 (`DRAW0-B04:PROG`, tables at 2D87Ah and 3105Ch) asks the board's name with
+  ESC " 17 h and sends ESC SUB, ESC " 13 ; 255 l (reports end in CR), ESC " 5 ; 1 h, and
+  ESC " 31, 35, 42, 20 to 23 and 9, which the TD720 code read so far does not have (meaning
+  unknown; the Tracer's, GUESS). It never holds ESC " 1 q: it does not use the light pen. Its help
+  text knows a left mouse key (a point) and a right one (the nearest grid point).
+- Without a mouse: arrow keys move the cross, SPACE clicks (handbook ND-63.045.1 page 17). That is
+  the TD720's keyboard cross-hair, now in `c/src/td720.c` (ROM 1BF7-1EB0, after the C#). In ndtermx
+  the PC mouse moves that cross and the left button picks with SPACE. Not on the real terminal.
+- Not built: the blinking cross (ESC " 12 ; 1 h), the right button, ESC " 31, 35, 42 and the rest.
+- Not tried: NOTIS-DRAW itself against ndtermx.
+- The bytes of ND's own mouse: not known. The TDV 1200's ROM has mouse code ("Mouse Channel",
+  "Mouse Resolution", "Mouse not connected!"), not read yet.
+
 ## 1. Facts that shape the design
 
 - The C# code covers only part of the 4014. It decodes 10-bit addresses; the 4014 Extra byte is

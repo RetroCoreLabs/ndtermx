@@ -111,6 +111,10 @@ typedef struct
         "Return") with "shift", "ctrl", "alt" joined by "+", through the window's own key
         handler; out gets the key log line. Set by ndtermx, NULL otherwise. */
     bool (*pc_key)(void *ctx, const char *key, const char *mods, char *out, size_t cap);
+    /** The MCP tool terminal_mouse: the mouse to a pixel of the window, as in a picture of
+        screenshot, and when button is not 0 (1 left, 2 middle, 3 right) a click there, through
+        the window's own handler. Set by ndtermx, NULL otherwise. */
+    void (*pc_mouse)(void *ctx, int x, int y, int button);
     void *screenshot_ctx;
     /* OPCOM mode (app_opcom): received bytes go to the engine, not to the terminal. */
     Opcom opcom;

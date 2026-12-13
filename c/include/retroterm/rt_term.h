@@ -280,6 +280,32 @@ bool rt_term_light_pen_waiting(const RtTerm *term);
 bool rt_term_light_pen(RtTerm *term, int dot_x, int dot_y);
 
 /**
+ * @brief Whether the TD720 board's keyboard cross-hair is up (ESC SUB without the light pen): the
+ *        board has the keyboard, so no key goes to the host; each goes to rt_term_crosshair_key.
+ * @param term Terminal.
+ * @return true while it is up.
+ */
+bool rt_term_crosshair(const RtTerm *term);
+
+/**
+ * @brief A key for the cross-hair (rt_td720_cross_key); a pick goes out by the send callback.
+ * @param term  Terminal.
+ * @param code  Keyboard code: RT_TD720_KEY_ values, or the character of a typing key.
+ * @param again The same key within 100 ms of the last one: the step grows.
+ * @return true when the cross-hair was up and took the key.
+ */
+bool rt_term_crosshair_key(RtTerm *term, uint8_t code, bool again);
+
+/**
+ * @brief Put the cross-hair at a board dot, for a mouse (rt_td720_cross_to).
+ * @param term  Terminal.
+ * @param dot_x 0-719.
+ * @param dot_y 0-335 from the bottom.
+ * @return true when the cross-hair is up.
+ */
+bool rt_term_crosshair_to(RtTerm *term, int dot_x, int dot_y);
+
+/**
  * @brief The VT100's Tektronix 4014 picture while its Tektronix mode is on (CSI ? 38 h until
  *        ESC ETX), for a program to show instead of the text screen (rt_tek4014_paint).
  * @param term Terminal.

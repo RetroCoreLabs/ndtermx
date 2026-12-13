@@ -212,8 +212,27 @@ void rt_tdv_execute(RtTerm *t, uint8_t control)
  * leaves in its alpha mode is the board's own text (rt_td720_text). The board's other ESC
  * sequences are not built.
  */
-/* The board's ESC reader: ESC FF erases, ESC SUB starts the light pen, ESC " and ESC / with
-   numbers and a final are board sequences, ESC ` to ESC z a line pattern. */
+/* ESC " 17 h: who the board is, and the report end bytes (board 04F3, text at 0EFE). As the real
+   firmware sends it to the host (RetroCore Tdv2200GraphicsLinkTests, and the NOTIS-BG recording
+   in NDInsight ND-210793/captures/2026-12-04). */
+static void board_identity(RtTerm *t)
+{
+    static const char k_text[] =
+        "TD720 FW067 V1.4 (C) Copyright Digital Engineering, Inc. 1984";
+
+    rt_send(t, k_text);
+    for (int i = 0; (i < 2) && (t->cb.send != NULL); i++)
+    {
+        if (t->board.report_end[i] != 0xFFu)
+        {
+            t->cb.send(t->cb.ctx, &t->board.report_end[i], 1u);
+        }
+    }
+    t->board.skip_text = true; /* 080B */
+}
+
+/* The board's ESC reader: ESC FF erases, ESC SUB starts the light pen or the cross-hair, ESC "
+   and ESC / with numbers and a final are board sequences, ESC ` to ESC z a line pattern. */
 static void board_escape(RtTerm *t, uint8_t byte)
 {
     if ((t->board_esc == 2) || (t->board_esc == 3))
@@ -238,7 +257,17 @@ static void board_escape(RtTerm *t, uint8_t byte)
         const bool slash = (t->board_esc == 3);
 
         t->board_esc = 0;
-        if ((byte >= 0x40u) && !slash)
+        if (!slash && (byte == 'h') && (t->board_params[0] == 17))
+        {
+            board_identity(t);
+        }
+        else if (slash && (byte == 'f'))
+        {
+            /* ESC / f: the cross-hair to the text point (board 0344) */
+            t->board.cross_x = t->board.text_x;
+            t->board.cross_y = t->board.text_y;
+        }
+        else if ((byte >= 0x40u) && !slash)
         {
             (void)rt_td720_sequence(&t->board, t->board_params, t->board_count, byte);
         }
@@ -267,7 +296,10 @@ static void board_escape(RtTerm *t, uint8_t byte)
         rt_tdv_erase_page(t);
         break;
     case 0x1A:
-        (void)rt_td720_start_pen(&t->board); /* the keyboard cross-hair is not built */
+        if (!rt_td720_start_pen(&t->board))
+        {
+            rt_td720_start_cross(&t->board);
+        }
         break;
     case '"':
     case '/':
@@ -312,6 +344,21 @@ static bool board_skips(RtTerm *t, uint8_t byte)
 void rt_tdv_board_byte(RtTerm *t, uint8_t byte)
 {
     byte &= 0x7Fu;
+    if (t->board.cross_active)
+    {
+        uint8_t reply[RT_TD720_REPORT_MAX];
+        const int length = rt_td720_cross_host(&t->board, byte, reply);
+
+        if ((length > 0) && (t->cb.send != NULL))
+        {
+            t->cb.send(t->cb.ctx, reply, (size_t)length);
+        }
+        if (!t->board.cross_active)
+        {
+            (void)rt_tek_feed(&t->tek, 0x1Fu, rt_td720_point, &t->board); /* alpha (0280) */
+        }
+        return;
+    }
     if (board_skips(t, byte))
     {
         return;

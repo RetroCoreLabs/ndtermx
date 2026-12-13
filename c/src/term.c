@@ -493,6 +493,42 @@ bool rt_term_light_pen(RtTerm *term, int dot_x, int dot_y)
     return true;
 }
 
+bool rt_term_crosshair(const RtTerm *term)
+{
+    return (rt_term_graphics(term) != NULL) && term->board.cross_active;
+}
+
+bool rt_term_crosshair_key(RtTerm *term, uint8_t code, bool again)
+{
+    uint8_t report[RT_TD720_REPORT_MAX];
+
+    if (!rt_term_crosshair(term))
+    {
+        return false;
+    }
+    const int length = rt_td720_cross_key(&term->board, code, again, report);
+
+    if ((length > 0) && (term->cb.send != NULL))
+    {
+        term->cb.send(term->cb.ctx, report, (size_t)length);
+    }
+    if (!term->board.cross_active)
+    {
+        (void)rt_tek_feed(&term->tek, 0x1Fu, rt_td720_point, &term->board); /* alpha (0280) */
+    }
+    return true;
+}
+
+bool rt_term_crosshair_to(RtTerm *term, int dot_x, int dot_y)
+{
+    if (!rt_term_crosshair(term))
+    {
+        return false;
+    }
+    rt_td720_cross_to(&term->board, dot_x, dot_y);
+    return true;
+}
+
 const RtTek4014 *rt_term_tek4014(const RtTerm *term)
 {
     return ((term != NULL) && term->tek4014_on) ? &term->tek4014 : NULL;

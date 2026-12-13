@@ -853,6 +853,7 @@ void app_tick(App *app, uint64_t now_ms)
         return;
     }
     app->now_ms = now_ms;
+    app->session.now_ms = now_ms;
     opcom_hook(app);
     (void)session_pump(&app->session); /* a lost connection shows on the status line */
     if (app->opcom_on)

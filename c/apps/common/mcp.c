@@ -95,6 +95,12 @@ static const McpTool k_tools[] = {
      "sent to the host. Use it to check what a PC key such as Alt+P sends.",
      {{"key", "string", true, "SDL key name: P, F1, Return, Escape, Up, Keypad 5 ..."},
       {"mods", "string", false, "shift, ctrl, alt joined by +, e.g. alt or shift+alt"}}},
+    {"terminal_mouse",
+     "Move the mouse in the window (ndtermx only) and click, as if done by hand: the light pen, "
+     "the graphics cross-hair, text selection. x and y are pixels of a terminal_screenshot.",
+     {{"x", "integer", true, "Pixels from the left"},
+      {"y", "integer", true, "Pixels from the top"},
+      {"button", "string", false, "left (default), middle, right, or none to only move"}}},
     {"terminal_screenshot",
      "Write what the program's window shows (text screen, graphics, status bar) to a PNG file. "
      "Only a program with a window (ndtermx) has one.",
@@ -364,6 +370,37 @@ static bool tool_pckey(App *app, JsonValue arguments, Writer *w)
 
     writer_text(w, line);
     return ok;
+}
+
+static int arg_int(JsonValue arguments, const char *name, int otherwise);
+
+/* terminal_mouse: the program moves and clicks through its own mouse handler (App.pc_mouse). */
+static bool tool_mouse(App *app, JsonValue arguments, Writer *w)
+{
+    static const char *const k_buttons[4] = {"none", "left", "middle", "right"};
+    char name[16] = "left";
+    const int x = arg_int(arguments, "x", -1);
+    const int y = arg_int(arguments, "y", -1);
+    int button = 0;
+
+    (void)arg_text(arguments, "button", name, sizeof name); /* missing: left */
+    while ((button < 4) && (strcmp(name, k_buttons[button]) != 0))
+    {
+        button++;
+    }
+    if ((x < 0) || (y < 0) || (button == 4))
+    {
+        writer_text(w, "x and y are pixels from 0; button is left, middle, right or none");
+        return false;
+    }
+    if (app->pc_mouse == NULL)
+    {
+        writer_text(w, "this program has no window to click in");
+        return false;
+    }
+    app->pc_mouse(app->screenshot_ctx, x, y, button);
+    writer_text(w, (button == 0) ? "moved" : "clicked");
+    return true;
 }
 
 /* terminal_screenshot: the program writes its window's picture (App.screenshot). */
@@ -891,6 +928,10 @@ static int call_tool(App *app, const char *id, JsonValue params, uint64_t now_ms
     else if (strcmp(name, "terminal_pckey") == 0)
     {
         ok = tool_pckey(app, arguments, &w);
+    }
+    else if (strcmp(name, "terminal_mouse") == 0)
+    {
+        ok = tool_mouse(app, arguments, &w);
     }
     else if (strcmp(name, "terminal_screenshot") == 0)
     {
