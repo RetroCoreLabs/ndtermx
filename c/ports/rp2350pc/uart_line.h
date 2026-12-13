@@ -52,6 +52,9 @@ size_t uart_line_write(const uint8_t *data, size_t length);
  */
 int uart_line_break(void);
 
+/** @brief Whether the line is open on UEXT1, the port the debug log uses otherwise. */
+bool uart_line_has_uext1(void);
+
 /**
  * @brief Bytes lost because the receive buffer was full, or the UART reported an overrun.
  * @return The count since uart_line_open.

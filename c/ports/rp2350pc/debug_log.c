@@ -19,7 +19,10 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "hardware/uart.h"
 #include "pico.h"
+#include "pico/stdio.h"
+#include "pico/stdio_uart.h"
 #include "pico/time.h"
 
 #if RP2350PC_USB_KEYBOARD
@@ -56,6 +59,15 @@ static bool s_flushing; /* the ring's bytes are being written: new lines must no
 static unsigned s_next_flush_ms;
 #endif
 static DebugLogSink s_sink;
+
+/* Text for the serial log port (UEXT1), sent by debug_log_poll as the port has room. printf waited
+   for every character: 8 ms a line, 40 ms for the status lines of every 2 s, and no byte was
+   taken from the terminal's line meanwhile (measured 14 December 2026). A power of two. */
+#define UART_BYTES 4096u
+static char s_uart[UART_BYTES];
+static uint32_t s_uart_head;
+static uint32_t s_uart_tail;
+static bool s_uart_on; /* the port is the log's and is fed from s_uart */
 
 static const char *const k_category_names[LOG_CAT_COUNT] = {
     [LOG_CAT_MAIN] = "main", [LOG_CAT_FAULT] = "fault", [LOG_CAT_USB] = "usb",
@@ -191,6 +203,43 @@ int debug_log_recent(const char *lines[DEBUG_LOG_RECENT])
     return (int)count;
 }
 
+void debug_log_uart(bool on)
+{
+    s_uart_on = on;
+    if (on)
+    {
+        stdio_set_driver_enabled(&stdio_uart, false); /* printf: RTT only from here */
+    }
+    else
+    {
+        s_uart_tail = s_uart_head; /* the port has another user: nothing more goes there */
+    }
+}
+
+/* A line for the serial log port; one that does not fit is left out (LOG.TXT has it). */
+static void uart_put(const char *line, size_t length)
+{
+    if (!s_uart_on || ((UART_BYTES - (s_uart_head - s_uart_tail)) < length))
+    {
+        return;
+    }
+    for (size_t i = 0u; i < length; i++)
+    {
+        s_uart[s_uart_head % UART_BYTES] = line[i];
+        s_uart_head++;
+    }
+}
+
+/* What the port has room for now, never waiting. */
+static void uart_send(void)
+{
+    while (s_uart_on && (s_uart_head != s_uart_tail) && uart_is_writable(uart_default))
+    {
+        uart_putc_raw(uart_default, s_uart[s_uart_tail % UART_BYTES]);
+        s_uart_tail++;
+    }
+}
+
 void debug_log_write(LogCategory category, LogLevel level, const char *format, ...)
 {
     char line[LINE_BYTES];
@@ -219,7 +268,8 @@ void debug_log_write(LogCategory category, LogLevel level, const char *format, .
     }
     line[length] = '\n';
     line[length + 1] = '\0';
-    printf("%s", line); /* stdio: UART0, and RTT in the debug build (CMakeLists.txt) */
+    printf("%s", line); /* stdio: RTT, and UART0 until debug_log_uart takes it over */
+    uart_put(line, (size_t)length + 1u);
     ring_put(line, (size_t)length + 1u);
     recent_put(line, (size_t)length);
     if (s_sink != NULL)
@@ -240,6 +290,7 @@ unsigned debug_log_dropped(void)
 
 void debug_log_poll(unsigned now_ms)
 {
+    uart_send();
 #if RP2350PC_USB_KEYBOARD
     if ((now_ms < s_next_flush_ms) || (s_ring.used == 0u) || !usb_storage_is_ready())
     {

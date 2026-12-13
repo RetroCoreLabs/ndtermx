@@ -29,6 +29,9 @@
 #if LIB_PICO_STDIO_UART
 #include "pico/stdio_uart.h"
 #endif
+#if RP2350PC_DEBUG
+#include "debug_log.h"
+#endif
 
 /* The UART open now and its pins (uart_line_open). */
 static uart_inst_t *s_uart = uart1;
@@ -141,6 +144,9 @@ int uart_line_open(int connector, uint32_t baud, int data_bits, char parity, int
     if (connector == 1)
     {
         stdio_set_driver_enabled(&stdio_uart, false); /* the log gives UEXT1 to the line */
+#if RP2350PC_DEBUG
+        debug_log_uart(false);
+#endif
     }
 #endif
     (void)uart_init(LINE_UART, baud); /* the speed it gives can differ a little: not reported */
@@ -171,6 +177,9 @@ void uart_line_close(void)
     if (s_uart == uart0)
     {
         stdio_uart_init(); /* UEXT1 back to the log */
+#if RP2350PC_DEBUG
+        debug_log_uart(true);
+#endif
     }
 #endif
     s_rx.head = 0u;
@@ -222,6 +231,11 @@ int uart_line_break(void)
     sleep_ms(BREAK_MS); /* under the 2 s watchdog */
     uart_set_break(LINE_UART, false);
     return 0;
+}
+
+bool uart_line_has_uext1(void)
+{
+    return s_open && (s_uart == uart0);
 }
 
 uint32_t uart_line_lost(void)

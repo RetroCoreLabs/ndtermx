@@ -107,6 +107,14 @@ LogLevel debug_log_level(LogCategory category);
  */
 void debug_log_poll(unsigned now_ms);
 
+/**
+ * @brief Whether the serial log port (UEXT1) is the log's, fed by debug_log_poll without waiting.
+ * @param on true once the main loop runs; false while the terminal's line has the port. Before
+ *           the first call the lines go out with printf, which waits, so a crash at the start
+ *           leaves them all on the port.
+ */
+void debug_log_uart(bool on);
+
 /** Called with every log line (text without the line end), for a second place to keep it. */
 typedef void (*DebugLogSink)(const char *line, size_t length);
 

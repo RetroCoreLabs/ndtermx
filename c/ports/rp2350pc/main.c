@@ -622,6 +622,14 @@ static void draw_band_text(const HdmiTiming *t, const RtSurface *picture, const 
     const size_t length = strlen(text);
     const bool boxed = gap >= 0;
 
+    /* each character's shape looked up once, not once per row of dots: that took 14 ms, four
+       times a second (measured 14 December 2026) */
+    const uint8_t *glyphs[APP_STATUS_MAX + 1u];
+
+    for (size_t i = 0u; (i < length) && (i < (sizeof glyphs / sizeof glyphs[0])); i++)
+    {
+        glyphs[i] = rt_render_tdv_glyph((uint32_t)(uint8_t)text[i]);
+    }
     for (int y = boxed ? box_top : top; y <= (boxed ? box_bottom : (top + rows - 1)); y++)
     {
         uint8_t *const line = &s_picture[(size_t)y * stride];
@@ -633,9 +641,10 @@ static void draw_band_text(const HdmiTiming *t, const RtSurface *picture, const 
             continue;
         }
         memset(&line[left], 0, right - left);
-        for (size_t i = 0u; (i < length) && ((left + i) < right); i++)
+        for (size_t i = 0u; (i < length) && ((left + i) < right) &&
+                            (i < (sizeof glyphs / sizeof glyphs[0])); i++)
         {
-            const uint8_t *const glyph = rt_render_tdv_glyph((uint32_t)(uint8_t)text[i]);
+            const uint8_t *const glyph = glyphs[i];
             const bool in_text = (r >= 0) && (r < rows);
 
             const uint8_t c = (uint8_t)text[i];
@@ -2402,7 +2411,12 @@ static void paint_status(const HdmiTiming *timing)
 
     update_lines();
     apply_colours();
-    update_hw_page();
+    if (s_app.menu.open || (s_app.menu.hardware == NULL))
+    {
+        /* asks the microSD card about itself: 13 ms four times a second, with no page open that
+           shows it (measured 14 December 2026); once at start, so that the menu has the row */
+        update_hw_page();
+    }
 #if RP2350PC_DEBUG
     {
         static const char *s_log_rows[DEBUG_LOG_RECENT];
@@ -2490,8 +2504,9 @@ static void hello(const HdmiTiming *timing)
     char text[224]; /* start text with the build id: about 150 characters */
     RtTerm *const term = s_app.session.term;
     const int n = snprintf(text, sizeof text,
-                           "\x1b[2J\x1b[H" PROGRAM " " APP_VERSION " (" APP_COMMIT ", "
-                           APP_BUILD_DATE ") on the Olimex RP2350pc\r\n"
+                           /* the commit is in the build id alone: APP_COMMIT is that of the last CMake
+                              run, so an old one stood beside it (Ronny, 14 December 2026) */
+                           "\x1b[2J\x1b[H" PROGRAM " " APP_VERSION " on the Olimex RP2350pc\r\n"
                            "build %s. %d x %d at %u Hz HDMI. F12: menu.\r\n",
                            g_rp2350pc_build_id, timing->width, timing->height, frame_hz(timing));
 
@@ -2616,6 +2631,37 @@ static bool start_program(const HdmiTiming *timing)
 }
 
 #if RP2350PC_DEBUG
+/* The parts of a main loop pass, each timed, so the status log names the one that holds the loop
+   up: while it runs no byte is taken from the line. */
+typedef enum
+{
+    PART_USB,    /* USB, the stick or card, a screenshot */
+    PART_TICK,   /* keys, the line's bytes into the terminal, the menu */
+    PART_LOG,    /* the log into the queue, the queue into its files */
+    PART_FILES,  /* what the menu asked for: files, Kermit, test pictures */
+    PART_PAINT,  /* the terminal into the HDMI picture */
+    PART_STATUS, /* the status line */
+    PART_COUNT
+} LoopPart;
+
+static uint32_t s_part_us[PART_COUNT]; /* the longest of each since the last status log */
+static uint64_t s_part_start_us;
+
+/* The part has ended: the time since the one before it ended is its time. */
+static void part_ended(LoopPart part)
+{
+    const uint64_t now_us = time_us_64();
+    const uint32_t took_us = (uint32_t)(now_us - s_part_start_us);
+
+    s_part_us[part] = (took_us > s_part_us[part]) ? took_us : s_part_us[part];
+    s_part_start_us = now_us;
+}
+#define PART_ENDED(part) part_ended(part)
+#else
+#define PART_ENDED(part) ((void)0)
+#endif
+
+#if RP2350PC_DEBUG
 /* The status every 2 seconds, in the log. */
 static void log_status(const HdmiTiming *timing, uint32_t now_ms, uint32_t longest_pass_us)
 {
@@ -2638,6 +2684,11 @@ static void log_status(const HdmiTiming *timing, uint32_t now_ms, uint32_t longe
     LOG(LOG_CAT_MAIN, LOG_DEBUG, "loop: slowest pass %lu us, log dropped %u bytes, queued %u "
         "dropped %u", (unsigned long)longest_pass_us, debug_log_dropped(),
         (unsigned)QUEUE_USED, (unsigned)QUEUE_DROPPED);
+    LOG(LOG_CAT_MAIN, LOG_DEBUG, "loop: longest us: usb %lu tick %lu log %lu files %lu paint %lu "
+        "status %lu", (unsigned long)s_part_us[PART_USB], (unsigned long)s_part_us[PART_TICK],
+        (unsigned long)s_part_us[PART_LOG], (unsigned long)s_part_us[PART_FILES],
+        (unsigned long)s_part_us[PART_PAINT], (unsigned long)s_part_us[PART_STATUS]);
+    memset(s_part_us, 0, sizeof s_part_us);
     /* lost: bytes a full receive ring threw away, USB adapter and UEXT (usb_serial.c,
        uart_line.c); counted before, never shown */
     LOG(LOG_CAT_LINE, LOG_DEBUG, "line: %s, %s, in %lu out %lu, lost usb %lu uext %lu",
@@ -2825,6 +2876,9 @@ int main(void)
        (fault.c). Paused while a debugger halts the chip. */
     watchdog_enable(2000u, true);
 
+#if RP2350PC_DEBUG
+    debug_log_uart(!uart_line_has_uext1()); /* from here the log never waits for its port */
+#endif
     /* USB must be run every few milliseconds, so the loop never sleeps long. */
     for (;;)
     {
@@ -2839,6 +2893,7 @@ int main(void)
             longest_pass_us = (uint32_t)(pass_now_us - pass_start_us);
         }
         pass_start_us = pass_now_us;
+        s_part_start_us = pass_now_us;
 #endif
 #if RP2350PC_DEBUG && RP2350PC_USB_KEYBOARD
         if (usb == USB_LOG_DEVICE)
@@ -2865,12 +2920,14 @@ int main(void)
 #else
         (void)usb;
 #endif
+        PART_ENDED(PART_USB);
         if (running)
         {
             take_keys();
             app_tick(&s_app, now_ms);
             s_app.quit = false; /* the board has nothing to go back to: Quit does nothing */
         }
+        PART_ENDED(PART_TICK);
 #if RP2350PC_DEBUG
         debug_log_poll(now_ms);
 #endif
@@ -2885,6 +2942,7 @@ int main(void)
             file_queue_step(now_ms);
         }
 #endif
+        PART_ENDED(PART_LOG);
         if (running && (s_app.test_picture != 0))
         {
             test_picture_draw((s_app.test_picture == 1) ? TEST_PICTURE_GRID
@@ -2956,16 +3014,19 @@ int main(void)
             s_repaint_all = true;
             s_app.menu_changed = true;
         }
+        PART_ENDED(PART_FILES);
         if (running && s_fits && !s_test_shown && (now_ms >= next_paint_ms))
         {
             next_paint_ms = now_ms + 20u; /* a copy of the screen at most 50 times a second */
             paint(now_ms);
         }
+        PART_ENDED(PART_PAINT);
         if (running && s_fits && !s_test_shown && (now_ms >= next_status_ms))
         {
             next_status_ms = now_ms + 250u; /* the tx and rx lamps go out on time */
             paint_status(timing);
         }
+        PART_ENDED(PART_STATUS);
         if (now_ms >= next_blink_ms)
         {
             next_blink_ms = now_ms + half_ms;
