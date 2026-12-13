@@ -25,6 +25,7 @@
  * rt_render_paint too. Text marked with the mouse is copied to the clipboard.
  */
 #include <SDL.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -301,11 +302,25 @@ static bool shoot(Window *w, const char *path)
     return ok;
 }
 
+/* Set by SIGTERM and SIGINT: the system, or the shell the program was started from, ends it. It
+   then ends at once, without the question that closing the window asks (Ronny, 13 December 2026);
+   in a hidden window nobody could answer that. */
+static volatile sig_atomic_t s_end;
+
+static void on_end(int signal_number)
+{
+    (void)signal_number;
+    s_end = 1;
+}
+
 static bool open_window(Window *w)
 {
     int width = 0;
     int height = 0;
 
+    (void)SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1"); /* SDL would make them SDL_QUIT */
+    (void)signal(SIGTERM, on_end); /* if this fails the signal ends the program by itself */
+    (void)signal(SIGINT, on_end);
     if (SDL_Init(SDL_INIT_VIDEO) != 0)
     {
         return false;
@@ -1061,6 +1076,11 @@ static int ask_user(void *ctx, RtConnAsk kind, const char *text, char *answer, s
     {
         SDL_Event e;
 
+        if (s_end != 0)
+        {
+            result = -1; /* run ends the program */
+            break;
+        }
         paint_question(w, text, answer, hidden);
         if (!update(w, SDL_GetTicks()) ||
             (SDL_UpdateTexture(w->overlay.texture, NULL, w->overlay.text.surface.pixels,
@@ -1379,8 +1399,12 @@ static bool screenshot(void *ctx, const char *path, char *error, size_t cap)
     uint32_t *const pixels = malloc((size_t)width * (size_t)height * 4u);
     bool ok = pixels != NULL;
 
-    ok = ok && (SDL_RenderReadPixels(w->renderer, NULL, SDL_PIXELFORMAT_ARGB8888, pixels,
-                                     width * 4) == 0);
+    /* the whole window: with a logical size SDL reads from the corner of the picture, and the
+       black bars beside it would shift every place terminal_mouse is told */
+    ok = ok && (SDL_RenderSetLogicalSize(w->renderer, 0, 0) == 0) &&
+         (SDL_RenderReadPixels(w->renderer, NULL, SDL_PIXELFORMAT_ARGB8888, pixels, width * 4) ==
+          0);
+    ok = (SDL_RenderSetLogicalSize(w->renderer, w->width, w->height) == 0) && ok;
     ok = ok && png_write_argb(path, pixels, width, height, (size_t)width * 4u);
     free(pixels);
     if (!ok)
@@ -1472,7 +1496,7 @@ static bool run(Window *w)
     char title[RT_CONN_TEXT_MAX + 16u];
     RtConnStatus status;
 
-    while (ok && !w->app.quit)
+    while (ok && !w->app.quit && (s_end == 0))
     {
         SDL_Event event;
         bool got = SDL_WaitEventTimeout(&event, WAIT_MS) != 0;
