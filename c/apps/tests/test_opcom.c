@@ -13,6 +13,8 @@
 #include <string.h>
 
 #include "opcom.h"
+#include "ndboot.h"
+#include "ndboot_image.h"
 #include "opcom_file.h"
 #include "opcom_tool.h"
 #include "retroterm/rt_keys.h"
@@ -592,6 +594,94 @@ static void test_bpun_write(void)
     CHECK(f.checksum == f.sum);
 }
 
+/* ---- NDBoot (ndboot.h), with RetroTerm's NdBootProtocolTests.cs vectors -------------------- */
+
+static void check_frame(char command, const uint16_t *words, int count, const char *expected)
+{
+    uint8_t frame[NDBOOT_FRAME_MAX + 1];
+    const size_t length = ndboot_frame(command, words, count, frame, NDBOOT_FRAME_MAX);
+
+    CHECK_INT(frame[0], NDBOOT_SOH);
+    frame[length] = 0u;
+    CHECK_STR((const char *)&frame[1], expected);
+}
+
+static void test_ndboot_frames(void)
+{
+    static const uint16_t k_write[] = {1u, 0x0800u, 2u, 0xAAAAu, 0x5555u};
+    static const uint16_t k_read[] = {0x0800u, 2u};
+    static const uint16_t k_go[] = {0x0800u};
+    uint16_t with_crc[6];
+    uint8_t b[3];
+    uint16_t w = 0u;
+
+    CHECK_INT(ndboot_crc16(k_write, 5), 0xB2E0); /* octal 131340, PROTOCOL.md's example */
+    memcpy(with_crc, k_write, sizeof k_write);
+    with_crc[5] = 0xB2E0u;
+    CHECK_INT(ndboot_crc16(with_crc, 6), 0);
+    ndboot_encode(1u, b);
+    CHECK(memcmp(b, "001", 3u) == 0);
+    ndboot_encode(0xF000u, b);
+    CHECK(memcmp(b, "?00", 3u) == 0);
+    ndboot_encode(0xAAAAu, b);
+    CHECK(memcmp(b, ":ZZ", 3u) == 0);
+    CHECK_INT(ndboot_decode((const uint8_t *)":ZZ", &w), 0);
+    CHECK_INT(w, 0xAAAA);
+    CHECK_INT(ndboot_decode((const uint8_t *)"0\r0", &w), -1);
+    CHECK_INT(ndboot_decode((const uint8_t *)"p00", &w), -1);
+    check_frame('W', k_write, 5, "W0010P0002:ZZ5EE;;P");
+    check_frame('P', NULL, 0, "P000");
+    check_frame('R', k_read, 2, "R0P0002:F1");
+    check_frame('G', k_go, 1, "G0P08VY");
+}
+
+/* A PING reply, with the banner text before it (Ping_IgnoresBannerTextBeforeReply). */
+static void test_ndboot_reply(void)
+{
+    static NdbootRx rx;
+    const char *const text = "170000!\r\nBootstrap enabled!\r\n";
+    uint8_t reply_bytes[2 + 9];
+    uint16_t words[NDBOOT_REPLY_MAX];
+    bool nak = true;
+
+    ndboot_rx_clear(&rx);
+    ndboot_rx_feed(&rx, (const uint8_t *)text, strlen(text));
+    CHECK(ndboot_rx_text(&rx, "enabled!"));
+    reply_bytes[0] = NDBOOT_ACK;
+    reply_bytes[1] = (uint8_t)'P';
+    ndboot_encode(1u, &reply_bytes[2]);
+    ndboot_encode(0xF000u, &reply_bytes[5]);
+    ndboot_encode(0xF233u, &reply_bytes[8]);
+    ndboot_rx_feed(&rx, reply_bytes, 8u); /* not all yet */
+    CHECK_INT(ndboot_rx_reply(&rx, 'P', words, NDBOOT_REPLY_MAX, &nak), -1);
+    ndboot_rx_feed(&rx, &reply_bytes[8], 3u);
+    CHECK_INT(ndboot_rx_reply(&rx, 'P', words, NDBOOT_REPLY_MAX, &nak), 3);
+    CHECK(!nak);
+    CHECK_INT(words[0], 1);
+    CHECK_INT(words[1], 0xF000);
+    CHECK_INT(words[2], 0xF233);
+}
+
+/* The embedded loader parses as the BPUN NdBootImage.cs describes: 435 words at 170000. */
+static void test_ndboot_image(void)
+{
+    static union
+    {
+        uint8_t bytes[NDBOOT_IMAGE_BYTES];
+        uint16_t words[NDBOOT_IMAGE_BYTES / 2];
+    } image;
+    OpcomFile f;
+
+    memcpy(image.bytes, g_ndboot_image, sizeof image.bytes);
+    CHECK_INT(opcom_file_parse(image.bytes, sizeof image.bytes, &f), 0);
+    CHECK_INT(f.load, 0170000);
+    CHECK_INT(f.entry, 0170000);
+    CHECK_INT(f.count, NDBOOT_IMAGE_WORDS);
+    /* the NDBoot tools wrote its checksum as the sum of the words (023250), not the XOR */
+    CHECK_INT(f.checksum, 023250);
+    CHECK(f.checksum == f.sum);
+}
+
 /* ---- the OPCOM tool (opcom_tool.h): the rules of c/docs/opcom-tool.md --------------------- */
 
 static OpcomTool s_tool;
@@ -894,6 +984,106 @@ static void test_tool_files(void)
     CHECK(back.checksum == back.sum);
 }
 
+/* The fake speed loader answers: ACK, the command, the words. */
+static void loader_says(char command, const uint16_t *words, int count)
+{
+    uint8_t bytes[2 + (NDBOOT_REPLY_MAX * 3)];
+
+    bytes[0] = NDBOOT_ACK;
+    bytes[1] = (uint8_t)command;
+    for (int i = 0; i < count; i++)
+    {
+        ndboot_encode(words[i], &bytes[2 + (3 * i)]);
+    }
+    opcom_feed(&s_op, bytes, 2u + (3u * (size_t)count));
+}
+
+static bool sent_frame(char command, const uint16_t *words, int count)
+{
+    uint8_t frame[NDBOOT_FRAME_MAX + 1];
+    const size_t length = ndboot_frame(command, words, count, frame, NDBOOT_FRAME_MAX);
+
+    frame[length] = 0u;
+    return strstr(s_sent, (const char *)frame) != NULL;
+}
+
+/* Fast load with the speed loader already running: PING, the block, the read back, then
+   "Start at"; Yes sends GO and the tool closes with a clean screen. */
+static void test_tool_fast(void)
+{
+    static const uint8_t k_file[] = {'1',  '0',  '/',  '!',  0x00, 0x08, 0x00, 0x02,
+                                     0x00, 0x05, 0x00, 0x06, 0x00, 0x0B, 0x00, 0x00};
+    static const uint16_t k_ping[] = {1u, 0xF000u, 0xF233u};
+    static const uint16_t k_block[] = {1u, 010u, 2u, 5u, 6u};
+    static const uint16_t k_read[] = {010u, 2u};
+    static const uint16_t k_go[] = {010u};
+    uint16_t back[5] = {010u, 2u, 5u, 6u, 0u};
+    const uint16_t one[1] = {1u};
+
+    tool_reset();
+    s_tool.machine = OPCOM_TOOL_SPEED_LOADER;
+    memcpy(opcom_tool_buffer(NULL), k_file, sizeof k_file);
+    opcom_tool_file(&s_tool, "TEST.BPN", (long)sizeof k_file);
+    tool_page(OPCOM_TOOL_FILES);
+    (void)tool_key(RT_HOST_DOWN); /* How */
+    (void)tool_key(RT_HOST_RIGHT);
+    CHECK(s_tool.fast);
+    (void)tool_key(RT_HOST_DOWN); /* [ load ] */
+    (void)tool_key(RT_HOST_RETURN);
+    CHECK(sent_frame('P', NULL, 0));
+    loader_says('P', k_ping, 3);
+    (void)opcom_tool_tick(&s_tool, s_now, "12:41:10");
+    (void)opcom_tool_tick(&s_tool, s_now, "12:41:10");
+    CHECK(sent_frame('W', k_block, 5));
+    loader_says('W', one, 1);
+    (void)opcom_tool_tick(&s_tool, s_now, "12:41:10");
+    (void)opcom_tool_tick(&s_tool, s_now, "12:41:10");
+    CHECK(sent_frame('R', k_read, 2));
+    back[4] = ndboot_crc16(back, 4);
+    loader_says('R', back, 5);
+    (void)opcom_tool_tick(&s_tool, s_now, "12:41:10");
+    (void)opcom_tool_tick(&s_tool, s_now, "12:41:10");
+    CHECK_INT(s_tool.f3_done, 2);
+    CHECK(s_tool.ask != 0); /* Start at 000010? */
+    (void)tool_key(RT_HOST_LEFT); /* Yes */
+    (void)tool_key(RT_HOST_RETURN);
+    CHECK(sent_frame('G', k_go, 1));
+    loader_says('G', k_go, 1);
+    CHECK_INT(opcom_tool_tick(&s_tool, s_now, "12:41:11"), OPCOM_TOOL_LEAVE_CLEAR);
+}
+
+/* F12 while the speed loader runs: WAIT is written at 171100 and jumped to, then the tool
+   leaves (spec "The machine states"). */
+static void test_tool_stop_loader(void)
+{
+    static const uint16_t k_wait[] = {1u, 0171100u, 1u, 0151000u};
+    static const uint16_t k_go[] = {0171100u};
+    const uint16_t one[1] = {1u};
+
+    tool_reset();
+    s_tool.machine = OPCOM_TOOL_SPEED_LOADER;
+    CHECK_INT(tool_key(RT_HOST_F1 + 11), OPCOM_TOOL_STAY);
+    CHECK(sent_frame('W', k_wait, 4));
+    loader_says('W', one, 1);
+    (void)opcom_tool_tick(&s_tool, s_now, "12:41:12");
+    CHECK(sent_frame('G', k_go, 1));
+    loader_says('G', k_go, 1);
+    CHECK_INT(opcom_tool_tick(&s_tool, s_now, "12:41:12"), OPCOM_TOOL_LEAVE);
+    CHECK_INT(s_tool.machine, OPCOM_TOOL_STOPPED);
+}
+
+/* In the speed loader state a page it does not allow shows the warning box. */
+static void test_tool_loader_warns(void)
+{
+    tool_reset();
+    s_tool.machine = OPCOM_TOOL_SPEED_LOADER;
+    (void)tool_key(RT_HOST_RIGHT); /* Debug */
+    CHECK(!s_tool.in_page);
+    CHECK(s_tool.ask != 0);
+    (void)tool_key(RT_HOST_RETURN);
+    CHECK_INT(s_tool.ask, 0);
+}
+
 /* F12 leaves at once from any page. */
 static void test_tool_f12(void)
 {
@@ -955,6 +1145,12 @@ int main(int argc, char **argv)
         {"aout_parse", test_aout_parse},
         {"bpun_write", test_bpun_write},
         {"tool_files", test_tool_files},
+        {"ndboot_frames", test_ndboot_frames},
+        {"ndboot_reply", test_ndboot_reply},
+        {"ndboot_image", test_ndboot_image},
+        {"tool_fast", test_tool_fast},
+        {"tool_stop_loader", test_tool_stop_loader},
+        {"tool_loader_warns", test_tool_loader_warns},
         {"tool_esc_stays", test_tool_esc_stays},
         {"tool_pil_and_ald", test_tool_pil_and_ald},
     };

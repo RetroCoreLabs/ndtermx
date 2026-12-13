@@ -141,6 +141,14 @@ int opcom_send_raw(Opcom *opcom, const uint8_t *data, size_t length)
     return 0;
 }
 
+void opcom_cpu_stopped(Opcom *opcom)
+{
+    if (opcom != NULL)
+    {
+        opcom->cpu_running = false;
+    }
+}
+
 void opcom_log_clear(Opcom *opcom)
 {
     if (opcom == NULL)

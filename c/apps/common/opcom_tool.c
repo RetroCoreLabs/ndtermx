@@ -13,6 +13,7 @@
 #include <string.h>
 
 #include "menu.h"
+#include "ndboot_image.h"
 #include "retroterm/rt_keys.h"
 #include "writer.h"
 
@@ -53,7 +54,10 @@ enum
     TAG_MACL,          /* master clear */
     TAG_IOX,           /* the value an IOX showed */
     TAG_LOAD,          /* a word of a slow load */
-    TAG_SAVE           /* a dump of a save to BPUN */
+    TAG_SAVE,          /* a dump of a save to BPUN */
+    TAG_FAST_CHECK,    /* the first words at 170000: is the loader there? */
+    TAG_FAST_WORD,     /* a word of the loader put in */
+    TAG_FAST_START     /* 170000! has gone out */
 };
 
 /* What runs (OpcomTool.job). */
@@ -61,8 +65,34 @@ enum
 {
     JOB_NONE,
     JOB_SLOW, /* slow load: word by word through OPCOM (spec "Files and loading") */
-    JOB_SAVE  /* memory from A to B read and written as BPUN */
+    JOB_SAVE, /* memory from A to B read and written as BPUN */
+    JOB_FAST, /* fast load through the speed loader (fast_phase) */
+    JOB_STOP  /* stopping the speed loader with WAIT */
 };
+
+/* The phases of a fast load and of a stop (OpcomTool.fast_phase). */
+enum
+{
+    FP_CHECK,   /* step 1: is the loader still in memory? the first words at 170000 */
+    FP_DEPOSIT, /* step 1: put it in through OPCOM, word by word */
+    FP_START,   /* 170000! */
+    FP_BANNER,  /* wait for "enabled!" (NdBootProtocol.cs WaitForTextAsync, 3000 ms) */
+    FP_PING,    /* PING: version, base, top */
+    FP_SEND,    /* step 2: the file in checked blocks, go-back-N */
+    FP_READ,    /* step 3: read back and compare */
+    FP_GO,      /* GO to the entry, after Yes */
+    SP_WRITE,   /* stop: WAIT written at 171100 */
+    SP_GO       /* stop: GO 171100 */
+};
+
+#define FINGERPRINT  10       /* words compared to see the loader is there (window.cs:1101) */
+#define REPLY_MS     3000u    /* a reply to a frame (NdBootProtocol.cs TimeoutMs) */
+#define BANNER_MS    3000u    /* the banner after the start (window.cs EnsureMonitorAsync) */
+#define PING_MS      2000u    /* PING after the start (window.cs EnsureMonitorAsync) */
+#define WINDOW       4        /* blocks sent before one is taken (window.cs SendImageAsync 4) */
+#define SILENT_MAX   5        /* waits with no answer before the send gives up (SendImageAsync) */
+#define STOP_ADDRESS 0171100u /* where WAIT is written to stop the loader (spec) */
+#define WAIT_WORD    0151000u /* WAIT (spec; nd100x src/cpu/cpu_instr.c do_wait) */
 
 #define JOB_QUEUE  4   /* commands of a transfer waiting in the engine at most */
 #define SAVE_CHUNK 128 /* words a save reads with one dump */
@@ -84,8 +114,10 @@ enum
 enum
 {
     ASK_NONE,
-    ASK_BOOT,     /* "Boot from ...? Yes / Cancel" (spec, Boot page) */
-    ASK_MACL_BOOT /* the same, with master clear first */
+    ASK_BOOT,      /* "Boot from ...? Yes / Cancel" (spec, Boot page) */
+    ASK_MACL_BOOT, /* the same, with master clear first */
+    ASK_START,     /* "Start at <entry>? Yes / Cancel" after a fast load (spec) */
+    ASK_WARN       /* the speed loader runs: the one sentence of the tool (spec), OK */
 };
 
 /* The boot devices: OpcomAldDecoder.cs BootPresets, the value typed before '&' and its name. */
@@ -148,6 +180,7 @@ static const int k_reg_order[OPCOM_REGS] = {2, 7, 6, 5, 1, 4, 0, 3};
 static void on_done(void *ctx, const Opcom *opcom, const OpcomCommand *command, bool ok,
                     uint16_t value);
 static void on_raw(void *ctx, const uint8_t *data, size_t length, bool received);
+static void fast_checked(OpcomTool *tool, const Opcom *opcom);
 
 /* Append to a line; text past the end is left out. */
 static void add(char *line, size_t cap, const char *text)
@@ -472,6 +505,10 @@ static void on_done(void *ctx, const Opcom *opcom, const OpcomCommand *command, 
         {
             tool->job_cancel = true; /* a failed word ends the transfer */
         }
+        if ((tag == TAG_FAST_CHECK) || (tag == TAG_FAST_WORD) || (tag == TAG_FAST_START))
+        {
+            tool->job = JOB_NONE; /* the fast load stops; the reason is on the top line */
+        }
         return;
     }
     switch (tag)
@@ -549,6 +586,17 @@ static void on_done(void *ctx, const Opcom *opcom, const OpcomCommand *command, 
         break;
     case TAG_LOAD:
         tool->job_done++;
+        break;
+    case TAG_FAST_CHECK:
+        fast_checked(tool, opcom);
+        break;
+    case TAG_FAST_WORD:
+        tool->f1_done++;
+        break;
+    case TAG_FAST_START:
+        ndboot_rx_clear(&tool->rx);
+        tool->fast_phase = FP_BANNER;
+        tool->fast_ms = tool->now_ms;
         break;
     case TAG_SAVE:
         save_words(tool, opcom);
@@ -640,6 +688,10 @@ static void on_raw(void *ctx, const uint8_t *data, size_t length, bool received)
             con_byte(tool, data[i]);
         }
     }
+    if (received && ((tool->job == JOB_FAST) || (tool->job == JOB_STOP)))
+    {
+        ndboot_rx_feed(&tool->rx, data, length); /* the speed loader's answers */
+    }
 }
 
 /* ---- loading and saving ------------------------------------------------------------- */
@@ -672,11 +724,18 @@ static void save_end(OpcomTool *tool)
     tool->file_name[0] = '\0';
 }
 
+static void fast_tick(OpcomTool *tool);
+
 /* One pass of a running transfer: keep a few commands waiting, see if it is done. */
 static void job_tick(OpcomTool *tool)
 {
     if (tool->job == JOB_NONE)
     {
+        return;
+    }
+    if ((tool->job == JOB_FAST) || (tool->job == JOB_STOP))
+    {
+        fast_tick(tool);
         return;
     }
     while (!tool->job_cancel && (tool->job_next < tool->job_total) &&
@@ -687,8 +746,8 @@ static void job_tick(OpcomTool *tool)
 
         if (tool->job == JOB_SLOW)
         {
-            c.address = (uint16_t)(tool->file.load + (unsigned)tool->job_next);
-            c.value = s_file.words[tool->job_next];
+            c.address = (uint16_t)(tool->job_load + (unsigned)tool->job_next);
+            c.value = tool->job_words[tool->job_next];
             tool->job_next += (queue(tool, c, TAG_LOAD, 0) == 0) ? 1 : left;
         }
         else
@@ -728,6 +787,467 @@ static void job_tick(OpcomTool *tool)
     tool->job = JOB_NONE;
 }
 
+/* The speed loader's words, parsed once from its BPUN image (ndboot_image.c). */
+static union
+{
+    uint8_t bytes[NDBOOT_IMAGE_BYTES];
+    uint16_t words[NDBOOT_IMAGE_BYTES / 2];
+} s_loader;
+static OpcomFile s_loader_file;
+
+static bool loader_words(void)
+{
+    if (s_loader_file.count == 0u)
+    {
+        memcpy(s_loader.bytes, g_ndboot_image, sizeof s_loader.bytes);
+        if (opcom_file_parse(s_loader.bytes, sizeof s_loader.bytes, &s_loader_file) != 0)
+        {
+            return false;
+        }
+    }
+    return s_loader_file.count == NDBOOT_IMAGE_WORDS;
+}
+
+static void fast_fail(OpcomTool *tool, const char *why)
+{
+    (void)snprintf(tool->detail, sizeof tool->detail, "fast load: %s", why);
+    tool->job = JOB_NONE;
+}
+
+/* Send a frame to the loader; the engine is idle while the loader runs. */
+static void send_frame(OpcomTool *tool, char command, const uint16_t *words, int count)
+{
+    uint8_t frame[NDBOOT_FRAME_MAX];
+    const size_t length = ndboot_frame(command, words, count, frame, sizeof frame);
+
+    if ((length == 0u) || (opcom_send_raw(tool->opcom, frame, length) != 0))
+    {
+        fast_fail(tool, "the frame could not be sent");
+        return;
+    }
+    tool->fast_ms = tool->now_ms;
+}
+
+static void fast_phase(OpcomTool *tool, int phase)
+{
+    tool->fast_phase = phase;
+    tool->fast_ms = tool->now_ms;
+}
+
+static void send_ping(OpcomTool *tool)
+{
+    ndboot_rx_clear(&tool->rx);
+    fast_phase(tool, FP_PING);
+    send_frame(tool, 'P', NULL, 0);
+}
+
+/* Return on [load] with How fast: step 1 is skipped when the tool knows the loader runs. */
+static void fast_start(OpcomTool *tool)
+{
+    const OpcomCommand check = {
+        .kind = OPCOM_DUMP_MEMORY, .address = NDBOOT_IMAGE_LOAD, .count = FINGERPRINT};
+
+    if (!loader_words())
+    {
+        (void)snprintf(tool->detail, sizeof tool->detail, "fast load: the loader image is bad");
+        return;
+    }
+    job_start(tool, JOB_FAST, (int)tool->file.count);
+    tool->f1_done = 0;
+    tool->f1_total = NDBOOT_IMAGE_WORDS;
+    tool->f1_skipped = false;
+    tool->f2_done = 0;
+    tool->f2_blocks = ((int)tool->file.count + NDBOOT_BLOCK - 1) / NDBOOT_BLOCK;
+    tool->f2_acked = 0;
+    tool->f2_next = 1;
+    tool->f2_sent = 0;
+    tool->f2_silent = 0;
+    tool->f3_done = 0;
+    if (tool->machine == OPCOM_TOOL_SPEED_LOADER)
+    {
+        tool->f1_skipped = true;
+        send_ping(tool);
+        return;
+    }
+    fast_phase(tool, FP_CHECK);
+    if (queue(tool, check, TAG_FAST_CHECK, 0) != 0)
+    {
+        tool->job = JOB_NONE;
+    }
+}
+
+/* The first words at 170000 are those of the loader: it is still there, only start it
+   (OpcomDebugWindow.axaml.cs EnsureMonitorAsync, the fingerprint). */
+static void fast_checked(OpcomTool *tool, const Opcom *opcom)
+{
+    int same = 0;
+
+    for (int i = 0; (i < opcom->dump_count) && (i < FINGERPRINT); i++)
+    {
+        same += (opcom->dump[i] == s_loader.words[i]) ? 1 : 0;
+    }
+    tool->f1_skipped = (same == FINGERPRINT);
+    fast_phase(tool, tool->f1_skipped ? FP_START : FP_DEPOSIT);
+}
+
+/* The PING answer: version 1 only (NdBootVersions), and the file must not lie over the
+   loader (window.cs DoUploadBpunBinary). */
+static void fast_pinged(OpcomTool *tool, const uint16_t *w)
+{
+    const unsigned load = tool->file.load;
+    const unsigned end = load + tool->file.count;
+
+    tool->machine = OPCOM_TOOL_SPEED_LOADER;
+    tool->loader_base = w[1];
+    tool->loader_top = w[2];
+    (void)snprintf(tool->detail, sizeof tool->detail, "running at %06o", (unsigned)w[1]);
+    if (w[0] != 1u)
+    {
+        fast_fail(tool, "the loader speaks another version");
+        return;
+    }
+    if ((load < w[2]) && (end > w[1]))
+    {
+        fast_fail(tool, "the file lies over the loader");
+        return;
+    }
+    ndboot_rx_clear(&tool->rx);
+    fast_phase(tool, FP_SEND);
+}
+
+/* Step 2: WRITE blocks, a window of them ahead of the last taken; a NAK or silence sends again
+   from the block after the last taken (NdBootProtocol.cs SendImageAsync). */
+static void fast_send(OpcomTool *tool)
+{
+    uint16_t w[NDBOOT_REPLY_MAX];
+    bool nak = false;
+    const int count = (int)tool->file.count;
+
+    while ((tool->job == JOB_FAST) && (tool->f2_next <= tool->f2_blocks) &&
+           ((tool->f2_next - tool->f2_acked) <= WINDOW))
+    {
+        uint16_t payload[NDBOOT_BLOCK + 3];
+        const int off = (tool->f2_next - 1) * NDBOOT_BLOCK;
+        const int n = ((count - off) < NDBOOT_BLOCK) ? (count - off) : NDBOOT_BLOCK;
+
+        payload[0] = (uint16_t)tool->f2_next;
+        payload[1] = (uint16_t)(tool->file.load + (unsigned)off);
+        payload[2] = (uint16_t)n;
+        memcpy(&payload[3], &s_file.words[off], (size_t)n * sizeof payload[0]);
+        send_frame(tool, 'W', payload, n + 3);
+        tool->f2_sent++;
+        tool->f2_next++;
+    }
+    const int got = ndboot_rx_reply(&tool->rx, 'W', w, NDBOOT_REPLY_MAX, &nak);
+
+    if (got > 0)
+    {
+        tool->f2_silent = 0;
+        tool->fast_ms = tool->now_ms;
+        if (nak)
+        {
+            tool->f2_acked = w[0];
+            tool->f2_next = tool->f2_acked + 1;
+            ndboot_rx_clear(&tool->rx);
+        }
+        else if ((int)w[0] == (tool->f2_acked + 1))
+        {
+            tool->f2_acked = w[0];
+        }
+        else if ((int)w[0] > (tool->f2_acked + 1))
+        {
+            fast_fail(tool, "a block was taken out of turn");
+            return;
+        }
+        else
+        {
+            /* an old answer: dropped */
+        }
+        tool->f2_done =
+            ((tool->f2_acked * NDBOOT_BLOCK) < count) ? (tool->f2_acked * NDBOOT_BLOCK) : count;
+    }
+    else if ((tool->now_ms - tool->fast_ms) >= REPLY_MS)
+    {
+        tool->f2_silent++;
+        tool->f2_next = tool->f2_acked + 1;
+        tool->fast_ms = tool->now_ms;
+        ndboot_rx_clear(&tool->rx);
+        if (tool->f2_silent >= SILENT_MAX)
+        {
+            fast_fail(tool, "the loader stopped answering");
+            return;
+        }
+    }
+    else
+    {
+        /* waiting */
+    }
+    if (tool->f2_acked >= tool->f2_blocks)
+    {
+        fast_phase(tool, FP_READ);
+        tool->f2_next = 0; /* now the block being read back */
+    }
+}
+
+static void read_block(OpcomTool *tool)
+{
+    const int off = tool->f3_done;
+    const int left = (int)tool->file.count - off;
+    const uint16_t ask[2] = {(uint16_t)(tool->file.load + (unsigned)off),
+                             (uint16_t)((left < NDBOOT_BLOCK) ? left : NDBOOT_BLOCK)};
+
+    ndboot_rx_clear(&tool->rx);
+    send_frame(tool, 'R', ask, 2);
+    tool->f2_next = 1; /* a read is out */
+}
+
+/* Step 3: READ each block back; the echo, the CRC and every word must be right
+   (NdBootProtocol.cs ReadAsync). The step is the spec's; RetroTerm's window does not do it. */
+static void fast_read(OpcomTool *tool)
+{
+    uint16_t w[NDBOOT_REPLY_MAX];
+    bool nak = false;
+    const int off = tool->f3_done;
+
+    if (off >= (int)tool->file.count)
+    {
+        tool->job = JOB_NONE;
+        tool->ask = ASK_START;
+        tool->ask_yes = false;
+        (void)snprintf(tool->detail, sizeof tool->detail, "loaded %u words, read back ok",
+                       (unsigned)tool->file.count);
+        return;
+    }
+    if (tool->f2_next == 0)
+    {
+        read_block(tool);
+        return;
+    }
+    const int got = ndboot_rx_reply(&tool->rx, 'R', w, NDBOOT_REPLY_MAX, &nak);
+
+    if ((got == -1) && ((tool->now_ms - tool->fast_ms) >= (REPLY_MS + (NDBOOT_BLOCK * 10u))))
+    {
+        fast_fail(tool, "no answer to a read");
+        return;
+    }
+    if (got == -1)
+    {
+        return;
+    }
+    if ((got < 3) || nak || (w[0] != (uint16_t)(tool->file.load + (unsigned)off)) ||
+        (ndboot_crc16(w, got) != 0u))
+    {
+        fast_fail(tool, "a read came back wrong");
+        return;
+    }
+    for (int i = 0; i < (int)w[1]; i++)
+    {
+        if (w[2 + i] != s_file.words[off + i])
+        {
+            fast_fail(tool, "a word read back is not the one sent");
+            return;
+        }
+    }
+    tool->f3_done += w[1];
+    tool->f2_next = 0;
+}
+
+/* A reply that ends a phase of one frame (PING, GO, the stop's WRITE and GO), or its time. */
+static int one_reply(OpcomTool *tool, char command, uint16_t *w, uint32_t wait_ms)
+{
+    bool nak = false;
+    const int got = ndboot_rx_reply(&tool->rx, command, w, NDBOOT_REPLY_MAX, &nak);
+
+    if ((got > 0) && !nak)
+    {
+        return got;
+    }
+    if ((got > 0) || (got == -2) || ((tool->now_ms - tool->fast_ms) >= wait_ms))
+    {
+        return 0; /* NAK, unreadable or silent: failed */
+    }
+    return -1;
+}
+
+/* The stop's last answer: OPCOM is back (spec "The machine states"; unverified on a real
+   ND-100). */
+static void stopped(OpcomTool *tool)
+{
+    tool->job = JOB_NONE;
+    tool->machine = OPCOM_TOOL_STOPPED;
+    opcom_cpu_stopped(tool->opcom);
+    forget_all(tool);
+    (void)snprintf(tool->detail, sizeof tool->detail, "speed loader stopped");
+    if (tool->leave_after_stop)
+    {
+        tool->want = OPCOM_TOOL_LEAVE;
+    }
+}
+
+static void stop_tick(OpcomTool *tool)
+{
+    uint16_t w[NDBOOT_REPLY_MAX];
+    const uint16_t go[1] = {STOP_ADDRESS};
+    const int got = one_reply(tool, (tool->fast_phase == SP_WRITE) ? 'W' : 'G', w, REPLY_MS);
+
+    if (got < 0)
+    {
+        return;
+    }
+    if (got == 0)
+    {
+        (void)snprintf(tool->detail, sizeof tool->detail, "the speed loader did not answer");
+        tool->job = JOB_NONE;
+        tool->want = tool->leave_after_stop ? OPCOM_TOOL_LEAVE : OPCOM_TOOL_STAY;
+        return;
+    }
+    if (tool->fast_phase == SP_WRITE)
+    {
+        ndboot_rx_clear(&tool->rx);
+        fast_phase(tool, SP_GO);
+        send_frame(tool, 'G', go, 1);
+        return;
+    }
+    stopped(tool);
+}
+
+/* size exemption: one case per phase */
+static void fast_tick(OpcomTool *tool)
+{
+    uint16_t w[NDBOOT_REPLY_MAX];
+    const OpcomCommand start = {.kind = OPCOM_START, .address = NDBOOT_IMAGE_LOAD};
+
+    if ((tool->job == JOB_FAST) && tool->job_cancel && job_drained(tool))
+    {
+        fast_fail(tool, "cancelled");
+        return;
+    }
+    switch (tool->fast_phase)
+    {
+    case FP_DEPOSIT:
+        /* job_next: the next word of the loader given to the engine */
+        while (!tool->job_cancel && (tool->job_next < tool->f1_total) &&
+               (tool->opcom->queue_count < JOB_QUEUE))
+        {
+            const int at = tool->job_next;
+            const OpcomCommand c = {.kind = OPCOM_WRITE_MEMORY,
+                                    .address = (uint16_t)(NDBOOT_IMAGE_LOAD + (unsigned)at),
+                                    .value = s_loader.words[at]};
+
+            if (queue(tool, c, TAG_FAST_WORD, 0) != 0)
+            {
+                break;
+            }
+            tool->job_next++;
+        }
+        if ((tool->f1_done >= tool->f1_total) && job_drained(tool))
+        {
+            fast_phase(tool, FP_START);
+        }
+        break;
+    case FP_START:
+        if (job_drained(tool) && (queue(tool, start, TAG_FAST_START, 0) == 0))
+        {
+            fast_phase(tool, FP_CHECK); /* waits for TAG_FAST_START */
+        }
+        break;
+    case FP_BANNER:
+        if (ndboot_rx_text(&tool->rx, "enabled!") || ((tool->now_ms - tool->fast_ms) >= BANNER_MS))
+        {
+            send_ping(tool);
+        }
+        break;
+    case FP_PING:
+    {
+        const int got = one_reply(tool, 'P', w, PING_MS);
+
+        if (got == 0)
+        {
+            fast_fail(tool, "the loader did not answer the PING");
+        }
+        else if (got > 0)
+        {
+            fast_pinged(tool, w);
+        }
+        else
+        {
+            /* waiting */
+        }
+        break;
+    }
+    case FP_SEND:
+        fast_send(tool);
+        break;
+    case FP_READ:
+        fast_read(tool);
+        break;
+    case FP_GO:
+    {
+        const int got = one_reply(tool, 'G', w, REPLY_MS);
+
+        if (got == 0)
+        {
+            fast_fail(tool, "the loader did not answer GO");
+        }
+        else if (got > 0)
+        {
+            /* the program runs: every value unknown, the screen cleared, the tool closes */
+            tool->job = JOB_NONE;
+            tool->machine = OPCOM_TOOL_STOPPED;
+            forget_all(tool);
+            tool->want = OPCOM_TOOL_LEAVE_CLEAR;
+        }
+        else
+        {
+            /* waiting */
+        }
+        break;
+    }
+    case SP_WRITE:
+    case SP_GO:
+        stop_tick(tool);
+        break;
+    case FP_CHECK:
+    default:
+        break; /* an OPCOM command is out; on_done moves on */
+    }
+}
+
+/* S on the Files page, or F12, in the speed loader state: WAIT written at 171100 and jumped to;
+   with the interrupt system off WAIT stops the CPU and OPCOM answers again (spec; nd100x
+   src/cpu/cpu_instr.c do_wait; unverified on a real ND-100). The block number 1 is that of a
+   first WRITE (NdBootProtocol.cs SendImageAsync starts at 1); whether the loader takes 1 again
+   after a load is unverified. */
+static void stop_loader(OpcomTool *tool, bool then_leave)
+{
+    const uint16_t payload[4] = {1u, STOP_ADDRESS, 1u, WAIT_WORD};
+
+    tool->job = JOB_STOP;
+    tool->job_cancel = false;
+    tool->leave_after_stop = then_leave;
+    ndboot_rx_clear(&tool->rx);
+    fast_phase(tool, SP_WRITE);
+    send_frame(tool, 'W', payload, 4);
+}
+
+/* The answer to "Start at <entry>?": Yes sends GO and the tool closes when it is taken;
+   Cancel stays in the tool with the speed loader running (spec). */
+static void start_loaded(OpcomTool *tool, bool yes)
+{
+    const uint16_t entry[1] = {tool->file.entry};
+
+    if (!yes)
+    {
+        (void)snprintf(tool->detail, sizeof tool->detail, "loaded, not started");
+        return;
+    }
+    tool->job = JOB_FAST;
+    tool->job_cancel = false;
+    ndboot_rx_clear(&tool->rx);
+    fast_phase(tool, FP_GO);
+    send_frame(tool, 'G', entry, 1);
+}
+
 /* Return on [load]: slow, word by word through OPCOM; the CPU stays stopped (spec). */
 static void load_start(OpcomTool *tool)
 {
@@ -738,12 +1258,19 @@ static void load_start(OpcomTool *tool)
     }
     if (tool->fast)
     {
-        (void)snprintf(tool->detail, sizeof tool->detail, "fast load: not built yet");
+        fast_start(tool);
+        return;
+    }
+    if (tool->machine == OPCOM_TOOL_SPEED_LOADER)
+    {
+        (void)snprintf(tool->detail, sizeof tool->detail, "the speed loader runs: load fast");
         return;
     }
     memset(tool->mem_known, 0, sizeof tool->mem_known); /* memory changes */
     memset(tool->code_known, 0, sizeof tool->code_known);
     tool->around_known = false;
+    tool->job_words = s_file.words;
+    tool->job_load = tool->file.load;
     job_start(tool, JOB_SLOW, (int)tool->file.count);
 }
 
@@ -1219,6 +1746,8 @@ static void iox_letter(OpcomTool *tool, uint32_t c)
     }
 }
 
+static void start_loaded(OpcomTool *tool, bool yes);
+
 /* Yes in the question box of the Boot page: the load is sent and the tool closes (spec). */
 static void boot_now(OpcomTool *tool, bool macl_first)
 {
@@ -1253,6 +1782,14 @@ static void ask_event(OpcomTool *tool, const KeyEvent *event)
         if (tool->ask_yes && ((asked == ASK_BOOT) || (asked == ASK_MACL_BOOT)))
         {
             boot_now(tool, asked == ASK_MACL_BOOT);
+        }
+        else if (asked == ASK_START)
+        {
+            start_loaded(tool, tool->ask_yes);
+        }
+        else
+        {
+            /* Cancel, or OK of the warning */
         }
     }
     else
@@ -1636,6 +2173,12 @@ static bool files_event(OpcomTool *tool, const KeyEvent *event)
         }
         return true; /* while a transfer runs only Del and F12 */
     }
+    if ((event->kind == KEY_EVENT_TEXT) && ((event->codepoint | 0x20u) == (uint32_t)'s') &&
+        (tool->machine == OPCOM_TOOL_SPEED_LOADER))
+    {
+        stop_loader(tool, false);
+        return true;
+    }
     if (event->kind == KEY_EVENT_TEXT)
     {
         if (is_octal_digit(event->codepoint) &&
@@ -1705,6 +2248,11 @@ static void list_key(OpcomTool *tool, const KeyEvent *event)
     {
         tool->in_page = true;
     }
+    else if ((event->host == RT_HOST_RIGHT) || (event->host == RT_HOST_RETURN))
+    {
+        tool->ask = ASK_WARN; /* a page the speed loader state does not allow */
+        tool->ask_yes = true;
+    }
     else
     {
         /* other keys do nothing in the list */
@@ -1739,6 +2287,11 @@ OpcomToolAction opcom_tool_event(OpcomTool *tool, const KeyEvent *event)
 
     if (is_key && (event->host == F12))
     {
+        if ((tool->machine == OPCOM_TOOL_SPEED_LOADER) && (tool->job == JOB_NONE))
+        {
+            stop_loader(tool, true); /* spec: while the speed loader runs, F12 stops it first */
+            return OPCOM_TOOL_STAY;
+        }
         return leave(tool); /* spec: F12 leaves the tool from every page */
     }
     if (tool->leaving)
@@ -2078,19 +2631,28 @@ static int iox_page(const OpcomTool *tool, char lines[][LINE_MAX])
 
 /* A box of text and buttons drawn over the page lines from row: one or two lines of text,
    then the buttons, the chosen one marked. */
-static void box_over(char lines[][LINE_MAX], int row, const char *text, const char *const *buttons,
-                     int count, int chosen)
+static void box_edge_line(char *line, bool top)
 {
-    char inside[LINE_MAX];
-
-    (void)snprintf(lines[row], LINE_MAX, "        \xe2\x94\x8c");
+    (void)snprintf(line, LINE_MAX, "        %s", top ? "\xe2\x94\x8c" : "\xe2\x94\x94");
     for (int i = 0; i < ASK_INNER; i++)
     {
-        add(lines[row], LINE_MAX, "\xe2\x94\x80");
+        add(line, LINE_MAX, "\xe2\x94\x80");
     }
-    add(lines[row], LINE_MAX, "\xe2\x94\x90");
-    (void)snprintf(lines[row + 1], LINE_MAX, "        \xe2\x94\x82  %-*.*s\xe2\x94\x82",
-                   ASK_INNER - 2, ASK_INNER - 2, text);
+    add(line, LINE_MAX, top ? "\xe2\x94\x90" : "\xe2\x94\x98");
+}
+
+static void box_over(char lines[][LINE_MAX], int row, const char *const *texts, int text_count,
+                     const char *const *buttons, int count, int chosen)
+{
+    char inside[LINE_MAX];
+    const int at = row + 1 + text_count; /* the row of the buttons */
+
+    box_edge_line(lines[row], true);
+    for (int t = 0; t < text_count; t++)
+    {
+        (void)snprintf(lines[row + 1 + t], LINE_MAX, "        \xe2\x94\x82  %-*.*s\xe2\x94\x82",
+                       ASK_INNER - 2, ASK_INNER - 2, texts[t]);
+    }
     inside[0] = '\0';
     for (int i = 0; i < count; i++)
     {
@@ -2099,24 +2661,19 @@ static void box_over(char lines[][LINE_MAX], int row, const char *text, const ch
         (void)snprintf(part, sizeof part, "  %s[ %s ]", (i == chosen) ? MARK : " ", buttons[i]);
         add(inside, sizeof inside, part);
     }
-    (void)snprintf(lines[row + 2], LINE_MAX, "        \xe2\x94\x82");
-    add(lines[row + 2], LINE_MAX, inside);
+    (void)snprintf(lines[at], LINE_MAX, "        \xe2\x94\x82");
+    add(lines[at], LINE_MAX, inside);
     {
         /* fill to the frame: each mark is one character of three bytes */
         const int used = (int)strlen(inside) - ((chosen >= 0) ? 2 : 0);
 
         for (int i = used; i < ASK_INNER; i++)
         {
-            add(lines[row + 2], LINE_MAX, " ");
+            add(lines[at], LINE_MAX, " ");
         }
     }
-    add(lines[row + 2], LINE_MAX, "\xe2\x94\x82");
-    (void)snprintf(lines[row + 3], LINE_MAX, "        \xe2\x94\x94");
-    for (int i = 0; i < ASK_INNER; i++)
-    {
-        add(lines[row + 3], LINE_MAX, "\xe2\x94\x80");
-    }
-    add(lines[row + 3], LINE_MAX, "\xe2\x94\x98");
+    add(lines[at], LINE_MAX, "\xe2\x94\x82");
+    box_edge_line(lines[at + 1], false);
 }
 
 static int boot_page(const OpcomTool *tool, char lines[][LINE_MAX])
@@ -2152,12 +2709,14 @@ static int boot_page(const OpcomTool *tool, char lines[][LINE_MAX])
 
         /* the device only: the whole name does not fit in the box */
         (void)snprintf(question, sizeof question, "Boot from %.*s?", length, name);
-        box_over(lines, 8, question, k_yes_cancel, 2, tool->ask_yes ? 0 : 1);
+        const char *const texts[1] = {question};
+
+        box_over(lines, 8, texts, 1, k_yes_cancel, 2, tool->ask_yes ? 0 : 1);
     }
     return 12;
 }
 
-/* "████░░░░  29 %" for done of total. */
+/* The bar: full and light shade blocks (U+2588, U+2591) and the percent, for done of total. */
 static void progress_bar(int done, int total, char *line)
 {
     const int cells = 30;
@@ -2187,6 +2746,57 @@ static void progress_text(const OpcomTool *tool, uint16_t address, char *line)
 
     (void)snprintf(line, LINE_MAX, " %d of %d words   at %06o   %u:%02u left", done,
                    tool->job_total, (unsigned)address, seconds / 60u, seconds % 60u);
+}
+
+/* "m:ss left" from the rate so far. */
+static void time_left(const OpcomTool *tool, int done, int total, char *out, size_t cap)
+{
+    const uint64_t spent = tool->now_ms - tool->job_start_ms;
+    const uint64_t left_ms =
+        (done > 0) ? ((spent * (uint64_t)(total - done)) / (uint64_t)done) : 0u;
+    const unsigned seconds = (unsigned)(left_ms / 1000u);
+
+    (void)snprintf(out, cap, "%u:%02u left", seconds / 60u, seconds % 60u);
+}
+
+/* The three steps of a fast load, each with its bar while it runs (spec "Files and loading"). */
+static void fast_lines(const OpcomTool *tool, char lines[][LINE_MAX])
+{
+    const int phase = tool->fast_phase;
+    const int count = (int)tool->file.count;
+    char left[24];
+
+    if (tool->job == JOB_STOP)
+    {
+        (void)snprintf(lines[0], LINE_MAX, " Stopping the speed loader");
+        return;
+    }
+    if (tool->f1_skipped || (phase > FP_DEPOSIT))
+    {
+        (void)snprintf(lines[0], LINE_MAX, " 1 speed loader in   %s",
+                       tool->f1_skipped ? "already there" : "done");
+    }
+    else
+    {
+        time_left(tool, tool->f1_done, tool->f1_total, left, sizeof left);
+        (void)snprintf(lines[0], LINE_MAX, " 1 speed loader in   %d of %d words   %s",
+                       tool->f1_done, tool->f1_total, left);
+        progress_bar(tool->f1_done, tool->f1_total, lines[1]);
+    }
+    if (phase >= FP_SEND)
+    {
+        time_left(tool, tool->f2_done, count, left, sizeof left);
+        (void)snprintf(lines[2], LINE_MAX,
+                       " 2 file sent   %d of %d words   block %d of %d   %s   resent %d",
+                       tool->f2_done, count, tool->f2_acked, tool->f2_blocks, left,
+                       (tool->f2_sent > tool->f2_blocks) ? (tool->f2_sent - tool->f2_blocks) : 0);
+        progress_bar(tool->f2_done, count, lines[3]);
+    }
+    if (phase >= FP_READ)
+    {
+        (void)snprintf(lines[4], LINE_MAX, " 3 read back   %d of %d words", tool->f3_done, count);
+        progress_bar(tool->f3_done, count, lines[5]);
+    }
 }
 
 static void file_lines(const OpcomTool *tool, char lines[][LINE_MAX])
@@ -2234,7 +2844,16 @@ static int files_page(const OpcomTool *tool, char lines[][LINE_MAX])
     (void)snprintf(lines[10], LINE_MAX, "%sSave as  : %s",
                    (tool->file_sel == FILE_SAVE_AS) ? MARK : " ", tool->save_as);
     (void)snprintf(lines[11], LINE_MAX, "%s[ save ]", (tool->file_sel == FILE_SAVE) ? MARK : " ");
-    if (tool->job != JOB_NONE)
+    if (tool->machine == OPCOM_TOOL_SPEED_LOADER)
+    {
+        (void)snprintf(lines[12], LINE_MAX, " Speed loader at %06o..%06o",
+                       (unsigned)tool->loader_base, (unsigned)(uint16_t)(tool->loader_top - 1u));
+    }
+    if ((tool->job == JOB_FAST) || (tool->job == JOB_STOP))
+    {
+        fast_lines(tool, &lines[13]);
+    }
+    else if (tool->job != JOB_NONE)
     {
         const bool save = tool->job == JOB_SAVE;
         const uint16_t base = save ? tool->save_from : tool->file.load;
@@ -2340,6 +2959,10 @@ static const char *const k_bar_files[][2] = {{"Up/Dn", "field"}, {"Lt/Rt", "chan
                                              {"Return", "do"},   {"0-7 Ret", "set"},
                                              {"Esc", "list"},    {"F12", "exit"}};
 static const char *const k_bar_job[][2] = {{"Del", "cancel"}, {"F12", "exit"}};
+static const char *const k_bar_loader[][2] = {{"Up/Dn", "field"}, {"Lt/Rt", "change"},
+                                              {"Return", "do"},   {"S", "stop loader"},
+                                              {"Esc", "list"},    {"F12", "stop+exit"}};
+static const char *const k_bar_warn[][2] = {{"Return", "ok"}, {"F12", "stop+exit"}};
 static const char *const k_bar_name[][2] = {{"type", "name"}, {"Return", "done"}, {"F12", "exit"}};
 static const char *const k_bar_console[][2] = {
     {"type", "line"}, {"Up/Dn", "earlier"}, {"Return", "send"}, {"Esc", "back"}, {"F12", "exit"}};
@@ -2364,6 +2987,13 @@ static KeyBar page_bar(const OpcomTool *tool)
     static const KeyBar k_edit = KEY_BAR(k_bar_edit);
     static const KeyBar k_ask = KEY_BAR(k_bar_ask);
 
+    static const KeyBar k_loader = KEY_BAR(k_bar_loader);
+    static const KeyBar k_warn = KEY_BAR(k_bar_warn);
+
+    if (tool->ask == ASK_WARN)
+    {
+        return k_warn;
+    }
     if (tool->ask != ASK_NONE)
     {
         return k_ask;
@@ -2382,6 +3012,11 @@ static KeyBar page_bar(const OpcomTool *tool)
     if (tool->edit == EDIT_NAME)
     {
         return k_name;
+    }
+    if ((tool->page == OPCOM_TOOL_FILES) && (tool->machine == OPCOM_TOOL_SPEED_LOADER) &&
+        (tool->edit == EDIT_NONE))
+    {
+        return k_loader;
     }
     return (tool->edit != EDIT_NONE) ? k_edit : k_pages[tool->page];
 }
@@ -2472,6 +3107,28 @@ size_t opcom_tool_draw(const OpcomTool *tool, int rows, int cols, char *buf, siz
 
     memset(lines, 0, sizeof lines);
     (void)page_lines(tool, lines, body);
+    if (tool->ask == ASK_START)
+    {
+        static const char *const k_yes_cancel[] = {"Yes", "Cancel"};
+        char question[32];
+        const char *const texts[1] = {question};
+
+        (void)snprintf(question, sizeof question, "Start at %06o?", (unsigned)tool->file.entry);
+        box_over(lines, 3, texts, 1, k_yes_cancel, 2, tool->ask_yes ? 0 : 1);
+    }
+    else if (tool->ask == ASK_WARN)
+    {
+        /* the one sentence of the tool (spec "The screen") */
+        static const char *const k_ok[] = {"OK"};
+        static const char *const k_texts[] = {"The speed loader runs: OPCOM does not answer.",
+                                              "Stop it on the Files page first."};
+
+        box_over(lines, 3, k_texts, 2, k_ok, 1, 0);
+    }
+    else
+    {
+        /* the Boot page draws its own question */
+    }
     if (tool->edit != EDIT_NONE)
     {
         edit_line(tool, lines[body - 1]);

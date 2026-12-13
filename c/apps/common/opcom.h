@@ -187,6 +187,13 @@ void opcom_set_raw(Opcom *opcom, OpcomRawFn raw, void *ctx);
 int opcom_send_raw(Opcom *opcom, const uint8_t *data, size_t length);
 
 /**
+ * @brief The CPU is known to be stopped in OPCOM again (the speed loader ran a WAIT): a write
+ *        deposits with CR again, not with DEP (cs:990-992).
+ * @param opcom The engine.
+ */
+void opcom_cpu_stopped(Opcom *opcom);
+
+/**
  * @brief Forget the text log (the Log page's Del).
  * @param opcom The engine.
  */

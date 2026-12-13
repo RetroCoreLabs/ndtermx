@@ -720,6 +720,12 @@ static void opcom_tool_act(App *app, OpcomToolAction action)
     {
         opcom_tool_close(app);
     }
+    else if (action == OPCOM_TOOL_LEAVE_CLEAR)
+    {
+        /* a program started after a fast load: a clean screen for it (spec) */
+        rt_term_clear_screen(app->session.term);
+        opcom_tool_close(app);
+    }
     else if (action == OPCOM_TOOL_PICK)
     {
         /* the Files page of the menu, in pick mode, over the tool (spec "Files and loading") */

@@ -22,6 +22,7 @@
 #include <stdint.h>
 
 #include "keys_in.h"
+#include "ndboot.h"
 #include "opcom.h"
 #include "opcom_file.h"
 
@@ -78,12 +79,14 @@ typedef enum
 /** What the program does after an event or a tick. */
 typedef enum
 {
-    OPCOM_TOOL_STAY,  /**< nothing; draw again */
-    OPCOM_TOOL_LEAVE, /**< the tool closed: stop OPCOM mode and give the terminal back */
-    OPCOM_TOOL_SAVE,  /**< write opcom_tool_buffer (save_length bytes) as save_name, then call
+    OPCOM_TOOL_STAY,       /**< nothing; draw again */
+    OPCOM_TOOL_LEAVE,      /**< the tool closed: stop OPCOM mode and give the terminal back */
+    OPCOM_TOOL_SAVE,       /**< write opcom_tool_buffer (save_length bytes) as save_name, then call
                            opcom_tool_saved */
-    OPCOM_TOOL_PICK   /**< open the file list in pick mode; the program reads the file chosen
-                           into opcom_tool_buffer and calls opcom_tool_file */
+    OPCOM_TOOL_PICK,       /**< open the file list in pick mode; the program reads the file
+                                chosen into opcom_tool_buffer and calls opcom_tool_file */
+    OPCOM_TOOL_LEAVE_CLEAR /**< as LEAVE, and clear the terminal's screen first (a program
+                                started after a fast load, spec "Files and loading") */
 } OpcomToolAction;
 
 /** The tool. Zero it before the first opcom_tool_open; the fields are for reading. */
@@ -167,9 +170,28 @@ typedef struct
     int job_done;    /**< words done */
     int job_total;   /**< words in all */
     uint64_t job_start_ms;
-    size_t job_at;    /**< save: bytes in the buffer so far */
-    uint16_t job_sum; /**< save: the sum of the words */
-    uint64_t now_ms;  /**< of the last opcom_tool_tick */
+    size_t job_at;             /**< save: bytes in the buffer so far */
+    uint16_t job_sum;          /**< save: the sum of the words */
+    uint64_t now_ms;           /**< of the last opcom_tool_tick */
+    const uint16_t *job_words; /**< slow load: the words, from job_load on */
+    uint16_t job_load;
+    /* Fast load through the speed loader, and stopping it (opcom_tool.c) */
+    int fast_phase;
+    uint64_t fast_ms; /**< when the phase began or the loader last answered */
+    int f1_done;      /**< step 1: words of the loader put in through OPCOM */
+    int f1_total;
+    bool f1_skipped; /**< the loader was there already */
+    int f2_done;     /**< step 2: words sent and taken */
+    int f2_blocks;
+    int f2_acked;          /**< blocks taken */
+    int f2_next;           /**< the next block to send, from 1 */
+    int f2_sent;           /**< frames sent, resends counted */
+    int f2_silent;         /**< waits in a row with no answer */
+    int f3_done;           /**< step 3: words read back and the same */
+    bool leave_after_stop; /**< F12 in the speed loader state: leave once it is stopped */
+    uint16_t loader_base;  /**< from the loader's PING: what it keeps for itself */
+    uint16_t loader_top;
+    NdbootRx rx; /**< what the speed loader sent */
     /* Saving (OPCOM_TOOL_SAVE) */
     char save_name[OPCOM_TOOL_NAME_MAX];
     size_t save_length;
