@@ -91,7 +91,14 @@ C# test file sin.tek40xx) and vttest 2.7 in `~/rt-vttest/vttest-20251205`, menu 
   the TD720's keyboard cross-hair, now in `c/src/td720.c` (ROM 1BF7-1EB0, after the C#). In ndtermx
   the PC mouse moves that cross and the left button picks with SPACE. Not on the real terminal.
 - Not built: the blinking cross (ESC " 12 ; 1 h), the right button, ESC " 31, 35, 42 and the rest.
-- Not tried: NOTIS-DRAW itself against ndtermx.
+- Tried on 13 December 2026: NOTIS-DRAW B04 on a copy of the D102 pack in nd100x, terminal type 93,
+  ndtermx over telnet. Box, ring, frame, wedge and text placed by mouse clicks, an object marked
+  by a double click (150 ms apart), E back to the menu: all work. Not tried: hatching, curves,
+  mesh, storing, printing, a slow serial line.
+- Told "TD720" it sends only ESC " 0 d, 1, 2, 5, 9, 12, 13, 15, 17, 21, 22, 23 and ESC / a b d. The
+  31, 35 and 42 of its tables never came, so they are for another board. ESC " 9 h (erase the
+  picture, not the text) was missing in the library and is built now. The others set defaults, or
+  have a number of 19 and up, which the board ignores (0421).
 - The bytes of ND's own mouse: not known. The TDV 1200's ROM has mouse code ("Mouse Channel",
   "Mouse Resolution", "Mouse not connected!"), not read yet.
 

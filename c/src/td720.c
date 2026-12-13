@@ -549,6 +549,11 @@ bool rt_td720_sequence(RtTd720 *b, const int *numbers, int count, uint8_t final)
         }
         return true;
     case 'h':
+        if (first == 9)
+        {
+            rt_td720_clear(b); /* the picture only, the text screen stays; as the C# */
+            return true;
+        }
         if ((second != 0) && (second != 1))
         {
             return false; /* 1BC6 stores only 0 or 1 */

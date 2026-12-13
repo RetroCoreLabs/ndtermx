@@ -202,7 +202,7 @@ bool rt_td720_text(RtTd720 *b, uint8_t byte);
 /**
  * @brief An ESC " sequence of the board: p q selects the light pen (1) or the cross-hair (0) for
  *        ESC SUB, other values ignored (0394, 1BC6); 5 ; n h takes points as board dots (n 1) or
- *        Tektronix units (n 0); 15 and 16 ; n h are the cross-hair's switches (04DD, 04E8);
+ *        Tektronix units (n 0); 9 h erases the picture, not the text; 15 and 16 ; n h are the cross-hair's switches (04DD, 04E8);
  *        p1 ; p2 l sets the two report end bytes (03EB). Others are not built.
  * @param b       The board.
  * @param numbers The numbers, missing ones 0.

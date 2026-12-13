@@ -1049,6 +1049,19 @@ static void test_crosshair(void)
     close_fixture(&f);
 }
 
+/* ESC " 9 h erases the picture and leaves the text screen, as NOTIS-DRAW uses it. */
+static void test_clear_picture(void)
+{
+    Fixture f = open_fixture(RT_MODEL_TDV2200, NULL);
+
+    put(&f, "AB\x1f\x1d\x2c\x60\x20\x40\x2c\x60\x3f\x5f");
+    CHECK(picture_lit(f.t) > 0);
+    put(&f, "\x1f\x1b\x22" "9h\r\x18");
+    CHECK_INT(picture_lit(f.t), 0);
+    CHECK_CELL(&f, 0, 1, 'B', 0);
+    close_fixture(&f);
+}
+
 /* ESC " 17 h in US: the board's name, as the real firmware sends it to the host. */
 static void test_identity(void)
 {
@@ -1077,6 +1090,7 @@ int main(int argc, char **argv)
         {"light_pen", test_light_pen},
         {"crosshair", test_crosshair},
         {"identity", test_identity},
+        {"clear_picture", test_clear_picture},
         {"dot_at", test_dot_at},
         {"tek4014", test_tek4014},
         {"csharp_streams", test_csharp_streams},
