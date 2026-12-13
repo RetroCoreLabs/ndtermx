@@ -23,6 +23,7 @@
 
 #include "keys_in.h"
 #include "opcom.h"
+#include "opcom_file.h"
 
 #define OPCOM_TOOL_INTERNALS  20 /**< rows of the Internal page (c/docs/opcom-tool.md) */
 #define OPCOM_TOOL_MEM_ROWS   16 /**< rows of the Memory page */
@@ -149,7 +150,26 @@ typedef struct
     bool log_hex;         /**< H: the bytes in hex, not the text log */
     bool log_hold;        /**< A: the view stays where it is; false: the newest line is in sight */
     int log_top;          /**< the first line shown while log_hold */
-    OpcomToolAction want; /**< what the event being taken gives back (save, pick) */
+    OpcomToolAction want; /**< what the event or tick being taken gives back (save, pick) */
+    /* Files page */
+    char file_name[OPCOM_TOOL_NAME_MAX]; /**< the file picked; "" none */
+    bool file_ok;                        /**< it parsed; file holds it */
+    OpcomFile file;
+    int file_sel; /**< 0 file, 1 how, 2 load, 3 save from, 4 save to, 5 save as, 6 save */
+    bool fast;    /**< How: fast, through the speed loader; else slow, word by word */
+    uint16_t save_from;
+    uint16_t save_to;
+    char save_as[OPCOM_TOOL_NAME_MAX];
+    /* A transfer that runs: a load or a save */
+    int job;         /**< 0 none, else what runs (opcom_tool.c) */
+    bool job_cancel; /**< Del: no more is sent; it ends when the queue is empty */
+    int job_next;    /**< words given to the engine */
+    int job_done;    /**< words done */
+    int job_total;   /**< words in all */
+    uint64_t job_start_ms;
+    size_t job_at;    /**< save: bytes in the buffer so far */
+    uint16_t job_sum; /**< save: the sum of the words */
+    uint64_t now_ms;  /**< of the last opcom_tool_tick */
     /* Saving (OPCOM_TOOL_SAVE) */
     char save_name[OPCOM_TOOL_NAME_MAX];
     size_t save_length;
@@ -176,12 +196,15 @@ void opcom_tool_open(OpcomTool *tool, Opcom *opcom);
 OpcomToolAction opcom_tool_event(OpcomTool *tool, const KeyEvent *event);
 
 /**
- * @brief The clock: after a start the tool leaves when the engine has sent it.
- * @param tool  The tool.
- * @param clock The time of day as "HH:MM:SS", for the "read" note of the top line.
- * @return OPCOM_TOOL_LEAVE when the tool closed, else OPCOM_TOOL_STAY.
+ * @brief The clock: a load or save goes on, and after a start the tool leaves when the engine
+ *        has sent it.
+ * @param tool   The tool.
+ * @param now_ms A clock in milliseconds that only goes forward (time left of a transfer).
+ * @param clock  The time of day as "HH:MM:SS", for the "read" note of the top line.
+ * @return OPCOM_TOOL_LEAVE when the tool closed, OPCOM_TOOL_SAVE when a save has its bytes,
+ *         else OPCOM_TOOL_STAY.
  */
-OpcomToolAction opcom_tool_tick(OpcomTool *tool, const char *clock);
+OpcomToolAction opcom_tool_tick(OpcomTool *tool, uint64_t now_ms, const char *clock);
 
 /**
  * @brief Write the tool over the screen, as ANSI codes and UTF-8, in the menu's box.
@@ -215,6 +238,14 @@ int opcom_tool_boot_presets(void);
  * @return The buffer, aligned for 16-bit words.
  */
 uint8_t *opcom_tool_buffer(size_t *cap);
+
+/**
+ * @brief The file picked (OPCOM_TOOL_PICK) is in opcom_tool_buffer: parse it for loading.
+ * @param tool   The tool.
+ * @param name   Its name, for the Files page.
+ * @param length Its bytes, or -1 when it could not be read.
+ */
+void opcom_tool_file(OpcomTool *tool, const char *name, long length);
 
 /**
  * @brief The program wrote the file of OPCOM_TOOL_SAVE, or could not.

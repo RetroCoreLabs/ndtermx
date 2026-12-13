@@ -46,6 +46,19 @@ void app_host_settings_load(App *app, AppSettings *settings, char *error, size_t
 }
 
 /* The names of serial_rp2350pc.c: uext1, uext2 (or its older name uart1), usb, usb1, usb2. */
+void app_host_file_list(App *app)
+{
+    (void)app; /* main.c lists the drive when the Files page opens (files_refresh) */
+}
+
+void app_host_file_action(App *app)
+{
+    if (app != NULL)
+    {
+        app->file_wanted = true; /* main.c files_act does it */
+    }
+}
+
 int app_host_file_save(App *app, const char *name, const uint8_t *data, size_t length)
 {
     (void)app;

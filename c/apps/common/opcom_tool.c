@@ -51,7 +51,33 @@ enum
     TAG_DEBUG_STS,     /* STS for the Debug page: the level's registers follow */
     TAG_DEBUG_REGS,    /* the registers of that level: the words around P follow */
     TAG_MACL,          /* master clear */
-    TAG_IOX            /* the value an IOX showed */
+    TAG_IOX,           /* the value an IOX showed */
+    TAG_LOAD,          /* a word of a slow load */
+    TAG_SAVE           /* a dump of a save to BPUN */
+};
+
+/* What runs (OpcomTool.job). */
+enum
+{
+    JOB_NONE,
+    JOB_SLOW, /* slow load: word by word through OPCOM (spec "Files and loading") */
+    JOB_SAVE  /* memory from A to B read and written as BPUN */
+};
+
+#define JOB_QUEUE  4   /* commands of a transfer waiting in the engine at most */
+#define SAVE_CHUNK 128 /* words a save reads with one dump */
+
+/* The Files page fields (OpcomTool.file_sel). */
+enum
+{
+    FILE_PICK,
+    FILE_HOW,
+    FILE_LOAD,
+    FILE_SAVE_FROM,
+    FILE_SAVE_TO,
+    FILE_SAVE_AS,
+    FILE_SAVE,
+    FILE_FIELDS
 };
 
 /* What the question box asks (OpcomTool.ask). */
@@ -89,8 +115,9 @@ static const BootPreset k_boot[] = {{0400u, "paper tape 400, BPUN, load only"},
 enum
 {
     EDIT_NONE,
-    EDIT_VALUE,  /* a new value for the chosen word, register or field */
-    EDIT_ADDRESS /* the first address of the Memory or Code page (F) */
+    EDIT_VALUE,   /* a new value for the chosen word, register or field */
+    EDIT_ADDRESS, /* the first address of the Memory or Code page (F) */
+    EDIT_NAME     /* the name a save is written as (Files page) */
 };
 
 /* The rows of the Internal page: the name, the slot read as I<n>/ (TRA side), the slot written
@@ -418,6 +445,18 @@ static void on_ird(OpcomTool *tool, const Opcom *opcom)
     stamp(tool, OPCOM_TOOL_INTERNAL);
 }
 
+/* A dump of a save has come: its words go into the BPUN being built. */
+static void save_words(OpcomTool *tool, const Opcom *opcom)
+{
+    for (int i = 0; i < opcom->dump_count; i++)
+    {
+        tool->job_at =
+            opcom_file_put_word(s_file.bytes, sizeof s_file.bytes, tool->job_at, opcom->dump[i]);
+        tool->job_sum = (uint16_t)(tool->job_sum + opcom->dump[i]);
+    }
+    tool->job_done += opcom->dump_count;
+}
+
 /* size exemption: one case per tag */
 static void on_done(void *ctx, const Opcom *opcom, const OpcomCommand *command, bool ok,
                     uint16_t value)
@@ -429,6 +468,10 @@ static void on_done(void *ctx, const Opcom *opcom, const OpcomCommand *command, 
     if (!ok)
     {
         (void)snprintf(tool->detail, sizeof tool->detail, "failed: %s", opcom->last_error);
+        if ((tag == TAG_LOAD) || (tag == TAG_SAVE))
+        {
+            tool->job_cancel = true; /* a failed word ends the transfer */
+        }
         return;
     }
     switch (tag)
@@ -503,6 +546,12 @@ static void on_done(void *ctx, const Opcom *opcom, const OpcomCommand *command, 
         /* what master clear leaves in the registers is not known here: read them again */
         forget_all(tool);
         (void)snprintf(tool->detail, sizeof tool->detail, "master clear");
+        break;
+    case TAG_LOAD:
+        tool->job_done++;
+        break;
+    case TAG_SAVE:
+        save_words(tool, opcom);
         break;
     case TAG_IOX:
         tool->iox_read = value;
@@ -593,6 +642,150 @@ static void on_raw(void *ctx, const uint8_t *data, size_t length, bool received)
     }
 }
 
+/* ---- loading and saving ------------------------------------------------------------- */
+
+static void job_start(OpcomTool *tool, int job, int total)
+{
+    tool->job = job;
+    tool->job_cancel = false;
+    tool->job_next = 0;
+    tool->job_done = 0;
+    tool->job_total = total;
+    tool->job_start_ms = tool->now_ms;
+}
+
+/* The engine has nothing left of the transfer. */
+static bool job_drained(const OpcomTool *tool)
+{
+    return !tool->opcom->busy && (tool->opcom->queue_count == 0);
+}
+
+/* The end of a save: the checksum, and the program is asked to write the file. */
+static void save_end(OpcomTool *tool)
+{
+    tool->job_at =
+        opcom_file_bpun_tail(s_file.bytes, sizeof s_file.bytes, tool->job_at, tool->job_sum);
+    (void)snprintf(tool->save_name, sizeof tool->save_name, "%s", tool->save_as);
+    tool->save_length = tool->job_at;
+    tool->want = OPCOM_TOOL_SAVE;
+    tool->file_ok = false; /* the buffer of the file now holds the save */
+    tool->file_name[0] = '\0';
+}
+
+/* One pass of a running transfer: keep a few commands waiting, see if it is done. */
+static void job_tick(OpcomTool *tool)
+{
+    if (tool->job == JOB_NONE)
+    {
+        return;
+    }
+    while (!tool->job_cancel && (tool->job_next < tool->job_total) &&
+           (tool->opcom->queue_count < JOB_QUEUE))
+    {
+        const int left = tool->job_total - tool->job_next;
+        OpcomCommand c = {.kind = OPCOM_WRITE_MEMORY};
+
+        if (tool->job == JOB_SLOW)
+        {
+            c.address = (uint16_t)(tool->file.load + (unsigned)tool->job_next);
+            c.value = s_file.words[tool->job_next];
+            tool->job_next += (queue(tool, c, TAG_LOAD, 0) == 0) ? 1 : left;
+        }
+        else
+        {
+            const int n = (left < SAVE_CHUNK) ? left : SAVE_CHUNK;
+
+            c.kind = OPCOM_DUMP_MEMORY;
+            c.address = (uint16_t)(tool->save_from + (unsigned)tool->job_next);
+            c.count = n;
+            tool->job_next += (queue(tool, c, TAG_SAVE, 0) == 0) ? n : left;
+        }
+    }
+    if (!job_drained(tool))
+    {
+        return;
+    }
+    if (!tool->job_cancel && (tool->job_done >= tool->job_total))
+    {
+        if (tool->job == JOB_SAVE)
+        {
+            save_end(tool);
+        }
+        else
+        {
+            (void)snprintf(tool->detail, sizeof tool->detail, "loaded %d words", tool->job_done);
+        }
+    }
+    else if (strncmp(tool->detail, "failed", 6u) != 0)
+    {
+        (void)snprintf(tool->detail, sizeof tool->detail, "cancelled at %d of %d words",
+                       tool->job_done, tool->job_total);
+    }
+    else
+    {
+        /* the failure stays on the top line */
+    }
+    tool->job = JOB_NONE;
+}
+
+/* Return on [load]: slow, word by word through OPCOM; the CPU stays stopped (spec). */
+static void load_start(OpcomTool *tool)
+{
+    if (!tool->file_ok || (tool->file.count == 0u))
+    {
+        (void)snprintf(tool->detail, sizeof tool->detail, "no file to load");
+        return;
+    }
+    if (tool->fast)
+    {
+        (void)snprintf(tool->detail, sizeof tool->detail, "fast load: not built yet");
+        return;
+    }
+    memset(tool->mem_known, 0, sizeof tool->mem_known); /* memory changes */
+    memset(tool->code_known, 0, sizeof tool->code_known);
+    tool->around_known = false;
+    job_start(tool, JOB_SLOW, (int)tool->file.count);
+}
+
+/* Return on [save]: memory from A to B as a BPUN file with entry A. */
+static void save_start(OpcomTool *tool)
+{
+    const int total = (int)tool->save_to - (int)tool->save_from + 1;
+
+    if ((total < 1) || (tool->save_as[0] == '\0'))
+    {
+        (void)snprintf(tool->detail, sizeof tool->detail, "save: from, to and a name");
+        return;
+    }
+    tool->job_at = opcom_file_bpun_head(s_file.bytes, sizeof s_file.bytes, tool->save_from,
+                                        (uint16_t)total, tool->save_from);
+    if ((tool->job_at == 0u) || ((tool->job_at + ((size_t)total * 2u) + 4u) > sizeof s_file.bytes))
+    {
+        (void)snprintf(tool->detail, sizeof tool->detail, "save: too many words for the buffer");
+        return;
+    }
+    tool->job_sum = 0u;
+    job_start(tool, JOB_SAVE, total);
+}
+
+void opcom_tool_file(OpcomTool *tool, const char *name, long length)
+{
+    if (tool == NULL)
+    {
+        return;
+    }
+    (void)snprintf(tool->file_name, sizeof tool->file_name, "%s", (name != NULL) ? name : "");
+    tool->file_ok =
+        (length >= 0) && (opcom_file_parse(s_file.bytes, (size_t)length, &tool->file) == 0);
+    if (!tool->file_ok)
+    {
+        memset(&tool->file, 0, sizeof tool->file);
+        (void)snprintf(tool->detail, sizeof tool->detail, "%s",
+                       (length < 0) ? "the file could not be read, or is too big"
+                                    : "not a BPUN or a.out16 file");
+    }
+}
+
 /* ---- opening, starting, leaving -------------------------------------------------------- */
 
 void opcom_tool_open(OpcomTool *tool, Opcom *opcom)
@@ -638,15 +831,24 @@ static OpcomToolAction leave(OpcomTool *tool)
     return OPCOM_TOOL_LEAVE;
 }
 
-OpcomToolAction opcom_tool_tick(OpcomTool *tool, const char *clock)
+OpcomToolAction opcom_tool_tick(OpcomTool *tool, uint64_t now_ms, const char *clock)
 {
     if ((tool == NULL) || !tool->open)
     {
         return OPCOM_TOOL_STAY;
     }
+    tool->now_ms = now_ms;
     if (clock != NULL)
     {
         (void)snprintf(tool->clock, sizeof tool->clock, "%s", clock);
+    }
+    job_tick(tool);
+    if (tool->want != OPCOM_TOOL_STAY)
+    {
+        const OpcomToolAction want = tool->want;
+
+        tool->want = OPCOM_TOOL_STAY;
+        return want;
     }
     if (tool->leaving && !tool->opcom->busy && (tool->opcom->queue_count == 0) &&
         (tool->opcom->state == OPCOM_STATE_IDLE))
@@ -781,6 +983,16 @@ static void edit_take(OpcomTool *tool)
                        TAG_MEM_ONE);
         }
         break;
+    case OPCOM_TOOL_FILES:
+        if (tool->file_sel == FILE_SAVE_FROM)
+        {
+            tool->save_from = value;
+        }
+        else
+        {
+            tool->save_to = value;
+        }
+        break;
     case OPCOM_TOOL_IOX:
         if (tool->iox_sel == 0)
         {
@@ -812,8 +1024,44 @@ static void edit_take(OpcomTool *tool)
 }
 
 /* A key while the edit line is open: digits, Backspace, Return, Esc. */
+/* The name of a save is typed straight into save_as: letters, digits and . - _ (names a FAT
+   drive and a PC both take). Return and Esc end it. */
+static void name_event(OpcomTool *tool, const KeyEvent *event)
+{
+    const size_t length = strlen(tool->save_as);
+    const uint32_t c = event->codepoint;
+    const bool fits = ((c >= 'A') && (c <= 'Z')) || ((c >= 'a') && (c <= 'z')) ||
+                      ((c >= '0') && (c <= '9')) || (c == '.') || (c == '-') || (c == '_');
+
+    if (event->kind == KEY_EVENT_TEXT)
+    {
+        if (fits && (length < (sizeof tool->save_as - 1u)))
+        {
+            tool->save_as[length] = (char)c;
+            tool->save_as[length + 1u] = '\0';
+        }
+    }
+    else if ((event->host == RT_HOST_RETURN) || (event->host == RT_HOST_ESCAPE))
+    {
+        tool->edit = EDIT_NONE;
+    }
+    else if ((event->host == RT_HOST_BACKSPACE) && (length > 0u))
+    {
+        tool->save_as[length - 1u] = '\0';
+    }
+    else
+    {
+        /* other keys do nothing on the name */
+    }
+}
+
 static void edit_event(OpcomTool *tool, const KeyEvent *event)
 {
+    if (tool->edit == EDIT_NAME)
+    {
+        name_event(tool, event);
+        return;
+    }
     if (event->kind == KEY_EVENT_TEXT)
     {
         if (is_octal_digit(event->codepoint))
@@ -1376,6 +1624,69 @@ void opcom_tool_saved(OpcomTool *tool, bool ok)
                    ok ? "saved" : "could not be saved");
 }
 
+/* The Files page (spec "The pages": Up/Down field, Left/Right change, Return do, Del cancel).
+   Returns false for a key the caller takes (Esc, Left back to the list). */
+static bool files_event(OpcomTool *tool, const KeyEvent *event)
+{
+    if (tool->job != JOB_NONE)
+    {
+        if ((event->kind == KEY_EVENT_KEY) && (event->host == RT_HOST_DELETE))
+        {
+            tool->job_cancel = true;
+        }
+        return true; /* while a transfer runs only Del and F12 */
+    }
+    if (event->kind == KEY_EVENT_TEXT)
+    {
+        if (is_octal_digit(event->codepoint) &&
+            ((tool->file_sel == FILE_SAVE_FROM) || (tool->file_sel == FILE_SAVE_TO)))
+        {
+            edit_start(tool, EDIT_VALUE, event->codepoint);
+        }
+        return true;
+    }
+    switch (event->host)
+    {
+    case RT_HOST_UP:
+    case RT_HOST_DOWN:
+        tool->file_sel =
+            clamp(tool->file_sel + ((event->host == RT_HOST_UP) ? -1 : 1), 0, FILE_FIELDS - 1);
+        return true;
+    case RT_HOST_LEFT:
+    case RT_HOST_RIGHT:
+        if (tool->file_sel != FILE_HOW)
+        {
+            return event->host == RT_HOST_RIGHT; /* Left: back to the list */
+        }
+        tool->fast = !tool->fast;
+        return true;
+    case RT_HOST_RETURN:
+        if (tool->file_sel == FILE_PICK)
+        {
+            tool->want = OPCOM_TOOL_PICK;
+        }
+        else if (tool->file_sel == FILE_LOAD)
+        {
+            load_start(tool);
+        }
+        else if (tool->file_sel == FILE_SAVE_AS)
+        {
+            tool->edit = EDIT_NAME;
+        }
+        else if (tool->file_sel == FILE_SAVE)
+        {
+            save_start(tool);
+        }
+        else
+        {
+            /* Return does nothing on the other fields */
+        }
+        return true;
+    default:
+        return false;
+    }
+}
+
 /* The list of pages has the keys (layout C of the design): Up and Down choose a page, Right
    (or Return) goes into it, if the state allows it. */
 static void list_key(OpcomTool *tool, const KeyEvent *event)
@@ -1447,6 +1758,13 @@ OpcomToolAction opcom_tool_event(OpcomTool *tool, const KeyEvent *event)
     if (tool->in_page && (tool->page == OPCOM_TOOL_CONSOLE) && console_event(tool, event))
     {
         return OPCOM_TOOL_STAY;
+    }
+    if (tool->in_page && (tool->page == OPCOM_TOOL_FILES) && files_event(tool, event))
+    {
+        const OpcomToolAction want = tool->want;
+
+        tool->want = OPCOM_TOOL_STAY;
+        return want;
     }
     if (tool->in_page && (tool->page == OPCOM_TOOL_LOG) && log_event(tool, event))
     {
@@ -1696,6 +2014,11 @@ static void edit_line(const OpcomTool *tool, char *line)
         (void)snprintf(line, LINE_MAX, " From %s_", tool->edit_text);
         return;
     }
+    if (tool->edit == EDIT_NAME)
+    {
+        (void)snprintf(line, LINE_MAX, " Save as %s_", tool->save_as);
+        return;
+    }
     switch (tool->page)
     {
     case OPCOM_TOOL_REGISTERS:
@@ -1834,6 +2157,95 @@ static int boot_page(const OpcomTool *tool, char lines[][LINE_MAX])
     return 12;
 }
 
+/* "████░░░░  29 %" for done of total. */
+static void progress_bar(int done, int total, char *line)
+{
+    const int cells = 30;
+    const int full = (total > 0) ? ((done * cells) / total) : 0;
+
+    (void)snprintf(line, LINE_MAX, " ");
+    for (int i = 0; i < cells; i++)
+    {
+        add(line, LINE_MAX, (i < full) ? "\xe2\x96\x88" : "\xe2\x96\x91");
+    }
+    {
+        char part[16];
+
+        (void)snprintf(part, sizeof part, "  %3d %%", (total > 0) ? ((done * 100) / total) : 0);
+        add(line, LINE_MAX, part);
+    }
+}
+
+/* "130 of 412 words   at 000202   4:10 left": the time left from the rate so far. */
+static void progress_text(const OpcomTool *tool, uint16_t address, char *line)
+{
+    const uint64_t spent = tool->now_ms - tool->job_start_ms;
+    const int done = tool->job_done;
+    const uint64_t left_ms =
+        (done > 0) ? ((spent * (uint64_t)(tool->job_total - done)) / (uint64_t)done) : 0u;
+    const unsigned seconds = (unsigned)(left_ms / 1000u);
+
+    (void)snprintf(line, LINE_MAX, " %d of %d words   at %06o   %u:%02u left", done,
+                   tool->job_total, (unsigned)address, seconds / 60u, seconds % 60u);
+}
+
+static void file_lines(const OpcomTool *tool, char lines[][LINE_MAX])
+{
+    const OpcomFile *const f = &tool->file;
+
+    (void)snprintf(lines[0], LINE_MAX, "%sFile    : %s   [ choose file ]",
+                   (tool->file_sel == FILE_PICK) ? MARK : " ",
+                   (tool->file_name[0] != '\0') ? tool->file_name : "-");
+    if (!tool->file_ok)
+    {
+        (void)snprintf(lines[1], LINE_MAX, " Format  : -");
+        (void)snprintf(lines[2], LINE_MAX, " Checksum: -");
+        return;
+    }
+    (void)snprintf(lines[1], LINE_MAX, " Format  : %s   %u words   load %06o   entry %06o",
+                   opcom_file_format_name(f->format), (unsigned)f->count, (unsigned)f->load,
+                   (unsigned)f->entry);
+    if (!f->has_checksum)
+    {
+        (void)snprintf(lines[2], LINE_MAX, " Checksum: -");
+    }
+    else if (f->checksum == f->sum)
+    {
+        (void)snprintf(lines[2], LINE_MAX, " Checksum: ok");
+    }
+    else
+    {
+        (void)snprintf(lines[2], LINE_MAX, " Checksum: wrong (file %06o, words %06o)",
+                       (unsigned)f->checksum, (unsigned)f->sum);
+    }
+}
+
+static int files_page(const OpcomTool *tool, char lines[][LINE_MAX])
+{
+    file_lines(tool, lines);
+    (void)snprintf(lines[4], LINE_MAX, "%sHow     : \xe2\x97\x80 %s \xe2\x96\xb6",
+                   (tool->file_sel == FILE_HOW) ? MARK : " ",
+                   tool->fast ? "fast (speed loader)" : "slow (OPCOM)");
+    (void)snprintf(lines[6], LINE_MAX, "%s[ load ]", (tool->file_sel == FILE_LOAD) ? MARK : " ");
+    (void)snprintf(lines[8], LINE_MAX, "%sSave from: %06o",
+                   (tool->file_sel == FILE_SAVE_FROM) ? MARK : " ", (unsigned)tool->save_from);
+    (void)snprintf(lines[9], LINE_MAX, "%sSave to  : %06o",
+                   (tool->file_sel == FILE_SAVE_TO) ? MARK : " ", (unsigned)tool->save_to);
+    (void)snprintf(lines[10], LINE_MAX, "%sSave as  : %s",
+                   (tool->file_sel == FILE_SAVE_AS) ? MARK : " ", tool->save_as);
+    (void)snprintf(lines[11], LINE_MAX, "%s[ save ]", (tool->file_sel == FILE_SAVE) ? MARK : " ");
+    if (tool->job != JOB_NONE)
+    {
+        const bool save = tool->job == JOB_SAVE;
+        const uint16_t base = save ? tool->save_from : tool->file.load;
+
+        (void)snprintf(lines[13], LINE_MAX, " %s", save ? "Save" : "Slow load");
+        progress_bar(tool->job_done, tool->job_total, lines[14]);
+        progress_text(tool, (uint16_t)(base + (unsigned)tool->job_done), lines[15]);
+    }
+    return 16;
+}
+
 static int console_page(const OpcomTool *tool, char lines[][LINE_MAX], int body)
 {
     const int shown = body - 1; /* the typed line is the last */
@@ -1881,6 +2293,8 @@ static int page_lines(const OpcomTool *tool, char lines[][LINE_MAX], int body)
         return boot_page(tool, lines);
     case OPCOM_TOOL_CONSOLE:
         return console_page(tool, lines, body);
+    case OPCOM_TOOL_FILES:
+        return files_page(tool, lines);
     case OPCOM_TOOL_LOG:
         return log_page(tool, lines, body);
     default:
@@ -1922,7 +2336,11 @@ static const char *const k_bar_iox[][2] = {{"Up/Dn", "field"}, {"0-7 Ret", "set"
                                            {"W", "write"},     {"Left", "list"},   {"F12", "exit"}};
 static const char *const k_bar_boot[][2] = {
     {"Lt/Rt", "device"}, {"Up/Dn", "button"}, {"Return", "do"}, {"Esc", "list"}, {"F12", "exit"}};
-static const char *const k_bar_other[][2] = {{"Left", "list"}, {"F12", "exit"}};
+static const char *const k_bar_files[][2] = {{"Up/Dn", "field"}, {"Lt/Rt", "change"},
+                                             {"Return", "do"},   {"0-7 Ret", "set"},
+                                             {"Esc", "list"},    {"F12", "exit"}};
+static const char *const k_bar_job[][2] = {{"Del", "cancel"}, {"F12", "exit"}};
+static const char *const k_bar_name[][2] = {{"type", "name"}, {"Return", "done"}, {"F12", "exit"}};
 static const char *const k_bar_console[][2] = {
     {"type", "line"}, {"Up/Dn", "earlier"}, {"Return", "send"}, {"Esc", "back"}, {"F12", "exit"}};
 static const char *const k_bar_log[][2] = {{"H", "hex"},   {"A", "scroll"},   {"Del", "clear"},
@@ -1939,7 +2357,7 @@ static KeyBar page_bar(const OpcomTool *tool)
         [OPCOM_TOOL_CODE] = KEY_BAR(k_bar_code),
         [OPCOM_TOOL_IOX] = KEY_BAR(k_bar_iox),
         [OPCOM_TOOL_BOOT] = KEY_BAR(k_bar_boot),
-        [OPCOM_TOOL_FILES] = KEY_BAR(k_bar_other),
+        [OPCOM_TOOL_FILES] = KEY_BAR(k_bar_files),
         [OPCOM_TOOL_CONSOLE] = KEY_BAR(k_bar_console),
         [OPCOM_TOOL_LOG] = KEY_BAR(k_bar_log)};
     static const KeyBar k_list = KEY_BAR(k_bar_list);
@@ -1950,9 +2368,20 @@ static KeyBar page_bar(const OpcomTool *tool)
     {
         return k_ask;
     }
+    static const KeyBar k_job = KEY_BAR(k_bar_job);
+    static const KeyBar k_name = KEY_BAR(k_bar_name);
+
     if (!tool->in_page)
     {
         return k_list;
+    }
+    if (tool->job != JOB_NONE)
+    {
+        return k_job;
+    }
+    if (tool->edit == EDIT_NAME)
+    {
+        return k_name;
     }
     return (tool->edit != EDIT_NONE) ? k_edit : k_pages[tool->page];
 }

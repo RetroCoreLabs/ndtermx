@@ -45,6 +45,22 @@ void app_host_line_name(const char *host, char *out, size_t cap);
 void app_host_clock(const App *app, char *out, size_t cap);
 
 /**
+ * @brief Fill the menu's file list (menu.file_names and the rest) for the Files page: on a PC
+ *        the files and folders of a folder (at first the one the program was started in); the
+ *        RP2350pc lists its drive itself when the page opens (ports/rp2350pc/main.c).
+ * @param app The program.
+ */
+void app_host_file_list(App *app);
+
+/**
+ * @brief Do what the Files page asked for (menu.key, a MenuFile, on file menu.slot). On a PC:
+ *        go into a folder or up, and read a file picked for the OPCOM tool (app_opcom_file);
+ *        on the RP2350pc main.c does every action (app.file_wanted).
+ * @param app The program.
+ */
+void app_host_file_action(App *app);
+
+/**
  * @brief Write a file for the OPCOM tool (a log, memory as BPUN): a new file, or one of that
  *        name made again. On a PC in the folder of the file list (the folder the program was
  *        started in); on the RP2350pc in the top folder of the drive in use.

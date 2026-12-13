@@ -309,7 +309,7 @@ static void menu_action(App *app, MenuAction action)
         app->format_sd = true; /* the board does it (ports/rp2350pc/main.c) */
         break;
     case MENU_FILE:
-        app->file_wanted = true; /* the board does it (ports/rp2350pc/main.c, Files page) */
+        app_host_file_action(app); /* the board's main.c, or the PC's folder (app_host_pc.c) */
         break;
     case MENU_SET_VIDEO:
         app->video_pick = app->menu.slot + 1; /* the board saves it and restarts (main.c) */
@@ -701,12 +701,33 @@ static void opcom_tool_close(App *app)
     app->menu_changed = true;
 }
 
+void app_opcom_file(App *app, const char *name, long length)
+{
+    if (app == NULL)
+    {
+        return;
+    }
+    opcom_tool_file(&app->opcom_tool, name, length);
+    app->menu.file_pick = false;
+    app->menu.page = MENU_PAGE_OPCOM;
+    app->menu_changed = true;
+}
+
 /* What the OPCOM tool asked for after a key or a tick. */
 static void opcom_tool_act(App *app, OpcomToolAction action)
 {
     if (action == OPCOM_TOOL_LEAVE)
     {
         opcom_tool_close(app);
+    }
+    else if (action == OPCOM_TOOL_PICK)
+    {
+        /* the Files page of the menu, in pick mode, over the tool (spec "Files and loading") */
+        app->menu.file_pick = true;
+        app->menu.page = MENU_PAGE_FILES;
+        app->menu.selected = 0;
+        app_host_file_list(app);
+        app->menu_changed = true;
     }
     else if (action == OPCOM_TOOL_SAVE)
     {
@@ -756,7 +777,7 @@ bool app_event(App *app, const KeyEvent *event)
         app->kermit_cancel_wanted = true;
         return true;
     }
-    if (app->menu.open && app->opcom_tool.open)
+    if (app->menu.open && app->opcom_tool.open && (app->menu.page == MENU_PAGE_OPCOM))
     {
         /* the tool takes every key but Ctrl+F12; Text for keys it took is left out, as for
            the menu */
@@ -915,7 +936,7 @@ void app_tick(App *app, uint64_t now_ms)
             char clock[OPCOM_TOOL_CLOCK_MAX];
 
             app_host_clock(app, clock, sizeof clock);
-            opcom_tool_act(app, opcom_tool_tick(&app->opcom_tool, clock));
+            opcom_tool_act(app, opcom_tool_tick(&app->opcom_tool, now_ms, clock));
         }
     }
     keep_push_loads(app);

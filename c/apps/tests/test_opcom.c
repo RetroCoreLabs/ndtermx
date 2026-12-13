@@ -13,6 +13,7 @@
 #include <string.h>
 
 #include "opcom.h"
+#include "opcom_file.h"
 #include "opcom_tool.h"
 #include "retroterm/rt_keys.h"
 
@@ -510,6 +511,87 @@ static void test_bad_commands(void)
     CHECK_STR(s_sent, "");
 }
 
+/* ---- files (opcom_file.h), with RetroTerm's test vectors ---------------------------------- */
+
+static union
+{
+    uint8_t bytes[256];
+    uint16_t words[128];
+} s_buf;
+
+static size_t buf_fill(const uint8_t *bytes, size_t length)
+{
+    memcpy(s_buf.bytes, bytes, length);
+    return length;
+}
+
+/* BpunFileParserTests.cs Parse_SimpleBpun_ParsesCorrectly and Parse_ChecksumMismatch. */
+static void test_bpun_parse(void)
+{
+    static const uint8_t k_simple[] = {'0',  '/',  '1',  '0',  '0',  '!',  0x00, 0x00, 0x00,
+                                       0x02, 0x12, 0x34, 0x56, 0x78, 0x68, 0xAC, 0x00, 0x00};
+    static const uint8_t k_wrong[] = {'0',  '/',  '!',  0x01, 0x00, 0x00, 0x01,
+                                      0xAA, 0xAA, 0x00, 0x00, 0x00, 0x00};
+    OpcomFile f;
+
+    CHECK_INT(opcom_file_parse(s_buf.bytes, buf_fill(k_simple, sizeof k_simple), &f), 0);
+    CHECK_INT(f.format, OPCOM_FILE_BPUN);
+    CHECK_INT(f.load, 0);
+    CHECK_INT(f.count, 2);
+    CHECK_INT(f.words[0], 0x1234);
+    CHECK_INT(f.words[1], 0x5678);
+    CHECK(f.has_checksum && (f.checksum == f.sum));
+    CHECK_INT(f.entry, 0100); /* BootAddress: the load address of the preamble */
+    CHECK_INT(opcom_file_parse(s_buf.bytes, buf_fill(k_wrong, sizeof k_wrong), &f), 0);
+    CHECK(f.checksum != f.sum);
+    CHECK_INT(f.words[0], 0xAAAA);
+    CHECK_INT(f.load, 0x0100);
+    CHECK_INT(opcom_file_parse(s_buf.bytes, buf_fill(k_simple, 1u), &f), -1); /* too short */
+}
+
+/* Aout16FileParserTests.cs Parse_SimpleAout, Parse_WithEntryPoint, Parse_BadMagic. */
+static void test_aout_parse(void)
+{
+    static const uint8_t k_simple[] = {0x07, 0x01, 0x02, 0x00, 0x01, 0x00, 0x00, 0x00,
+                                       0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                                       0x34, 0x12, 0x78, 0x56, 0xCD, 0xAB};
+    static const uint8_t k_entry[] = {0x07, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                                      0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF};
+    static const uint8_t k_bad[] = {0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF};
+    OpcomFile f;
+
+    CHECK_INT(opcom_file_parse(s_buf.bytes, buf_fill(k_simple, sizeof k_simple), &f), 0);
+    CHECK_INT(f.format, OPCOM_FILE_AOUT16);
+    CHECK_INT(f.count, 3);
+    CHECK_INT(f.words[0], 0x1234);
+    CHECK_INT(f.words[1], 0x5678);
+    CHECK_INT(f.words[2], 0xABCD);
+    CHECK_INT(f.load, 0);
+    CHECK_INT(opcom_file_parse(s_buf.bytes, buf_fill(k_entry, sizeof k_entry), &f), 0);
+    CHECK_INT(f.load, 0x1000);
+    CHECK_INT(f.entry, 0x1000);
+    CHECK_INT(opcom_file_parse(s_buf.bytes, buf_fill(k_bad, sizeof k_bad), &f), -1);
+}
+
+/* A BPUN written by opcom_file_bpun_head/put_word/tail reads back the same. */
+static void test_bpun_write(void)
+{
+    size_t at = opcom_file_bpun_head(s_buf.bytes, sizeof s_buf.bytes, 0170000u, 2u, 0170002u);
+    OpcomFile f;
+
+    CHECK(at > 0u);
+    at = opcom_file_put_word(s_buf.bytes, sizeof s_buf.bytes, at, 0134000u);
+    at = opcom_file_put_word(s_buf.bytes, sizeof s_buf.bytes, at, 04000u);
+    at = opcom_file_bpun_tail(s_buf.bytes, sizeof s_buf.bytes, at, 0140000u);
+    CHECK_INT(opcom_file_parse(s_buf.bytes, at, &f), 0);
+    CHECK_INT(f.load, 0170000);
+    CHECK_INT(f.entry, 0170002);
+    CHECK_INT(f.count, 2);
+    CHECK_INT(f.words[1], 04000);
+    CHECK(f.checksum == f.sum);
+}
+
 /* ---- the OPCOM tool (opcom_tool.h): the rules of c/docs/opcom-tool.md --------------------- */
 
 static OpcomTool s_tool;
@@ -519,7 +601,7 @@ static void tool_reset(void)
     fake_reset();
     memset(&s_tool, 0, sizeof s_tool);
     opcom_tool_open(&s_tool, &s_op);
-    (void)opcom_tool_tick(&s_tool, "12:41:05");
+    (void)opcom_tool_tick(&s_tool, s_now, "12:41:05");
 }
 
 static OpcomToolAction tool_text(const char *text)
@@ -614,10 +696,10 @@ static void test_tool_run_closes(void)
     CHECK(s_tool.leaving);
     CHECK(!s_tool.regs_known[0][2]);
     CHECK_INT(s_tool.read[OPCOM_TOOL_REGISTERS], OPCOM_TOOL_NOT_READ_SINCE_START);
-    CHECK_INT(opcom_tool_tick(&s_tool, "12:41:06"), OPCOM_TOOL_STAY); /* not all out yet */
+    CHECK_INT(opcom_tool_tick(&s_tool, s_now, "12:41:06"), OPCOM_TOOL_STAY); /* not all out yet */
     pump();
     CHECK_STR(s_sent, "170000!");
-    CHECK_INT(opcom_tool_tick(&s_tool, "12:41:06"), OPCOM_TOOL_LEAVE);
+    CHECK_INT(opcom_tool_tick(&s_tool, s_now, "12:41:06"), OPCOM_TOOL_LEAVE);
     CHECK(!s_tool.open);
 }
 
@@ -654,7 +736,7 @@ static void test_tool_esc_stays(void)
     CHECK(!s_tool.leaving);
     CHECK(s_tool.open);
     CHECK(!s_tool.regs_known[0][2]);
-    CHECK_INT(opcom_tool_tick(&s_tool, "12:41:06"), OPCOM_TOOL_STAY);
+    CHECK_INT(opcom_tool_tick(&s_tool, s_now, "12:41:06"), OPCOM_TOOL_STAY);
     (void)tool_key(RT_HOST_LEFT);
     CHECK(!s_tool.in_page);
     (void)tool_key(RT_HOST_DOWN);
@@ -706,7 +788,7 @@ static void test_tool_boot(void)
     reply("MACL\r", "\r\n##");
     pump();
     CHECK_STR(s_sent, "MACL\r1560&");
-    CHECK_INT(opcom_tool_tick(&s_tool, "12:41:07"), OPCOM_TOOL_LEAVE);
+    CHECK_INT(opcom_tool_tick(&s_tool, s_now, "12:41:07"), OPCOM_TOOL_LEAVE);
 }
 
 /* Console page: a typed line goes out with CR on the echo; the answers show as lines; Up
@@ -752,6 +834,64 @@ static void test_tool_log(void)
     (void)tool_key(RT_HOST_DELETE);
     CHECK_INT(s_tool.raw_count, 0);
     CHECK_INT(s_op.log_count, 0);
+}
+
+/* Files page: Return on File asks for the pick window; a picked BPUN loads slowly, word by
+   word; a save reads memory and gives a BPUN to write. */
+static void test_tool_files(void)
+{
+    static const uint8_t k_file[] = {'1',  '0',  '/',  '!',  0x00, 0x08, 0x00, 0x02,
+                                     0x00, 0x05, 0x00, 0x06, 0x00, 0x0B, 0x00, 0x00};
+    size_t cap = 0u;
+    uint8_t *const buffer = opcom_tool_buffer(&cap);
+    OpcomFile back;
+
+    tool_reset();
+    tool_page(OPCOM_TOOL_FILES);
+    CHECK_INT(tool_key(RT_HOST_RETURN), OPCOM_TOOL_PICK);
+    memcpy(buffer, k_file, sizeof k_file);
+    opcom_tool_file(&s_tool, "TEST.BPN", (long)sizeof k_file);
+    CHECK(s_tool.file_ok);
+    CHECK_INT(s_tool.file.load, 010);
+    CHECK_INT(s_tool.file.count, 2);
+    reply("10/", "000000 ");
+    reply("5\r", CRLF_HASH "000000 ");
+    reply("11/", "000000 ");
+    reply("6\r", CRLF_HASH "000000 ");
+    (void)tool_key(RT_HOST_DOWN);
+    (void)tool_key(RT_HOST_DOWN); /* [ load ] */
+    (void)tool_key(RT_HOST_RETURN);
+    CHECK_INT(s_tool.job, 1);
+    (void)opcom_tool_tick(&s_tool, s_now, "12:41:08");
+    pump();
+    (void)opcom_tool_tick(&s_tool, s_now, "12:41:08");
+    CHECK_STR(s_sent, "10/5\r 11/6\r ");
+    CHECK_INT(s_tool.job, 0);
+    CHECK_STR(s_tool.detail, "loaded 2 words");
+    /* save 0 to 1 as M.BPN */
+    s_sent_len = 0u;
+    s_sent[0] = '\0';
+    reply("0<000001\r", CRLF_HASH "\r000000 /114631 031463 ");
+    (void)tool_key(RT_HOST_DOWN); /* from 0 */
+    (void)tool_key(RT_HOST_DOWN);
+    (void)tool_text("1");
+    (void)tool_key(RT_HOST_RETURN); /* to 1 */
+    (void)tool_key(RT_HOST_DOWN);
+    (void)tool_key(RT_HOST_RETURN); /* name */
+    (void)tool_text("M.BPN");
+    (void)tool_key(RT_HOST_RETURN);
+    CHECK_STR(s_tool.save_as, "M.BPN");
+    (void)tool_key(RT_HOST_DOWN);
+    (void)tool_key(RT_HOST_RETURN); /* [ save ] */
+    (void)opcom_tool_tick(&s_tool, s_now, "12:41:09");
+    pump();
+    wait_ms(OPCOM_SETTLE_MS);
+    CHECK_INT(opcom_tool_tick(&s_tool, s_now, "12:41:09"), OPCOM_TOOL_SAVE);
+    CHECK_STR(s_tool.save_name, "M.BPN");
+    CHECK_INT(opcom_file_parse(buffer, s_tool.save_length, &back), 0);
+    CHECK_INT(back.count, 2);
+    CHECK_INT(back.words[0], 0114631);
+    CHECK(back.checksum == back.sum);
 }
 
 /* F12 leaves at once from any page. */
@@ -811,6 +951,10 @@ int main(int argc, char **argv)
         {"tool_boot", test_tool_boot},
         {"tool_console", test_tool_console},
         {"tool_log", test_tool_log},
+        {"bpun_parse", test_bpun_parse},
+        {"aout_parse", test_aout_parse},
+        {"bpun_write", test_bpun_write},
+        {"tool_files", test_tool_files},
         {"tool_esc_stays", test_tool_esc_stays},
         {"tool_pil_and_ald", test_tool_pil_and_ald},
     };

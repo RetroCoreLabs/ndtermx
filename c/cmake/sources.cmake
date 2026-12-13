@@ -68,6 +68,7 @@ set(APP_COMMON_SOURCES
     ${RT_SOURCE_ROOT}/apps/common/kermit.c
     ${RT_SOURCE_ROOT}/apps/common/opcom.c
     ${RT_SOURCE_ROOT}/apps/common/opcom_tool.c
+    ${RT_SOURCE_ROOT}/apps/common/opcom_file.c
     ${RT_SOURCE_ROOT}/apps/common/logo_nd.c
     ${RT_SOURCE_ROOT}/apps/common/session.c
     ${RT_SOURCE_ROOT}/apps/common/settings.c

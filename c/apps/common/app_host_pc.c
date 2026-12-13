@@ -13,12 +13,134 @@
 #include <stdlib.h>
 #include <time.h>
 
+#include <dirent.h>
+#include <sys/stat.h>
+
 #include "mcp.h"
 #include "settings_file.h"
 
 /* The folder of the OPCOM tool's file list, ending with a separator; "" is the folder the
    program was started in. */
 static char s_folder[APP_PATH_MAX];
+
+#define FILES_MAX 128 /* entries of a folder listed; more are left out */
+#define FILE_NAME_MAX 64
+
+static char s_names[FILES_MAX][FILE_NAME_MAX];
+static const char *s_name_list[FILES_MAX];
+static char s_lines[FILES_MAX][FILE_NAME_MAX + 16];
+static const char *s_line_list[FILES_MAX];
+static bool s_folders[FILES_MAX];
+
+/* One entry of the list: the name, and "NAME   size" or "NAME/" as the board shows them. */
+static int add_entry(int count, const char *name, bool folder, long size)
+{
+    if ((count >= FILES_MAX) || (strlen(name) >= FILE_NAME_MAX))
+    {
+        return count;
+    }
+    (void)snprintf(s_names[count], sizeof s_names[count], "%s", name);
+    if (folder)
+    {
+        (void)snprintf(s_lines[count], sizeof s_lines[count], "%s/", name);
+    }
+    else
+    {
+        (void)snprintf(s_lines[count], sizeof s_lines[count], "%-40s %8ld", name, size);
+    }
+    s_name_list[count] = s_names[count];
+    s_line_list[count] = s_lines[count];
+    s_folders[count] = folder;
+    return count + 1;
+}
+
+void app_host_file_list(App *app)
+{
+    DIR *dir = NULL;
+    int count = 0;
+
+    if (app == NULL)
+    {
+        return;
+    }
+    dir = opendir((s_folder[0] != '\0') ? s_folder : ".");
+    count = add_entry(count, "..", true, 0);
+    if (dir != NULL)
+    {
+        const struct dirent *entry = readdir(dir);
+
+        while (entry != NULL)
+        {
+            char path[APP_PATH_MAX + 256u]; /* d_name is at most 255 bytes (NAME_MAX) */
+            struct stat info;
+            const int n = snprintf(path, sizeof path, "%s%s", s_folder, entry->d_name);
+
+            if ((n > 0) && ((size_t)n < sizeof path) && (entry->d_name[0] != '.') &&
+                (stat(path, &info) == 0))
+            {
+                count = add_entry(count, entry->d_name, S_ISDIR(info.st_mode),
+                                  (long)info.st_size);
+            }
+            entry = readdir(dir);
+        }
+        (void)closedir(dir);
+    }
+    app->menu.file_names = s_name_list;
+    app->menu.file_lines = s_line_list;
+    app->menu.file_folder = s_folders;
+    app->menu.file_count = count;
+    (void)snprintf(app->menu.file_drive, sizeof app->menu.file_drive, "Files in %.30s",
+                   (s_folder[0] != '\0') ? s_folder : "./");
+}
+
+/* Read the picked file into the tool's buffer; a file bigger than it is refused. */
+static void pick_file(App *app, const char *name)
+{
+    char path[APP_PATH_MAX + FILE_NAME_MAX];
+    size_t cap = 0u;
+    uint8_t *const buffer = opcom_tool_buffer(&cap);
+    long length = -1;
+    FILE *file = NULL;
+
+    (void)snprintf(path, sizeof path, "%s%s", s_folder, name);
+    file = fopen(path, "rb");
+    if (file != NULL)
+    {
+        const size_t got = fread(buffer, 1u, cap, file);
+        const bool more = (fgetc(file) != EOF);
+
+        length = more ? -1 : (long)got;
+        (void)fclose(file);
+    }
+    app_opcom_file(app, name, length);
+}
+
+void app_host_file_action(App *app)
+{
+    const Menu *const m = (app != NULL) ? &app->menu : NULL;
+
+    if ((m == NULL) || (m->file_names != s_name_list) || (m->slot < 0) ||
+        (m->slot >= m->file_count))
+    {
+        return;
+    }
+    if (m->key == MENU_FILE_ENTER)
+    {
+        const size_t length = strlen(s_folder);
+
+        (void)snprintf(&s_folder[length], sizeof s_folder - length, "%s/", s_names[m->slot]);
+        app->menu.selected = 0;
+        app_host_file_list(app);
+    }
+    else if (m->key == MENU_FILE_PICK)
+    {
+        pick_file(app, s_names[m->slot]);
+    }
+    else
+    {
+        /* the other Files keys are the board's (rename, delete, plot ...) */
+    }
+}
 
 /* ndterm and ndtermx keep one settings file, so a host saved in one shows in the other (Ronny,
  * 6 December 2026). Before that each had its own, named after the program. */

@@ -1944,6 +1944,34 @@ static void files_enter(const UsbStorageEntry *entry)
     s_app.menu.selected = 0;
 }
 
+/* A file picked for the OPCOM tool: read whole into the tool's buffer (opcom_tool_buffer); one
+   bigger than the buffer is refused. */
+static void files_pick(const UsbStorageEntry *entry, const char *path)
+{
+    size_t cap = 0u;
+    uint8_t *const buffer = opcom_tool_buffer(&cap);
+    long length = -1;
+
+    if (entry->size <= cap)
+    {
+        /* in parts until the end: usb_storage_read_on gives "bytes at most" (usb_storage.h) */
+        length = 0;
+        while ((size_t)length < cap)
+        {
+            const long got = usb_storage_read_on(s_files_drive, path, (uint32_t)length,
+                                                 &buffer[length], cap - (size_t)length);
+
+            if (got <= 0)
+            {
+                length = (got < 0) ? -1 : length;
+                break;
+            }
+            length += got;
+        }
+    }
+    app_opcom_file(&s_app, entry->name, length);
+}
+
 /* What the Files page asked for (menu.key, entry menu.slot). */
 static void files_act(void)
 {
@@ -2000,6 +2028,9 @@ static void files_act(void)
         return;
     case MENU_FILE_PICTURE:
         files_picture(entry);
+        return;
+    case MENU_FILE_PICK:
+        files_pick(entry, path);
         return;
     case MENU_FILE_SEND:
         stream_start(s_files_drive, path,
@@ -2879,7 +2910,9 @@ int main(void)
             s_files_listed = true;
             s_app.menu_changed = true;
         }
-        s_files_listed = s_app.menu.open && (s_app.menu.page != MENU_PAGE_MAIN);
+        /* the OPCOM tool's page counts as the first page: its pick window lists the drive */
+        s_files_listed = s_app.menu.open && (s_app.menu.page != MENU_PAGE_MAIN) &&
+                         (s_app.menu.page != MENU_PAGE_OPCOM);
         usb_storage_prefer((s_app.session.settings.storage == 1) ? USB_STORAGE_CARD
                                                                  : USB_STORAGE_STICK);
         if (s_app.kermit_receive_wanted)

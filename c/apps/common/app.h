@@ -283,6 +283,15 @@ void app_saver(App *app, bool on);
 void app_opcom(App *app, bool on);
 
 /**
+ * @brief The file picked for the OPCOM tool has been read into opcom_tool_buffer (by the board's
+ *        main.c or app_host_pc.c): the tool parses it and shows its page again.
+ * @param app    The program.
+ * @param name   The file's name.
+ * @param length Its bytes, or -1 when it could not be read or was too big.
+ */
+void app_opcom_file(App *app, const char *name, long length);
+
+/**
  * @brief Tell the app the user did something that is not a key (a mouse move or click), so the
  *        screen saver wait (setting "saverwait") starts again. Keys do this in app_event.
  * @param app The app.

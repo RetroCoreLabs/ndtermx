@@ -128,7 +128,8 @@ typedef enum
     MENU_FILE_ENTER,     /**< Return on a folder, or on "..": go into it, or up */
     MENU_FILE_MKDIR,     /**< F7, then a typed name in menu.line: a new folder here */
     MENU_FILE_KERMIT,    /**< F10: send it to the host by Kermit */
-    MENU_FILE_PICTURE    /**< Return on a .BMP: the picture on the screen, any key back */
+    MENU_FILE_PICTURE,   /**< Return on a .BMP: the picture on the screen, any key back */
+    MENU_FILE_PICK       /**< Return on a file in pick mode (file_pick): the OPCOM tool takes it */
 } MenuFile;
 
 /** The menu. Zero it before the first use. */
@@ -205,6 +206,8 @@ typedef struct
     char stats[MENU_STATS_MAX][MENU_STAT_LEN + 1u];
     int stat_count;
     const OpcomTool *opcom_tool; /**< drawn on MENU_PAGE_OPCOM; set by the program */
+    bool file_pick; /**< the Files page picks a file for the OPCOM tool: Return picks, only F9
+                         acts, Esc goes back to MENU_PAGE_OPCOM */
 } Menu;
 
 /**

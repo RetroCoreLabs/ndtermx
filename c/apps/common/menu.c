@@ -1959,6 +1959,11 @@ static MenuAction file_open(Menu *menu)
         menu->key = MENU_FILE_ENTER; /* the board lists the folder; the page stays */
         return MENU_FILE;
     }
+    if (menu->file_pick)
+    {
+        menu->key = MENU_FILE_PICK; /* the program reads it for the OPCOM tool */
+        return MENU_FILE;
+    }
     const char *const name = chosen_file(menu);
     const size_t length = strlen(name);
     const bool plot = (length > 4u) && (strcasecmp(&name[length - 4u], ".PLT") == 0);
@@ -1978,6 +1983,10 @@ static MenuAction file_key(Menu *menu, int f)
     if ((f == 9) || (menu->file_count > 0))
     {
         menu->slot = menu->selected;
+    }
+    if (menu->file_pick && (f != 9))
+    {
+        return MENU_NONE; /* picking a file: only F9, the next drive */
     }
     switch (f)
     {
@@ -2034,6 +2043,12 @@ static MenuAction file_key(Menu *menu, int f)
 /* Esc: one page back; from the first page the menu closes. */
 static MenuAction back(Menu *menu)
 {
+    if ((menu->page == MENU_PAGE_FILES) && menu->file_pick)
+    {
+        menu->file_pick = false;
+        go(menu, MENU_PAGE_OPCOM, 0); /* nothing picked: back to the tool */
+        return MENU_NONE;
+    }
     /* One entry per MenuPage, in its order: the item of the first page to go back to. The
        ALT pick page and the page of one host go back elsewhere, below. */
     static const int k_return_to[MENU_PAGE_QUIT + 1] = {[MENU_PAGE_MAIN] = 0,
@@ -2476,7 +2491,18 @@ size_t menu_draw(const Menu *menu, int rows, int cols, char *buf, size_t cap)
         char keys[TEXT_MAX];
         char names[TEXT_MAX];
 
-        files_footer(keys, names, sizeof keys);
+        if (menu->file_pick)
+        {
+            /* the pick window of the OPCOM tool (c/docs/opcom-tool.md, "Files and loading") */
+            static const char *const k_keys[] = {"F9", "Up/Dn", "Return", "Esc"};
+            static const char *const k_names[] = {"stick/SD", "file", "pick", "back"};
+
+            menu_key_columns(k_keys, k_names, 4u, keys, names, sizeof keys);
+        }
+        else
+        {
+            files_footer(keys, names, sizeof keys);
+        }
         box_footer(&w, row + 1, col, width, keys);
         box_footer(&w, row + 2, col, width, names);
         menu_box_edge(&w, row + 3, col, width, NULL);
