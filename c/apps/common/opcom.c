@@ -165,6 +165,15 @@ static void describe(const OpcomCommand *c, char *text, size_t cap)
     case OPCOM_BREAK:
         (void)snprintf(text, cap, "break at %06o", (unsigned)c->address);
         break;
+    case OPCOM_IOX:
+        (void)snprintf(text, cap, "IOX %o", (unsigned)c->address);
+        break;
+    case OPCOM_WRITE_OPR:
+        (void)snprintf(text, cap, "OPR");
+        break;
+    case OPCOM_BOOT:
+        (void)snprintf(text, cap, "boot %o", (unsigned)c->value);
+        break;
     case OPCOM_DUMP_MEMORY:
         (void)snprintf(text, cap, "dump %06o, %d words", (unsigned)c->address, c->count);
         break;
@@ -195,9 +204,9 @@ static void finish(Opcom *opcom, bool ok, uint16_t value, const char *error)
     char line[OPCOM_LOG_LEN + 48];
     const OpcomKind kind = opcom->current.kind;
     const bool is_write = (kind == OPCOM_WRITE_MEMORY) || (kind == OPCOM_WRITE_REG) ||
-                          (kind == OPCOM_WRITE_INTERNAL);
+                          (kind == OPCOM_WRITE_INTERNAL) || (kind == OPCOM_WRITE_OPR);
     const bool has_value = is_write || (kind == OPCOM_READ_MEMORY) || (kind == OPCOM_READ_REG) ||
-                           (kind == OPCOM_READ_INTERNAL);
+                           (kind == OPCOM_READ_INTERNAL) || (kind == OPCOM_IOX);
 
     if (!opcom->busy)
     {
@@ -281,6 +290,17 @@ static void command_text(const Opcom *opcom, const OpcomCommand *c, char *text, 
     case OPCOM_BREAK:
         octal_trimmed(c->address, a, sizeof a);
         (void)snprintf(text, cap, "%s.", a); /* cs:687-700: this runs the CPU */
+        break;
+    case OPCOM_IOX:
+        octal_trimmed(c->address, a, sizeof a);
+        (void)snprintf(text, cap, "%sIO/", a); /* cs:637-640 */
+        break;
+    case OPCOM_WRITE_OPR:
+        (void)snprintf(text, cap, "OPR/"); /* cs:642-646, the first step of an IOX write */
+        break;
+    case OPCOM_BOOT:
+        octal_trimmed(c->value, a, sizeof a);
+        (void)snprintf(text, cap, "%s&", a); /* cs:735-737 */
         break;
     case OPCOM_DUMP_MEMORY:
         /* "start<END" CR, END as six digits (cs:589) */
@@ -437,6 +457,8 @@ static void after_echo(Opcom *opcom)
     case OPCOM_WRITE_REG:
     case OPCOM_READ_INTERNAL:
     case OPCOM_WRITE_INTERNAL:
+    case OPCOM_IOX:
+    case OPCOM_WRITE_OPR:
         opcom->state = OPCOM_STATE_READING; /* a write reads the old value first, cs:905 */
         opcom->digit_count = 0u;
         break;
@@ -452,6 +474,7 @@ static void after_echo(Opcom *opcom)
         break;
     case OPCOM_START:
     case OPCOM_BREAK:
+    case OPCOM_BOOT: /* the load runs the CPU; RetroTerm waits for a prompt (cs:943) */
         /* no prompt follows a start (cs:936-940). A breakpoint runs the CPU too (cs:687-700);
            RetroTerm waits for a prompt after it (cs:943), but the tool closes at once and the
            '.' of a hit comes much later, so it is done here as a start */
@@ -546,7 +569,7 @@ static void value_read(Opcom *opcom, uint16_t value)
         opcom->internal[c->reg] = value; /* the TRA value, also before a write (cs:1085-1100) */
     }
     if ((c->kind == OPCOM_WRITE_MEMORY) || (c->kind == OPCOM_WRITE_REG) ||
-        (c->kind == OPCOM_WRITE_INTERNAL))
+        (c->kind == OPCOM_WRITE_INTERNAL) || (c->kind == OPCOM_WRITE_OPR))
     {
         /* now the new value: CR in STOP mode, DEP while running (cs:990-992) */
         octal_trimmed(c->value, v, sizeof v);

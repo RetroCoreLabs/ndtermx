@@ -54,6 +54,9 @@ typedef enum
     OPCOM_WRITE_INTERNAL, /**< reg, value: the write goes to the TRR register of that slot */
     OPCOM_DUMP_INTERNAL,  /**< IRD: all internal registers into internal[] */
     OPCOM_BREAK,          /**< address: "addr." - this RUNS the CPU until address is reached */
+    OPCOM_IOX,            /**< address = device: "devIO/" runs an IOX and reads its value */
+    OPCOM_WRITE_OPR,      /**< value into OPR ("OPR/" value CR): the data of an output IOX */
+    OPCOM_BOOT,           /**< value: "value&" loads from the device (ALD form); the CPU runs */
     OPCOM_KIND_COUNT      /**< not a command: the number of kinds */
 } OpcomKind;
 

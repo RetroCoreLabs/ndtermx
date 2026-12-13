@@ -29,6 +29,7 @@
 #define STS_ROW   1 /* rows of the Internal page (k_internal) */
 #define PVL_ROW   4
 #define ALD_ROW   10
+#define ASK_INNER 52 /* columns inside the frame of a question box */
 
 /* What a queued command is for, in OpcomCommand.tag with an argument above bit 8. */
 enum
@@ -49,8 +50,40 @@ enum
     TAG_STEP_INTERNAL, /* STS and PVL after a step; argument: row */
     TAG_DEBUG_STS,     /* STS for the Debug page: the level's registers follow */
     TAG_DEBUG_REGS,    /* the registers of that level: the words around P follow */
-    TAG_MACL           /* master clear */
+    TAG_MACL,          /* master clear */
+    TAG_IOX            /* the value an IOX showed */
 };
+
+/* What the question box asks (OpcomTool.ask). */
+enum
+{
+    ASK_NONE,
+    ASK_BOOT,     /* "Boot from ...? Yes / Cancel" (spec, Boot page) */
+    ASK_MACL_BOOT /* the same, with master clear first */
+};
+
+/* The boot devices: OpcomAldDecoder.cs BootPresets, the value typed before '&' and its name. */
+typedef struct
+{
+    uint16_t value;
+    const char *name;
+} BootPreset;
+
+static const BootPreset k_boot[] = {{0400u, "paper tape 400, BPUN, load only"},
+                                    {01560u, "floppy 1560, BPUN, load only"},
+                                    {01570u, "floppy 2 1570, BPUN, load only"},
+                                    {01600u, "HDLC 1600, BPUN, load only"},
+                                    {020500u, "winchester 500, bootstrap, load and run"},
+                                    {021540u, "SMD disk 1540, bootstrap, load and run"},
+                                    {021560u, "SCSI/floppy 1560, bootstrap, load and run"},
+                                    {0100400u, "paper tape 400, binary, load only"},
+                                    {0101560u, "SCSI/floppy 1560, binary, load only"},
+                                    {0101600u, "HDLC 1600, binary, load only"},
+                                    {0120500u, "winchester 500, mass storage, load only"},
+                                    {0121540u, "SMD disk 1540, mass storage, load only"},
+                                    {0121560u, "SCSI/floppy 1560, mass storage, load only"}};
+
+#define BOOT_PRESETS ((int)(sizeof k_boot / sizeof k_boot[0]))
 
 /* What the edit line types (OpcomTool.edit). */
 enum
@@ -87,6 +120,24 @@ static const int k_reg_order[OPCOM_REGS] = {2, 7, 6, 5, 1, 4, 0, 3};
 
 static void on_done(void *ctx, const Opcom *opcom, const OpcomCommand *command, bool ok,
                     uint16_t value);
+
+int opcom_tool_boot_presets(void)
+{
+    return BOOT_PRESETS;
+}
+
+int opcom_tool_boot_preset(int index, const char **name)
+{
+    if ((index < 0) || (index >= BOOT_PRESETS))
+    {
+        return -1;
+    }
+    if (name != NULL)
+    {
+        *name = k_boot[index].name;
+    }
+    return (int)k_boot[index].value;
+}
 
 int opcom_tool_pil(uint16_t sts)
 {
@@ -154,6 +205,7 @@ static void forget_all(OpcomTool *tool)
     memset(tool->regs_known, 0, sizeof tool->regs_known);
     memset(tool->internal_known, 0, sizeof tool->internal_known);
     memset(tool->mem_known, 0, sizeof tool->mem_known);
+    tool->iox_known = false;
     memset(tool->code_known, 0, sizeof tool->code_known);
     tool->around_known = false;
     for (int i = 0; i < OPCOM_TOOL_PAGES; i++)
@@ -406,6 +458,11 @@ static void on_done(void *ctx, const Opcom *opcom, const OpcomCommand *command, 
         forget_all(tool);
         (void)snprintf(tool->detail, sizeof tool->detail, "master clear");
         break;
+    case TAG_IOX:
+        tool->iox_read = value;
+        tool->iox_known = true;
+        stamp(tool, OPCOM_TOOL_IOX);
+        break;
     case TAG_NONE:
     default:
         break;
@@ -439,7 +496,7 @@ void opcom_tool_open(OpcomTool *tool, Opcom *opcom)
    engine has sent the command (spec: "the command is sent, the tool closes"). */
 static void start_cpu(OpcomTool *tool, OpcomKind kind, uint16_t address)
 {
-    const OpcomCommand c = {.kind = kind, .address = address};
+    const OpcomCommand c = {.kind = kind, .address = address, .value = address};
 
     if (queue(tool, c, TAG_NONE, 0) == 0)
     {
@@ -599,6 +656,17 @@ static void edit_take(OpcomTool *tool)
                        TAG_MEM_ONE);
         }
         break;
+    case OPCOM_TOOL_IOX:
+        if (tool->iox_sel == 0)
+        {
+            tool->iox_device = value;
+            tool->iox_known = false;
+        }
+        else
+        {
+            tool->iox_write = value;
+        }
+        break;
     case OPCOM_TOOL_CODE:
         if (address)
         {
@@ -748,8 +816,75 @@ static bool can_edit(const OpcomTool *tool)
         return true;
     case OPCOM_TOOL_INTERNAL:
         return k_internal[tool->internal_sel].write_slot >= 0;
+    case OPCOM_TOOL_IOX:
+        return true;
     default:
         return false;
+    }
+}
+
+/* R reads the device with an IOX; W puts the word in OPR and runs the IOX, which takes its
+   data from OPR (measured on an ND-120/CX, OpcomProtocol.cs:994-1005). The device address is
+   used as typed: that an output needs the odd address is RetroTerm's note (cs:1001), not
+   checked here. */
+static void iox_letter(OpcomTool *tool, uint32_t c)
+{
+    const OpcomCommand iox = {.kind = OPCOM_IOX, .address = tool->iox_device};
+    const OpcomCommand opr = {.kind = OPCOM_WRITE_OPR, .value = tool->iox_write};
+
+    if (c == (uint32_t)'r')
+    {
+        (void)queue(tool, iox, TAG_IOX, 0);
+    }
+    else if ((c == (uint32_t)'w') && (queue(tool, opr, TAG_NONE, 0) == 0))
+    {
+        (void)queue(tool, iox, TAG_IOX, 0);
+    }
+    else
+    {
+        /* no other letter on the IOX page */
+    }
+}
+
+/* Yes in the question box of the Boot page: the load is sent and the tool closes (spec). */
+static void boot_now(OpcomTool *tool, bool macl_first)
+{
+    if (macl_first && (queue_kind(tool, OPCOM_MACL, TAG_NONE, 0) != 0))
+    {
+        return;
+    }
+    start_cpu(tool, OPCOM_BOOT, k_boot[tool->boot_preset].value);
+}
+
+/* The keys of the question box: Left and Right pick Yes or Cancel, Return does it, Esc is
+   Cancel. */
+static void ask_event(OpcomTool *tool, const KeyEvent *event)
+{
+    if (event->kind != KEY_EVENT_KEY)
+    {
+        return;
+    }
+    if ((event->host == RT_HOST_LEFT) || (event->host == RT_HOST_RIGHT))
+    {
+        tool->ask_yes = !tool->ask_yes;
+    }
+    else if (event->host == RT_HOST_ESCAPE)
+    {
+        tool->ask = ASK_NONE;
+    }
+    else if (event->host == RT_HOST_RETURN)
+    {
+        const int asked = tool->ask;
+
+        tool->ask = ASK_NONE;
+        if (tool->ask_yes && ((asked == ASK_BOOT) || (asked == ASK_MACL_BOOT)))
+        {
+            boot_now(tool, asked == ASK_MACL_BOOT);
+        }
+    }
+    else
+    {
+        /* other keys do nothing in the box */
     }
 }
 
@@ -781,6 +916,10 @@ static void text_event(OpcomTool *tool, uint32_t codepoint)
     else if (tool->page == OPCOM_TOOL_DEBUG)
     {
         debug_letter(tool, c);
+    }
+    else if (tool->page == OPCOM_TOOL_IOX)
+    {
+        iox_letter(tool, c);
     }
     else
     {
@@ -861,6 +1000,13 @@ static void move_key(OpcomTool *tool, int host)
             }
         }
         break;
+    case OPCOM_TOOL_IOX:
+        tool->iox_sel = clamp(tool->iox_sel + dy, 0, 1);
+        break;
+    case OPCOM_TOOL_BOOT:
+        tool->boot_preset = (tool->boot_preset + dx + BOOT_PRESETS) % BOOT_PRESETS;
+        tool->boot_button = clamp(tool->boot_button + dy, 0, 1);
+        break;
     case OPCOM_TOOL_CODE:
         if (dp != 0)
         {
@@ -926,6 +1072,8 @@ static bool at_left_edge(const OpcomTool *tool)
         return (tool->internal_sel % 4) == 0;
     case OPCOM_TOOL_MEMORY:
         return (tool->mem_sel % OPCOM_TOOL_MEM_COLS) == 0;
+    case OPCOM_TOOL_BOOT:
+        return false; /* Left picks the device; Esc goes back to the list */
     default:
         return true;
     }
@@ -952,6 +1100,11 @@ OpcomToolAction opcom_tool_event(OpcomTool *tool, const KeyEvent *event)
         edit_event(tool, event);
         return OPCOM_TOOL_STAY;
     }
+    if (tool->ask != ASK_NONE)
+    {
+        ask_event(tool, event);
+        return OPCOM_TOOL_STAY;
+    }
     if (!tool->in_page)
     {
         list_key(tool, event);
@@ -971,7 +1124,12 @@ OpcomToolAction opcom_tool_event(OpcomTool *tool, const KeyEvent *event)
         }
         return OPCOM_TOOL_STAY;
     }
-    if (event->host == RT_HOST_RETURN)
+    if ((event->host == RT_HOST_RETURN) && (tool->page == OPCOM_TOOL_BOOT))
+    {
+        tool->ask = (tool->boot_button == 0) ? ASK_BOOT : ASK_MACL_BOOT;
+        tool->ask_yes = false; /* Cancel first: a stray Return does not boot */
+    }
+    else if (event->host == RT_HOST_RETURN)
     {
         read_one(tool);
     }
@@ -1250,6 +1408,101 @@ static void edit_line(const OpcomTool *tool, char *line)
     (void)snprintf(line, LINE_MAX, " Edit %s   old %s   new %s_", what, old, tool->edit_text);
 }
 
+static int iox_page(const OpcomTool *tool, char lines[][LINE_MAX])
+{
+    char v[8];
+
+    (void)snprintf(lines[0], LINE_MAX, "%sDevice  : %06o", (tool->iox_sel == 0) ? MARK : " ",
+                   (unsigned)tool->iox_device);
+    lines[1][0] = '\0';
+    value_text(tool->iox_known, tool->iox_read, v, sizeof v);
+    (void)snprintf(lines[2], LINE_MAX, " Read    : %s", v);
+    (void)snprintf(lines[3], LINE_MAX, "%sWrite   : %06o", (tool->iox_sel == 1) ? MARK : " ",
+                   (unsigned)tool->iox_write);
+    return 4;
+}
+
+/* A box of text and buttons drawn over the page lines from row: one or two lines of text,
+   then the buttons, the chosen one marked. */
+static void box_over(char lines[][LINE_MAX], int row, const char *text, const char *const *buttons,
+                     int count, int chosen)
+{
+    char inside[LINE_MAX];
+
+    (void)snprintf(lines[row], LINE_MAX, "        \xe2\x94\x8c");
+    for (int i = 0; i < ASK_INNER; i++)
+    {
+        add(lines[row], LINE_MAX, "\xe2\x94\x80");
+    }
+    add(lines[row], LINE_MAX, "\xe2\x94\x90");
+    (void)snprintf(lines[row + 1], LINE_MAX, "        \xe2\x94\x82  %-*.*s\xe2\x94\x82",
+                   ASK_INNER - 2, ASK_INNER - 2, text);
+    inside[0] = '\0';
+    for (int i = 0; i < count; i++)
+    {
+        char part[32];
+
+        (void)snprintf(part, sizeof part, "  %s[ %s ]", (i == chosen) ? MARK : " ", buttons[i]);
+        add(inside, sizeof inside, part);
+    }
+    (void)snprintf(lines[row + 2], LINE_MAX, "        \xe2\x94\x82");
+    add(lines[row + 2], LINE_MAX, inside);
+    {
+        /* fill to the frame: each mark is one character of three bytes */
+        const int used = (int)strlen(inside) - ((chosen >= 0) ? 2 : 0);
+
+        for (int i = used; i < ASK_INNER; i++)
+        {
+            add(lines[row + 2], LINE_MAX, " ");
+        }
+    }
+    add(lines[row + 2], LINE_MAX, "\xe2\x94\x82");
+    (void)snprintf(lines[row + 3], LINE_MAX, "        \xe2\x94\x94");
+    for (int i = 0; i < ASK_INNER; i++)
+    {
+        add(lines[row + 3], LINE_MAX, "\xe2\x94\x80");
+    }
+    add(lines[row + 3], LINE_MAX, "\xe2\x94\x98");
+}
+
+static int boot_page(const OpcomTool *tool, char lines[][LINE_MAX])
+{
+    if (tool->internal_known[ALD_ROW])
+    {
+        char ald[64];
+
+        opcom_tool_ald_text(tool->internal[ALD_ROW], ald, sizeof ald);
+        (void)snprintf(lines[0], LINE_MAX, " ALD now  : %06o = %s",
+                       (unsigned)tool->internal[ALD_ROW], ald);
+    }
+    else
+    {
+        (void)snprintf(lines[0], LINE_MAX, " ALD now  : " DASHES);
+    }
+    lines[1][0] = '\0';
+    (void)snprintf(lines[2], LINE_MAX, " Boot from: \xe2\x97\x80 %s \xe2\x96\xb6",
+                   k_boot[tool->boot_preset].name);
+    lines[3][0] = '\0';
+    (void)snprintf(lines[4], LINE_MAX, "%s[ boot ]", (tool->boot_button == 0) ? MARK : " ");
+    lines[5][0] = '\0';
+    (void)snprintf(lines[6], LINE_MAX, "%s[ master clear + boot ]",
+                   (tool->boot_button == 1) ? MARK : " ");
+    if (tool->ask != ASK_NONE)
+    {
+        static const char *const k_yes_cancel[] = {"Yes", "Cancel"};
+        char question[64];
+
+        const char *const name = k_boot[tool->boot_preset].name;
+        const char *const comma = strchr(name, ',');
+        const int length = (comma != NULL) ? (int)(comma - name) : (int)strlen(name);
+
+        /* the device only: the whole name does not fit in the box */
+        (void)snprintf(question, sizeof question, "Boot from %.*s?", length, name);
+        box_over(lines, 8, question, k_yes_cancel, 2, tool->ask_yes ? 0 : 1);
+    }
+    return 12;
+}
+
 static int page_lines(const OpcomTool *tool, char lines[][LINE_MAX])
 {
     switch (tool->page)
@@ -1264,81 +1517,90 @@ static int page_lines(const OpcomTool *tool, char lines[][LINE_MAX])
         return memory_page(tool, lines);
     case OPCOM_TOOL_CODE:
         return code_page(tool, lines);
+    case OPCOM_TOOL_IOX:
+        return iox_page(tool, lines);
+    case OPCOM_TOOL_BOOT:
+        return boot_page(tool, lines);
     default:
         return 0; /* IOX, Boot, Files, Console, Log: not built yet */
     }
 }
 
-/* The keys of the bar for the page (spec "The pages", the design all3.py K). */
-static size_t bar_keys(const OpcomTool *tool, const char **keys, const char **names)
+/* The keys of the bar (spec "The pages", the design all3.py K): key on the first line, its
+   word under it. */
+typedef struct
 {
-    static const char *const k_edit[][2] = {
-        {"0-7", "digit"}, {"Return", "write"}, {"Esc", "cancel"}, {"F12", "exit"}};
-    static const char *const k_debug[][2] = {
-        {"Z", "step"},        {"B", "break"},     {"R", "run from"}, {"M", "macl"},  {"E", "esc"},
-        {"Space", "refresh"}, {"Up/Dn", "field"}, {"Left", "list"},  {"F12", "exit"}};
-    static const char *const k_regs[][2] = {
-        {"Space", "refresh"}, {"arrows", "pick"}, {"Return", "read one"}, {"0-7 Ret", "set"},
-        {"+ -", "level"},     {"Left", "list"},   {"F12", "exit"}};
-    static const char *const k_internal_keys[][2] = {{"Space", "refresh"},   {"arrows", "pick"},
-                                                     {"Return", "read one"}, {"0-7 Ret", "set"},
-                                                     {"Left", "list"},       {"F12", "exit"}};
-    static const char *const k_memory[][2] = {
-        {"Space", "refresh"}, {"arrows", "move"}, {"PgUp/Dn", "page"}, {"F", "address"},
-        {"0-7 Ret", "set"},   {"Left", "list"},   {"F12", "exit"}};
-    static const char *const k_code[][2] = {
-        {"Space", "refresh"}, {"Up/Dn", "line"}, {"PgUp/Dn", "page"}, {"F", "address"},
-        {"0-7 Ret", "set"},   {"Left", "list"},  {"F12", "exit"}};
-    static const char *const k_other[][2] = {{"Left", "list"}, {"F12", "exit"}};
-    static const char *const k_list[][2] = {{"Up/Dn", "page"}, {"Right", "open"}, {"F12", "exit"}};
-    const char *const(*table)[2] = k_other;
-    size_t count = sizeof k_other / sizeof k_other[0];
+    const char *const (*keys)[2];
+    size_t count;
+} KeyBar;
 
+#define KEY_BAR(table) {table, sizeof table / sizeof table[0]}
+
+static const char *const k_bar_list[][2] = {{"Up/Dn", "page"}, {"Right", "open"}, {"F12", "exit"}};
+static const char *const k_bar_edit[][2] = {
+    {"0-7", "digit"}, {"Return", "write"}, {"Esc", "cancel"}, {"F12", "exit"}};
+static const char *const k_bar_ask[][2] = {
+    {"Lt/Rt", "pick"}, {"Return", "do"}, {"Esc", "cancel"}, {"F12", "exit"}};
+static const char *const k_bar_debug[][2] = {
+    {"Z", "step"},        {"B", "break"},     {"R", "run from"}, {"M", "macl"},  {"E", "esc"},
+    {"Space", "refresh"}, {"Up/Dn", "field"}, {"Left", "list"},  {"F12", "exit"}};
+static const char *const k_bar_regs[][2] = {
+    {"Space", "refresh"}, {"arrows", "pick"}, {"Return", "read one"}, {"0-7 Ret", "set"},
+    {"+ -", "level"},     {"Left", "list"},   {"F12", "exit"}};
+static const char *const k_bar_internal[][2] = {{"Space", "refresh"},   {"arrows", "pick"},
+                                                {"Return", "read one"}, {"0-7 Ret", "set"},
+                                                {"Left", "list"},       {"F12", "exit"}};
+static const char *const k_bar_memory[][2] = {
+    {"Space", "refresh"}, {"arrows", "move"}, {"PgUp/Dn", "page"}, {"F", "address"},
+    {"0-7 Ret", "set"},   {"Left", "list"},   {"F12", "exit"}};
+static const char *const k_bar_code[][2] = {
+    {"Space", "refresh"}, {"Up/Dn", "line"}, {"PgUp/Dn", "page"}, {"F", "address"},
+    {"0-7 Ret", "set"},   {"Left", "list"},  {"F12", "exit"}};
+static const char *const k_bar_iox[][2] = {{"Up/Dn", "field"}, {"0-7 Ret", "set"}, {"R", "read"},
+                                           {"W", "write"},     {"Left", "list"},   {"F12", "exit"}};
+static const char *const k_bar_boot[][2] = {
+    {"Lt/Rt", "device"}, {"Up/Dn", "button"}, {"Return", "do"}, {"Esc", "list"}, {"F12", "exit"}};
+static const char *const k_bar_other[][2] = {{"Left", "list"}, {"F12", "exit"}};
+
+static KeyBar page_bar(const OpcomTool *tool)
+{
+    static const KeyBar k_pages[OPCOM_TOOL_PAGES] = {
+        [OPCOM_TOOL_DEBUG] = KEY_BAR(k_bar_debug),
+        [OPCOM_TOOL_REGISTERS] = KEY_BAR(k_bar_regs),
+        [OPCOM_TOOL_INTERNAL] = KEY_BAR(k_bar_internal),
+        [OPCOM_TOOL_MEMORY] = KEY_BAR(k_bar_memory),
+        [OPCOM_TOOL_CODE] = KEY_BAR(k_bar_code),
+        [OPCOM_TOOL_IOX] = KEY_BAR(k_bar_iox),
+        [OPCOM_TOOL_BOOT] = KEY_BAR(k_bar_boot),
+        [OPCOM_TOOL_FILES] = KEY_BAR(k_bar_other),
+        [OPCOM_TOOL_CONSOLE] = KEY_BAR(k_bar_other),
+        [OPCOM_TOOL_LOG] = KEY_BAR(k_bar_other)};
+    static const KeyBar k_list = KEY_BAR(k_bar_list);
+    static const KeyBar k_edit = KEY_BAR(k_bar_edit);
+    static const KeyBar k_ask = KEY_BAR(k_bar_ask);
+
+    if (tool->ask != ASK_NONE)
+    {
+        return k_ask;
+    }
     if (!tool->in_page)
     {
-        table = k_list;
-        count = sizeof k_list / sizeof k_list[0];
+        return k_list;
     }
-    else if (tool->edit != EDIT_NONE)
+    return (tool->edit != EDIT_NONE) ? k_edit : k_pages[tool->page];
+}
+
+static size_t bar_keys(const OpcomTool *tool, const char **keys, const char **names)
+{
+    const KeyBar bar = page_bar(tool);
+    const size_t count = (bar.count < KEYS_MAX) ? bar.count : KEYS_MAX;
+
+    for (size_t i = 0u; i < count; i++)
     {
-        table = k_edit;
-        count = sizeof k_edit / sizeof k_edit[0];
+        keys[i] = bar.keys[i][0];
+        names[i] = bar.keys[i][1];
     }
-    else if (tool->page == OPCOM_TOOL_DEBUG)
-    {
-        table = k_debug;
-        count = sizeof k_debug / sizeof k_debug[0];
-    }
-    else if (tool->page == OPCOM_TOOL_REGISTERS)
-    {
-        table = k_regs;
-        count = sizeof k_regs / sizeof k_regs[0];
-    }
-    else if (tool->page == OPCOM_TOOL_INTERNAL)
-    {
-        table = k_internal_keys;
-        count = sizeof k_internal_keys / sizeof k_internal_keys[0];
-    }
-    else if (tool->page == OPCOM_TOOL_MEMORY)
-    {
-        table = k_memory;
-        count = sizeof k_memory / sizeof k_memory[0];
-    }
-    else if (tool->page == OPCOM_TOOL_CODE)
-    {
-        table = k_code;
-        count = sizeof k_code / sizeof k_code[0];
-    }
-    else
-    {
-        /* the pages not built yet: only Tab and F12 */
-    }
-    for (size_t i = 0u; (i < count) && (i < KEYS_MAX); i++)
-    {
-        keys[i] = table[i][0];
-        names[i] = table[i][1];
-    }
-    return (count < KEYS_MAX) ? count : KEYS_MAX;
+    return count;
 }
 
 /* The top line: "OPCOM  <state>  <detail>", and on the right when the page was read. */

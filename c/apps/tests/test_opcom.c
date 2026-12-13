@@ -425,6 +425,34 @@ static void test_done_callback(void)
     CHECK_INT(s_done_dump0, 0114631);
 }
 
+/* An IOX write is OPR/ value CR, then the IOX at the device (measured on an ND-120/CX,
+   OpcomProtocol.cs:994-1005: "OPR/000000", "0 CR" answers CR LF '#', "401IO/000000 "). */
+static void test_iox_write(void)
+{
+    fake_reset();
+    reply("OPR/", "000000 ");
+    reply("0\r", CRLF_HASH);
+    reply("401IO/", "000000 ");
+    queue(OPCOM_WRITE_OPR, 0u, 0u, 0, 0, 0);
+    queue(OPCOM_IOX, 0401u, 0u, 0, 0, 0);
+    pump();
+    CHECK_INT(s_op.done, 2);
+    CHECK(s_op.last_ok);
+    CHECK_STR(s_sent, "OPR/0\r401IO/ ");
+    CHECK_INT(s_op.state, OPCOM_STATE_IDLE);
+}
+
+/* Boot: "value&" (OpcomProtocol.cs:735-737); the CPU runs. */
+static void test_boot(void)
+{
+    fake_reset();
+    queue(OPCOM_BOOT, 0u, 01560u, 0, 0, 0);
+    pump();
+    CHECK_INT(s_op.done, 1);
+    CHECK(s_op.cpu_running);
+    CHECK_STR(s_sent, "1560&");
+}
+
 /* ACommandThatGetsNoAnswerFailsWithTheWatchdogAndTheQueueMovesOn. */
 static void test_watchdog(void)
 {
@@ -633,6 +661,54 @@ static void test_tool_esc_stays(void)
     CHECK_INT(s_tool.page, OPCOM_TOOL_REGISTERS);
 }
 
+/* IOX page: R reads the device, W writes through OPR. */
+static void test_tool_iox(void)
+{
+    tool_reset();
+    reply("300IO/", "000041 ");
+    reply("OPR/", "000000 ");
+    reply("5\r", CRLF_HASH);
+    reply("301IO/", "000000 ");
+    tool_page(OPCOM_TOOL_IOX);
+    (void)tool_text("300");
+    (void)tool_key(RT_HOST_RETURN);
+    CHECK_INT(s_tool.iox_device, 0300);
+    (void)tool_text("r");
+    pump();
+    CHECK(s_tool.iox_known);
+    CHECK_INT(s_tool.iox_read, 041);
+    (void)tool_text("301");
+    (void)tool_key(RT_HOST_RETURN);
+    (void)tool_key(RT_HOST_DOWN);
+    (void)tool_text("5");
+    (void)tool_key(RT_HOST_RETURN);
+    CHECK_INT(s_tool.iox_write, 5);
+    (void)tool_text("w");
+    pump();
+    CHECK_STR(s_sent, "300IO/ OPR/5\r301IO/ ");
+}
+
+/* Boot page: Return asks, Cancel is chosen first; Yes boots and the tool closes. */
+static void test_tool_boot(void)
+{
+    tool_reset();
+    tool_page(OPCOM_TOOL_BOOT);
+    (void)tool_key(RT_HOST_RIGHT); /* floppy 1560 */
+    (void)tool_key(RT_HOST_RETURN);
+    CHECK(s_tool.ask != 0);
+    (void)tool_key(RT_HOST_RETURN); /* Cancel */
+    CHECK_INT(s_tool.ask, 0);
+    CHECK_STR(s_sent, "");
+    (void)tool_key(RT_HOST_DOWN); /* master clear + boot */
+    (void)tool_key(RT_HOST_RETURN);
+    (void)tool_key(RT_HOST_LEFT); /* Yes */
+    (void)tool_key(RT_HOST_RETURN);
+    reply("MACL\r", "\r\n##");
+    pump();
+    CHECK_STR(s_sent, "MACL\r1560&");
+    CHECK_INT(opcom_tool_tick(&s_tool, "12:41:07"), OPCOM_TOOL_LEAVE);
+}
+
 /* F12 leaves at once from any page. */
 static void test_tool_f12(void)
 {
@@ -684,6 +760,10 @@ int main(int argc, char **argv)
         {"tool_run_closes", test_tool_run_closes},
         {"tool_memory_edit", test_tool_memory_edit},
         {"tool_f12", test_tool_f12},
+        {"iox_write", test_iox_write},
+        {"boot", test_boot},
+        {"tool_iox", test_tool_iox},
+        {"tool_boot", test_tool_boot},
         {"tool_esc_stays", test_tool_esc_stays},
         {"tool_pil_and_ald", test_tool_pil_and_ald},
     };

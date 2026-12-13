@@ -112,6 +112,17 @@ typedef struct
     int step_count;
     uint16_t break_at;
     uint16_t run_from;
+    /* IOX page */
+    uint16_t iox_device;
+    uint16_t iox_read; /**< the value the last IOX showed */
+    bool iox_known;
+    uint16_t iox_write; /**< the word an output IOX sends (through OPR) */
+    int iox_sel;        /**< 0 device, 1 write value */
+    /* Boot page */
+    int boot_preset; /**< index of the device (opcom_tool_boot_preset) */
+    int boot_button; /**< 0 [boot], 1 [master clear + boot] */
+    int ask;         /**< a question box over the page: 0 none, else what it asks (opcom_tool.c) */
+    bool ask_yes;    /**< Yes is chosen in it (Cancel otherwise) */
     /* The edit line: a value or an address being typed. */
     int edit;                            /**< 0 none, else what is typed (opcom_tool.c) */
     char edit_text[OPCOM_TOOL_EDIT_MAX]; /**< the octal digits */
@@ -153,6 +164,20 @@ OpcomToolAction opcom_tool_tick(OpcomTool *tool, const char *clock);
  *         pointer.
  */
 size_t opcom_tool_draw(const OpcomTool *tool, int rows, int cols, char *buf, size_t cap);
+
+/**
+ * @brief A boot device of the Boot page: RetroTerm's OpcomAldDecoder.cs BootPresets.
+ * @param index 0 to opcom_tool_boot_presets() - 1.
+ * @param name  Gets the name ("floppy 1560, BPUN, load only"); may be NULL.
+ * @return The octal value typed before '&', or -1 out of range.
+ */
+int opcom_tool_boot_preset(int index, const char **name);
+
+/**
+ * @brief How many boot devices the Boot page has.
+ * @return The count.
+ */
+int opcom_tool_boot_presets(void);
 
 /**
  * @brief Tell if a page can be used in a machine state; one that cannot is marked in the list.
