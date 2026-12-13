@@ -20,6 +20,12 @@ target_include_directories(test_hid_mouse PRIVATE ${RT_SOURCE_ROOT}/ports/rp2350
 target_link_libraries(test_hid_mouse PRIVATE test_support)
 add_test(NAME hid_mouse COMMAND test_hid_mouse)
 
+# The left Windows key of the RP2350pc board's USB keyboard (ports/rp2350pc/win_key.c): plain C.
+add_executable(test_win_key test_win_key.c ${RT_SOURCE_ROOT}/ports/rp2350pc/win_key.c)
+target_include_directories(test_win_key PRIVATE ${RT_SOURCE_ROOT}/ports/rp2350pc)
+target_link_libraries(test_win_key PRIVATE test_support)
+add_test(NAME win_key COMMAND test_win_key)
+
 # Every case of the TDV 2200/9 S spec measured on the real firmware (spec/tdv2200/, read
 # README.md there): keys.json, host-sequences.json and pc-keymap.json. A failing case fails by its
 # id; there is no tolerance and no skip list (Ronny, 8 December 2026). json.c and writer.c of the

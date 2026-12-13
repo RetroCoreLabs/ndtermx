@@ -19,9 +19,11 @@
 #include "retroterm/rt_keys.h"
 #include "usb_devices.h"
 #include "tusb.h"
+#include "win_key.h"
 
 #define BOOT_REPORT_BYTES 8u
 #define BOOT_KEYS         6u
+#define USAGE_LEFT_GUI    0xE3u /* HID Usage Tables 1.4, chapter 10 */
 #define MAX_KEYBOARDS     4u
 
 typedef struct
@@ -30,6 +32,7 @@ typedef struct
     uint8_t address;
     uint8_t instance;
     uint8_t last[BOOT_KEYS];
+    WinKey win;
 } Keyboard;
 
 static Keyboard s_keyboards[MAX_KEYBOARDS];
@@ -526,6 +529,14 @@ void tuh_hid_report_received_cb(uint8_t address, uint8_t instance, const uint8_t
             }
         }
         memcpy(k->last, keys, BOOT_KEYS);
+        if (win_key_report(&k->win, report[0], keys, BOOT_KEYS) && (s_handler != NULL))
+        {
+            const KeyEvent event = {.kind = KEY_EVENT_KEY,
+                                    .host = RT_HOST_LWIN,
+                                    .mods = mods_of(k->win.modifiers)};
+
+            s_handler(&event, USAGE_LEFT_GUI, s_context); /* FUNK */
+        }
     }
     (void)tuh_hid_receive_report(address, instance);
 }
