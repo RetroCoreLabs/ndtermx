@@ -569,7 +569,19 @@ static void take_keys(void)
             s_tek_kept = false; /* the key only takes the kept 4014 picture away */
             continue;
         }
-        (void)app_event(&s_app, &event); /* the USB keyboard gives no text of its own */
+        const bool taken = app_event(&s_app, &event);
+
+        /* Space comes from the USB keyboard as a key alone; on a PC the character follows when
+           the program did not take the key, and the OPCOM tool reads a page on the character
+           only, so on the board it never read one (Ronny, 14 December 2026) */
+        if (!taken && (event.kind == KEY_EVENT_KEY) && (event.host == (int)RT_HOST_SPACE) &&
+            ((event.mods & ((unsigned)RT_MOD_CTRL | (unsigned)RT_MOD_ALT |
+                            (unsigned)RT_MOD_META)) == 0u))
+        {
+            const KeyEvent typed = {.kind = KEY_EVENT_TEXT, .codepoint = (uint32_t)' '};
+
+            (void)app_event(&s_app, &typed);
+        }
     }
 }
 

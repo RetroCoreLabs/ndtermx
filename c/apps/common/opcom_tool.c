@@ -2938,18 +2938,18 @@ static const char *const k_bar_ask[][2] = {
     {"Lt/Rt", "pick"}, {"Return", "do"}, {"Esc", "cancel"}, {"F12", "exit"}};
 static const char *const k_bar_debug[][2] = {
     {"Z", "step"},        {"B", "break"},     {"R", "run from"}, {"M", "macl"},  {"E", "esc"},
-    {"Space", "refresh"}, {"Up/Dn", "field"}, {"Left", "list"},  {"F12", "exit"}};
+    {"Space", "read all"}, {"Up/Dn", "field"}, {"Left", "list"},  {"F12", "exit"}};
 static const char *const k_bar_regs[][2] = {
-    {"Space", "refresh"}, {"arrows", "pick"}, {"Return", "read one"}, {"0-7 Ret", "set"},
+    {"Space", "read all"}, {"arrows", "pick"}, {"Return", "read one"}, {"0-7 Ret", "set"},
     {"+ -", "level"},     {"Left", "list"},   {"F12", "exit"}};
-static const char *const k_bar_internal[][2] = {{"Space", "refresh"},   {"arrows", "pick"},
+static const char *const k_bar_internal[][2] = {{"Space", "read all"},   {"arrows", "pick"},
                                                 {"Return", "read one"}, {"0-7 Ret", "set"},
                                                 {"Left", "list"},       {"F12", "exit"}};
 static const char *const k_bar_memory[][2] = {
-    {"Space", "refresh"}, {"arrows", "move"}, {"PgUp/Dn", "page"}, {"F", "address"},
+    {"Space", "read all"}, {"arrows", "move"}, {"PgUp/Dn", "page"}, {"F", "address"},
     {"0-7 Ret", "set"},   {"Left", "list"},   {"F12", "exit"}};
 static const char *const k_bar_code[][2] = {
-    {"Space", "refresh"}, {"Up/Dn", "line"}, {"PgUp/Dn", "page"}, {"F", "address"},
+    {"Space", "read all"}, {"Up/Dn", "line"}, {"PgUp/Dn", "page"}, {"F", "address"},
     {"0-7 Ret", "set"},   {"Left", "list"},  {"F12", "exit"}};
 static const char *const k_bar_iox[][2] = {{"Up/Dn", "field"}, {"0-7 Ret", "set"}, {"R", "read"},
                                            {"W", "write"},     {"Left", "list"},   {"F12", "exit"}};

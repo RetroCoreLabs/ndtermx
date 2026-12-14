@@ -46,11 +46,11 @@ is the screen.
 
 | Page | Shows | Keys |
 |---|---|---|
-| Debug | PIL (STS bits 8-11, nd100x `cpu_types.h` CURR_LEVEL) and PVL; the 8 registers of that level; step count, break address, run address; the words around P | Z step, B break, R run from, M master clear, E esc, Space refresh |
-| Registers | the 8 registers of all 16 levels (0-15) | arrows pick, Return read one, number Return set one, + - level, Space refresh |
-| Internal | the internal registers, one set for the CPU (no level): PANS STS OPR PGS PVL IIC PID PIE CSR ACTL ALD PES PCR PEA PANC IIE CCL LCIL UCIL LMP; ALD decoded | arrows, Return read one, number Return set one (TRR), Space refresh |
-| Memory | 8 words per row | arrows, PgUp/PgDn 128 words, F address, number Return set, Space refresh |
-| Code | one word per line: address, octal value, instruction | Up/Down line, PgUp/PgDn screen, F address, number Return set, Space refresh |
+| Debug | PIL (STS bits 8-11, nd100x `cpu_types.h` CURR_LEVEL) and PVL; the 8 registers of that level; step count, break address, run address; the words around P | Z step, B break, R run from, M master clear, E esc, Space read all |
+| Registers | the 8 registers of all 16 levels (0-15) | arrows pick, Return read one, number Return set one, + - level, Space read all |
+| Internal | the internal registers, one set for the CPU (no level): PANS STS OPR PGS PVL IIC PID PIE CSR ACTL ALD PES PCR PEA PANC IIE CCL LCIL UCIL LMP; ALD decoded | arrows, Return read one, number Return set one (TRR), Space read all |
+| Memory | 8 words per row | arrows, PgUp/PgDn 128 words, F address, number Return set, Space read all |
+| Code | one word per line: address, octal value, instruction | Up/Down line, PgUp/PgDn screen, F address, number Return set, Space read all |
 | IOX | device, read value, write value | R read, W write, number Return set |
 | Boot | ALD now, boot device (ALD presets), [boot], [master clear + boot]; both ask "Boot from ...? Yes / Cancel" | Left/Right device, Return do |
 | Files | file, format, word count, load and entry address, checksum, how (slow / fast), [load]; save memory from A to B as a BPUN file | Up/Down field, Left/Right change, Return do, Del cancel |
