@@ -182,6 +182,8 @@ static void on_done(void *ctx, const Opcom *opcom, const OpcomCommand *command, 
 static void on_raw(void *ctx, const uint8_t *data, size_t length, bool received);
 static void fast_checked(OpcomTool *tool, const Opcom *opcom);
 
+static const char k_no_answer[] = "no answer";
+
 /* Append to a line; text past the end is left out. */
 static void add(char *line, size_t cap, const char *text)
 {
@@ -500,7 +502,15 @@ static void on_done(void *ctx, const Opcom *opcom, const OpcomCommand *command, 
 
     if (!ok)
     {
-        (void)snprintf(tool->detail, sizeof tool->detail, "failed: %s", opcom->last_error);
+        /* nothing came back (opcom.c, the watchdog): the CPU runs, or it is not the console line */
+        if (strncmp(opcom->last_error, "no response", 11u) == 0)
+        {
+            (void)snprintf(tool->detail, sizeof tool->detail, "%s", k_no_answer);
+        }
+        else
+        {
+            (void)snprintf(tool->detail, sizeof tool->detail, "failed: %s", opcom->last_error);
+        }
         if ((tag == TAG_LOAD) || (tag == TAG_SAVE))
         {
             tool->job_cancel = true; /* a failed word ends the transfer */
@@ -510,6 +520,10 @@ static void on_done(void *ctx, const Opcom *opcom, const OpcomCommand *command, 
             tool->job = JOB_NONE; /* the fast load stops; the reason is on the top line */
         }
         return;
+    }
+    if (strcmp(tool->detail, k_no_answer) == 0)
+    {
+        tool->detail[0] = '\0'; /* it answers again */
     }
     switch (tag)
     {
@@ -1332,7 +1346,7 @@ void opcom_tool_open(OpcomTool *tool, Opcom *opcom)
     {
         tool->step_count = 1;
     }
-    (void)snprintf(tool->detail, sizeof tool->detail, "CPU stopped");
+    tool->detail[0] = '\0'; /* nothing is known before the machine has answered */
     opcom_set_done(opcom, on_done, tool);
     opcom_set_raw(opcom, on_raw, tool);
 }
@@ -3029,7 +3043,8 @@ static size_t bar_keys(const OpcomTool *tool, const char **keys, const char **na
     return count;
 }
 
-/* The top line: "OPCOM  <state>  <detail>", and on the right when the page was read. */
+/* The top line: "OPCOM", what happened last ("no answer", "stepped to ..."), and on the right
+   when the page was read. It never says that the CPU is stopped: the tool can not know. */
 static void top_line(const OpcomTool *tool, int inside, char *line)
 {
     char right[32];
@@ -3052,8 +3067,8 @@ static void top_line(const OpcomTool *tool, int inside, char *line)
         break;
     }
     const int length = snprintf(
-        line, LINE_MAX, "OPCOM  %-12s %s",
-        (tool->machine == OPCOM_TOOL_SPEED_LOADER) ? "Speed loader" : "Stopped", tool->detail);
+        line, LINE_MAX, "OPCOM  %s%s",
+        (tool->machine == OPCOM_TOOL_SPEED_LOADER) ? "Speed loader  " : "", tool->detail);
     const int at = (length < 0) ? 0 : ((length > room) ? room : length);
     const int width = (int)strlen(right);
 

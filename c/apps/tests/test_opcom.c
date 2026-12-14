@@ -726,6 +726,30 @@ static void tool_page(OpcomToolPage page)
     CHECK(s_tool.in_page);
 }
 
+/* A machine that does not reply, because it runs a program: the top line says so, and stops
+   saying so when an answer comes. */
+static void test_tool_no_answer(void)
+{
+    static char buf[16384];
+
+    tool_reset();
+    tool_page(OPCOM_TOOL_REGISTERS);
+    (void)tool_text(" ");
+    s_now += OPCOM_TIMEOUT_MS + 1u; /* and nothing came */
+    opcom_tick(&s_op, s_now);
+    CHECK(opcom_tool_draw(&s_tool, 24, 80, buf, sizeof buf) > 0u);
+    CHECK(strstr(buf, "no answer") != NULL);
+    CHECK(!s_tool.regs_known[0][2]);
+    s_un_len = 0u; /* what was sent meanwhile is lost */
+    s_typed_len = 0u;
+    reply("P/", "000004 ");
+    (void)tool_key(RT_HOST_RETURN); /* read one: P of level 0 */
+    pump();
+    CHECK(s_tool.regs_known[0][2]);
+    CHECK(opcom_tool_draw(&s_tool, 24, 80, buf, sizeof buf) > 0u);
+    CHECK(strstr(buf, "no answer") == NULL);
+}
+
 /* Nothing is read by itself: opening sends nothing, and every value is "------". */
 static void test_tool_reads_nothing_by_itself(void)
 {
@@ -735,7 +759,7 @@ static void test_tool_reads_nothing_by_itself(void)
     CHECK_STR(s_sent, "");
     CHECK(!s_tool.regs_known[0][2]);
     CHECK(opcom_tool_draw(&s_tool, 24, 80, buf, sizeof buf) > 0u);
-    CHECK(strstr(buf, "OPCOM  Stopped") != NULL);
+    CHECK(strstr(buf, "topped") == NULL); /* the tool can not know what the CPU does */
     CHECK(strstr(buf, "------") != NULL);
     CHECK(strstr(buf, "not read") != NULL);
     tool_page(OPCOM_TOOL_REGISTERS);
@@ -1131,6 +1155,7 @@ int main(int argc, char **argv)
         {"parity", test_parity},
         {"bad_commands", test_bad_commands},
         {"tool_reads_nothing_by_itself", test_tool_reads_nothing_by_itself},
+        {"tool_no_answer", test_tool_no_answer},
         {"tool_step", test_tool_step},
         {"tool_run_closes", test_tool_run_closes},
         {"tool_memory_edit", test_tool_memory_edit},

@@ -35,7 +35,8 @@ is the screen.
 ## The screen
 
 - 80 x 25, the box over the terminal like the F12 menu.
-- Top line, inverted: `OPCOM  <state>  <detail>` and, on the right, when the page was read
+- Top line, inverted: `OPCOM`, what happened last (`no answer` when the machine does not reply,
+  `stepped to 170005`), `Speed loader` while it runs, and on the right when the page was read
   (`read 12:41:05`, `read after step`, `not read since start`).
 - Left: the list of pages. Right: the chosen page. A page the state does not allow is marked `.`.
 - Bottom: the key bar, two inverted lines, the key on the first line and its word under it, for
