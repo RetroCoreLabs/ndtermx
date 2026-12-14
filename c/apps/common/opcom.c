@@ -223,7 +223,9 @@ static void describe(const OpcomCommand *c, char *text, size_t cap)
         (void)snprintf(text, cap, "boot %o", (unsigned)c->value);
         break;
     case OPCOM_RAW:
-        (void)snprintf(text, cap, "typed %.20s", c->text);
+        /* without the CR that ends the line */
+        (void)snprintf(text, cap, "typed %.*s",
+                       (strcspn(c->text, "\r") < 20u) ? (int)strcspn(c->text, "\r") : 20, c->text);
         break;
     case OPCOM_DUMP_MEMORY:
         (void)snprintf(text, cap, "dump %06o, %d words", (unsigned)c->address, c->count);

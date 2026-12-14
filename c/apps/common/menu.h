@@ -276,6 +276,11 @@ MenuAction menu_event(Menu *menu, const KeyEvent *event);
  */
 size_t menu_draw(const Menu *menu, int rows, int cols, char *buf, size_t cap);
 
+/** In the text of menu_box_row: the part between the two is drawn as chosen (black on white).
+    Neither takes a column. */
+#define MENU_ROW_ON  "\x01"
+#define MENU_ROW_OFF "\x02"
+
 /**
  * @brief One row of a menu box: frame, the text cut or filled to the width, frame. Shared by
  *        every box drawn over the terminal (the menu, the OPCOM tool), so they look the same.

@@ -2283,6 +2283,21 @@ void menu_box_row(Writer *w, int row, int col, int width, const char *text, bool
        continues the character before it. */
     for (size_t at = 0u; (text[at] != '\0') && (used < room); at++)
     {
+        const uint8_t byte = (uint8_t)text[at];
+
+        if ((text[at] == MENU_ROW_ON[0]) || (text[at] == MENU_ROW_OFF[0]))
+        {
+            /* a chosen part of the row starts or ends; it takes no column */
+            writer_text(w, (chosen || (text[at] == MENU_ROW_ON[0])) ? ESC_TEXT "[0;30;47m"
+                                                                    : ESC_TEXT "[0;1;37;44m");
+            continue;
+        }
+        if ((byte < 0x20u) || (byte == 0x7Fu))
+        {
+            writer_text(w, "."); /* a CR in a text drew the rest of it outside the box */
+            used++;
+            continue;
+        }
         writer_bytes(w, &text[at], 1u);
         while (((uint8_t)text[at + 1u] & 0xC0u) == 0x80u)
         {
@@ -2291,6 +2306,7 @@ void menu_box_row(Writer *w, int row, int col, int width, const char *text, bool
         }
         used++;
     }
+    writer_text(w, chosen ? ESC_TEXT "[0;30;47m" : ESC_TEXT "[0;1;37;44m");
     for (; used < room; used++)
     {
         writer_text(w, " ");

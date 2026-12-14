@@ -23,7 +23,7 @@ is the screen.
   the terminal is handed back to the user. A breakpoint hit stops in OPCOM; the user opens the
   tool again.
 - After any start, every value (registers, internal registers, memory, code) counts as unknown:
-  shown as `------` until the user presses Space.
+  shown as `......` until the user presses Space.
 - After a step, the working registers of all 16 levels (`0<17RD`) and STS and PVL are read again.
   Nothing is read by itself otherwise; there is no automatic refresh.
 - The speed loader (NDBoot, `src/bootstrap.s` of the NDBoot repository) answers only W, R, G and P.
@@ -38,7 +38,8 @@ is the screen.
 - Top line, inverted: `OPCOM`, what happened last (`no answer` when the machine does not reply,
   `stepped to 170005`), `Speed loader` while it runs, and on the right when the page was read
   (`read 12:41:05`, `read after step`, `not read since start`).
-- Left: the list of pages. Right: the chosen page. A page the state does not allow is marked `.`.
+- The chosen item is drawn black on white, in the list or in the page, whichever the keys go to.
+- Left: the list of pages; Space there reads the page beside it. Right: the chosen page. A page the state does not allow is marked `.`.
 - Bottom: the key bar, two inverted lines, the key on the first line and its word under it, for
   every key (F-keys, letters, Space, Return, arrows). Keys are named only there.
 - No help sentences on any page. The only sentence is the warning box of the speed loader state.
@@ -50,8 +51,8 @@ is the screen.
 | Debug | PIL (STS bits 8-11, nd100x `cpu_types.h` CURR_LEVEL) and PVL; the 8 registers of that level; step count, break address, run address; the words around P | Z step, B break, R run from, M master clear, E esc, Space read all |
 | Registers | the 8 registers of all 16 levels (0-15) | arrows pick, Return read one, number Return set one, Space read all |
 | Internal | the internal registers, one set for the CPU (no level): PANS STS OPR PGS PVL IIC PID PIE CSR ACTL ALD PES PCR PEA PANC IIE CCL LCIL UCIL LMP; ALD decoded | arrows, Return read one, number Return set one (TRR), Space read all |
-| Memory | 8 words per row | arrows, PgUp/PgDn 128 words, F address, number Return set, Space read all |
-| Code | one word per line: address, octal value, instruction | Up/Down line, PgUp/PgDn screen, F address, number Return set, Space read all |
+| Memory | 8 words per row | arrows, PgUp/PgDn 128 words, F address, Return read one, number Return set, Space read all |
+| Code | one word per line: address, octal value, instruction | Up/Down line, PgUp/PgDn screen, F address, Return read one, number Return set, Space read all |
 | IOX | device, read value, write value | R read, W write, number Return set |
 | Boot | ALD now, boot device (ALD presets), [boot], [master clear + boot]; both ask "Boot from ...? Yes / Cancel" | Left/Right device, Return do |
 | Files | file, format, word count, load and entry address, checksum, how (slow / fast), [load]; save memory from A to B as a BPUN file | Up/Down field, Left/Right change, Return do, Del cancel |

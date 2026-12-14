@@ -23,9 +23,12 @@
 #define LINE_MAX  200u
 #define KEYS_MAX  9
 #define ESC_TEXT  "\x1b"
-#define MARK      "\xe2\x96\xb6" /* black right-pointing triangle: the chosen item */
-#define DOT       "\xc2\xb7"     /* middle dot: a page the state does not allow (spec) */
-#define DASHES    "------"       /* a value not known (spec "The machine states") */
+/* The chosen item is drawn black on white, as in the menu: MARK, the item, OFF. A triangle in
+   front of it came out as an empty box: the TDV font has none (Ronny, 14 December 2026). */
+#define MARK    " " MENU_ROW_ON
+#define OFF     MENU_ROW_OFF
+#define DOT     "."      /* a page the state does not allow (spec) */
+#define UNKNOWN "......" /* a value not known; dashes ran together into one line */
 #define F12       (RT_HOST_F1 + 11)
 #define STS_ROW   1 /* rows of the Internal page (k_internal) */
 #define PVL_ROW   4
@@ -1656,9 +1659,18 @@ static void refresh(OpcomTool *tool)
     case OPCOM_TOOL_CODE:
         (void)queue_dump(tool, tool->code_base, OPCOM_TOOL_CODE_WORDS, TAG_CODE);
         break;
+    case OPCOM_TOOL_BOOT:
+        (void)queue_internal(tool, ALD_ROW, TAG_INTERNAL);
+        break;
     default:
         break;
     }
+}
+
+/* Whether Space reads something on the page. */
+static bool can_read(const OpcomTool *tool)
+{
+    return (tool->page <= OPCOM_TOOL_CODE) || (tool->page == OPCOM_TOOL_BOOT);
 }
 
 /* Return without an edit line: read the one chosen value. */
@@ -1673,7 +1685,20 @@ static void read_one(OpcomTool *tool)
     }
     else if (tool->page == OPCOM_TOOL_INTERNAL)
     {
-        (void)queue_internal(tool, tool->internal_sel, TAG_INTERNAL);
+        if (k_internal[tool->internal_sel].read_slot >= 0)
+        {
+            (void)queue_internal(tool, tool->internal_sel, TAG_INTERNAL);
+        }
+    }
+    else if ((tool->page == OPCOM_TOOL_MEMORY) || (tool->page == OPCOM_TOOL_CODE))
+    {
+        const bool mem = tool->page == OPCOM_TOOL_MEMORY;
+        const OpcomCommand r = {
+            .kind = OPCOM_READ_MEMORY,
+            .address = (uint16_t)(mem ? (tool->mem_base + (unsigned)tool->mem_sel)
+                                      : (tool->code_base + (unsigned)tool->code_sel))};
+
+        (void)queue(tool, r, mem ? TAG_MEM_ONE : TAG_CODE_ONE, 0);
     }
     else
     {
@@ -2243,6 +2268,12 @@ static bool files_event(OpcomTool *tool, const KeyEvent *event)
    (or Return) goes into it, if the state allows it. */
 static void list_key(OpcomTool *tool, const KeyEvent *event)
 {
+    if ((event->kind == KEY_EVENT_TEXT) && (event->codepoint == (uint32_t)' ') &&
+        opcom_tool_page_allowed(tool->machine, tool->page))
+    {
+        refresh(tool); /* the page is shown beside the list: no need to go into it first */
+        return;
+    }
     if (event->kind != KEY_EVENT_KEY)
     {
         return;
@@ -2372,6 +2403,12 @@ OpcomToolAction opcom_tool_event(OpcomTool *tool, const KeyEvent *event)
 
 /* ---- drawing --------------------------------------------------------------------------- */
 
+/* In front of an item of a page: the chosen one is marked only while the keys go to the page. */
+static const char *mark(const OpcomTool *tool, bool chosen)
+{
+    return (chosen && tool->in_page) ? MARK : " ";
+}
+
 static void value_text(bool known, uint16_t value, char *text, size_t cap)
 {
     if (known)
@@ -2380,18 +2417,19 @@ static void value_text(bool known, uint16_t value, char *text, size_t cap)
     }
     else
     {
-        (void)snprintf(text, cap, DASHES);
+        (void)snprintf(text, cap, UNKNOWN);
     }
 }
 
 
-static void add_value(char *line, size_t cap, bool chosen, bool known, uint16_t value)
+static void add_value(const OpcomTool *tool, char *line, bool chosen, bool known, uint16_t value)
 {
     char v[8];
 
     value_text(known, value, v, sizeof v);
-    add(line, cap, chosen ? MARK : " ");
-    add(line, cap, v);
+    add(line, LINE_MAX, mark(tool, chosen));
+    add(line, LINE_MAX, v);
+    add(line, LINE_MAX, OFF);
 }
 
 /* The working registers of one level, in two rows, as the Debug page shows them. */
@@ -2423,10 +2461,10 @@ static int debug_page(const OpcomTool *tool, char lines[][LINE_MAX])
     char pil_text[8];
     char pvl_text[8];
 
-    (void)snprintf(lines[0], LINE_MAX, "%sStep count %o  %sBreak at %06o  %sRun from %06o",
-                   (tool->debug_sel == 0) ? MARK : " ", (unsigned)tool->step_count,
-                   (tool->debug_sel == 1) ? MARK : " ", (unsigned)tool->break_at,
-                   (tool->debug_sel == 2) ? MARK : " ", (unsigned)tool->run_from);
+    (void)snprintf(lines[0], LINE_MAX, "%sStep count %o" OFF "  %sBreak at %06o" OFF "  %sRun from %06o" OFF,
+                   mark(tool, tool->debug_sel == 0), (unsigned)tool->step_count,
+                   mark(tool, tool->debug_sel == 1), (unsigned)tool->break_at,
+                   mark(tool, tool->debug_sel == 2), (unsigned)tool->run_from);
     lines[1][0] = '\0';
     if (sts_known(tool))
     {
@@ -2435,7 +2473,7 @@ static int debug_page(const OpcomTool *tool, char lines[][LINE_MAX])
     }
     else
     {
-        (void)snprintf(pil_text, sizeof pil_text, "--");
+        (void)snprintf(pil_text, sizeof pil_text, "..");
     }
     /* how PVL holds the level is unverified (spec): the register is shown as it is */
     value_text(tool->internal_known[PVL_ROW], tool->internal[PVL_ROW], pvl_text, sizeof pvl_text);
@@ -2453,12 +2491,12 @@ static int debug_page(const OpcomTool *tool, char lines[][LINE_MAX])
         value_text(tool->around_known, tool->around[i], v, sizeof v);
         if (tool->around_known)
         {
-            (void)snprintf(lines[7 + i], LINE_MAX, " %s%06o  %s", at_p ? MARK : " ",
+            (void)snprintf(lines[7 + i], LINE_MAX, " %s%06o  %s", at_p ? ">" : " ",
                            (unsigned)address, v);
         }
         else
         {
-            (void)snprintf(lines[7 + i], LINE_MAX, "  " DASHES "  " DASHES);
+            (void)snprintf(lines[7 + i], LINE_MAX, "  " UNKNOWN "  " UNKNOWN);
         }
     }
     return 7 + OPCOM_TOOL_AROUND;
@@ -2483,7 +2521,7 @@ static int registers_page(const OpcomTool *tool, char lines[][LINE_MAX])
         {
             const int reg = k_reg_order[c];
 
-            add_value(line, LINE_MAX, (level == tool->reg_level) && (c == tool->reg_col),
+            add_value(tool, line, (level == tool->reg_level) && (c == tool->reg_col),
                       tool->regs_known[level][reg], tool->regs[level][reg]);
         }
     }
@@ -2501,11 +2539,15 @@ static int internal_page(const OpcomTool *tool, char lines[][LINE_MAX])
         line[0] = '\0';
         for (int k = i; (k < (i + 4)) && (k < OPCOM_TOOL_INTERNALS); k++)
         {
-            char part[24];
+            char part[32];
             char v[8];
 
             value_text(tool->internal_known[k], tool->internal[k], v, sizeof v);
-            (void)snprintf(part, sizeof part, "%s%-5s %s  ", (k == tool->internal_sel) ? MARK : " ",
+            if (k_internal[k].read_slot < 0)
+            {
+                (void)snprintf(v, sizeof v, "(set) "); /* it can be written, never read */
+            }
+            (void)snprintf(part, sizeof part, "%s%-5s %s" OFF "  ", mark(tool, k == tool->internal_sel),
                            k_internal[k].name, v);
             add(line, LINE_MAX, part);
         }
@@ -2523,7 +2565,7 @@ static int internal_page(const OpcomTool *tool, char lines[][LINE_MAX])
     }
     else
     {
-        (void)snprintf(lines[row], LINE_MAX, " ALD " DASHES);
+        (void)snprintf(lines[row], LINE_MAX, " ALD " UNKNOWN);
     }
     return row + 1;
 }
@@ -2541,7 +2583,7 @@ static int memory_page(const OpcomTool *tool, char lines[][LINE_MAX])
         {
             const int at = (r * OPCOM_TOOL_MEM_COLS) + c;
 
-            add_value(line, LINE_MAX, at == tool->mem_sel, tool->mem_known[at], tool->mem[at]);
+            add_value(tool, line, at == tool->mem_sel, tool->mem_known[at], tool->mem[at]);
         }
     }
     return 1 + OPCOM_TOOL_MEM_ROWS;
@@ -2557,7 +2599,7 @@ static int code_page(const OpcomTool *tool, char lines[][LINE_MAX])
 
         /* the instruction column stays empty: the disassembler is not decided (spec) */
         value_text(tool->code_known[i], tool->code[i], v, sizeof v);
-        (void)snprintf(lines[2 + i], LINE_MAX, "%s%06o  %s", (i == tool->code_sel) ? MARK : " ",
+        (void)snprintf(lines[2 + i], LINE_MAX, "%s%06o  %s" OFF, mark(tool, i == tool->code_sel),
                        (unsigned)(uint16_t)(tool->code_base + (unsigned)i), v);
     }
     return 2 + OPCOM_TOOL_CODE_WORDS;
@@ -2628,12 +2670,12 @@ static int iox_page(const OpcomTool *tool, char lines[][LINE_MAX])
 {
     char v[8];
 
-    (void)snprintf(lines[0], LINE_MAX, "%sDevice  : %06o", (tool->iox_sel == 0) ? MARK : " ",
+    (void)snprintf(lines[0], LINE_MAX, "%sDevice  : %06o" OFF, mark(tool, tool->iox_sel == 0),
                    (unsigned)tool->iox_device);
     lines[1][0] = '\0';
     value_text(tool->iox_known, tool->iox_read, v, sizeof v);
     (void)snprintf(lines[2], LINE_MAX, " Read    : %s", v);
-    (void)snprintf(lines[3], LINE_MAX, "%sWrite   : %06o", (tool->iox_sel == 1) ? MARK : " ",
+    (void)snprintf(lines[3], LINE_MAX, "%sWrite   : %06o" OFF, mark(tool, tool->iox_sel == 1),
                    (unsigned)tool->iox_write);
     return 4;
 }
@@ -2667,14 +2709,19 @@ static void box_over(char lines[][LINE_MAX], int row, const char *const *texts, 
     {
         char part[32];
 
-        (void)snprintf(part, sizeof part, "  %s[ %s ]", (i == chosen) ? MARK : " ", buttons[i]);
+        (void)snprintf(part, sizeof part, "  %s[ %s ]" OFF, (i == chosen) ? MARK : " ", buttons[i]);
         add(inside, sizeof inside, part);
     }
     (void)snprintf(lines[at], LINE_MAX, "        \xe2\x94\x82");
     add(lines[at], LINE_MAX, inside);
     {
-        /* fill to the frame: each mark is one character of three bytes */
-        const int used = (int)strlen(inside) - ((chosen >= 0) ? 2 : 0);
+        /* fill to the frame: the bytes that switch the colours take no column */
+        int used = 0;
+
+        for (const char *c = inside; *c != '\0'; c++)
+        {
+            used += ((*c == MENU_ROW_ON[0]) || (*c == MENU_ROW_OFF[0])) ? 0 : 1;
+        }
 
         for (int i = used; i < ASK_INNER; i++)
         {
@@ -2697,16 +2744,16 @@ static int boot_page(const OpcomTool *tool, char lines[][LINE_MAX])
     }
     else
     {
-        (void)snprintf(lines[0], LINE_MAX, " ALD now  : " DASHES);
+        (void)snprintf(lines[0], LINE_MAX, " ALD now  : " UNKNOWN);
     }
     lines[1][0] = '\0';
-    (void)snprintf(lines[2], LINE_MAX, " Boot from: \xe2\x97\x80 %s \xe2\x96\xb6",
+    (void)snprintf(lines[2], LINE_MAX, " Boot from: < %s >",
                    k_boot[tool->boot_preset].name);
     lines[3][0] = '\0';
-    (void)snprintf(lines[4], LINE_MAX, "%s[ boot ]", (tool->boot_button == 0) ? MARK : " ");
+    (void)snprintf(lines[4], LINE_MAX, "%s[ boot ]" OFF, mark(tool, tool->boot_button == 0));
     lines[5][0] = '\0';
-    (void)snprintf(lines[6], LINE_MAX, "%s[ master clear + boot ]",
-                   (tool->boot_button == 1) ? MARK : " ");
+    (void)snprintf(lines[6], LINE_MAX, "%s[ master clear + boot ]" OFF,
+                   mark(tool, tool->boot_button == 1));
     if (tool->ask != ASK_NONE)
     {
         static const char *const k_yes_cancel[] = {"Yes", "Cancel"};
@@ -2812,8 +2859,8 @@ static void file_lines(const OpcomTool *tool, char lines[][LINE_MAX])
 {
     const OpcomFile *const f = &tool->file;
 
-    (void)snprintf(lines[0], LINE_MAX, "%sFile    : %s   [ choose file ]",
-                   (tool->file_sel == FILE_PICK) ? MARK : " ",
+    (void)snprintf(lines[0], LINE_MAX, "%sFile    : %s   [ choose file ]" OFF,
+                   mark(tool, tool->file_sel == FILE_PICK),
                    (tool->file_name[0] != '\0') ? tool->file_name : "-");
     if (!tool->file_ok)
     {
@@ -2842,17 +2889,17 @@ static void file_lines(const OpcomTool *tool, char lines[][LINE_MAX])
 static int files_page(const OpcomTool *tool, char lines[][LINE_MAX])
 {
     file_lines(tool, lines);
-    (void)snprintf(lines[4], LINE_MAX, "%sHow     : \xe2\x97\x80 %s \xe2\x96\xb6",
-                   (tool->file_sel == FILE_HOW) ? MARK : " ",
+    (void)snprintf(lines[4], LINE_MAX, "%sHow     : < %s >" OFF,
+                   mark(tool, tool->file_sel == FILE_HOW),
                    tool->fast ? "fast (speed loader)" : "slow (OPCOM)");
-    (void)snprintf(lines[6], LINE_MAX, "%s[ load ]", (tool->file_sel == FILE_LOAD) ? MARK : " ");
-    (void)snprintf(lines[8], LINE_MAX, "%sSave from: %06o",
-                   (tool->file_sel == FILE_SAVE_FROM) ? MARK : " ", (unsigned)tool->save_from);
-    (void)snprintf(lines[9], LINE_MAX, "%sSave to  : %06o",
-                   (tool->file_sel == FILE_SAVE_TO) ? MARK : " ", (unsigned)tool->save_to);
-    (void)snprintf(lines[10], LINE_MAX, "%sSave as  : %s",
-                   (tool->file_sel == FILE_SAVE_AS) ? MARK : " ", tool->save_as);
-    (void)snprintf(lines[11], LINE_MAX, "%s[ save ]", (tool->file_sel == FILE_SAVE) ? MARK : " ");
+    (void)snprintf(lines[6], LINE_MAX, "%s[ load ]" OFF, mark(tool, tool->file_sel == FILE_LOAD));
+    (void)snprintf(lines[8], LINE_MAX, "%sSave from: %06o" OFF,
+                   mark(tool, tool->file_sel == FILE_SAVE_FROM), (unsigned)tool->save_from);
+    (void)snprintf(lines[9], LINE_MAX, "%sSave to  : %06o" OFF,
+                   mark(tool, tool->file_sel == FILE_SAVE_TO), (unsigned)tool->save_to);
+    (void)snprintf(lines[10], LINE_MAX, "%sSave as  : %s" OFF,
+                   mark(tool, tool->file_sel == FILE_SAVE_AS), tool->save_as);
+    (void)snprintf(lines[11], LINE_MAX, "%s[ save ]" OFF, mark(tool, tool->file_sel == FILE_SAVE));
     if (tool->machine == OPCOM_TOOL_SPEED_LOADER)
     {
         (void)snprintf(lines[12], LINE_MAX, " Speed loader at %06o..%06o",
@@ -2941,12 +2988,14 @@ typedef struct
 #define KEY_BAR(table) {table, sizeof table / sizeof table[0]}
 
 static const char *const k_bar_list[][2] = {{"Up/Dn", "page"}, {"Right", "open"}, {"F12", "exit"}};
+static const char *const k_bar_list_read[][2] = {
+    {"Up/Dn", "page"}, {"Right", "open"}, {"Space", "read all"}, {"F12", "exit"}};
 static const char *const k_bar_edit[][2] = {
     {"0-7", "digit"}, {"Return", "write"}, {"Esc", "cancel"}, {"F12", "exit"}};
 static const char *const k_bar_ask[][2] = {
     {"Lt/Rt", "pick"}, {"Return", "do"}, {"Esc", "cancel"}, {"F12", "exit"}};
 static const char *const k_bar_debug[][2] = {
-    {"Z", "step"},        {"B", "break"},     {"R", "run from"}, {"M", "macl"},  {"E", "esc"},
+    {"Z", "step"},        {"B", "break"},     {"R", "run from"}, {"M", "clear"},  {"E", "esc"},
     {"Space", "read all"}, {"Up/Dn", "field"}, {"Left", "list"},  {"F12", "exit"}};
 static const char *const k_bar_regs[][2] = {
     {"Space", "read all"}, {"arrows", "pick"}, {"Return", "read one"}, {"0-7 Ret", "set"},
@@ -2956,14 +3005,14 @@ static const char *const k_bar_internal[][2] = {{"Space", "read all"},   {"arrow
                                                 {"Left", "list"},       {"F12", "exit"}};
 static const char *const k_bar_memory[][2] = {
     {"Space", "read all"}, {"arrows", "move"}, {"PgUp/Dn", "page"}, {"F", "address"},
-    {"0-7 Ret", "set"},   {"Left", "list"},   {"F12", "exit"}};
+    {"Return", "read one"}, {"0-7 Ret", "set"},   {"Left", "list"},   {"F12", "exit"}};
 static const char *const k_bar_code[][2] = {
     {"Space", "read all"}, {"Up/Dn", "line"}, {"PgUp/Dn", "page"}, {"F", "address"},
-    {"0-7 Ret", "set"},   {"Left", "list"},  {"F12", "exit"}};
+    {"Return", "read one"}, {"0-7 Ret", "set"},   {"Left", "list"},  {"F12", "exit"}};
 static const char *const k_bar_iox[][2] = {{"Up/Dn", "field"}, {"0-7 Ret", "set"}, {"R", "read"},
                                            {"W", "write"},     {"Left", "list"},   {"F12", "exit"}};
 static const char *const k_bar_boot[][2] = {
-    {"Lt/Rt", "device"}, {"Up/Dn", "button"}, {"Return", "do"}, {"Esc", "list"}, {"F12", "exit"}};
+    {"Lt/Rt", "device"}, {"Up/Dn", "button"}, {"Return", "do"}, {"Space", "read ALD"}, {"Esc", "list"}, {"F12", "exit"}};
 static const char *const k_bar_files[][2] = {{"Up/Dn", "field"}, {"Lt/Rt", "change"},
                                              {"Return", "do"},   {"0-7 Ret", "set"},
                                              {"Esc", "list"},    {"F12", "exit"}};
@@ -2993,6 +3042,7 @@ static KeyBar page_bar(const OpcomTool *tool)
         [OPCOM_TOOL_CONSOLE] = KEY_BAR(k_bar_console),
         [OPCOM_TOOL_LOG] = KEY_BAR(k_bar_log)};
     static const KeyBar k_list = KEY_BAR(k_bar_list);
+    static const KeyBar k_list_read = KEY_BAR(k_bar_list_read);
     static const KeyBar k_edit = KEY_BAR(k_bar_edit);
     static const KeyBar k_ask = KEY_BAR(k_bar_ask);
 
@@ -3012,7 +3062,8 @@ static KeyBar page_bar(const OpcomTool *tool)
 
     if (!tool->in_page)
     {
-        return k_list;
+        return (can_read(tool) && opcom_tool_page_allowed(tool->machine, tool->page)) ? k_list_read
+                                                                                      : k_list;
     }
     if (tool->job != JOB_NONE)
     {
@@ -3043,7 +3094,7 @@ static size_t bar_keys(const OpcomTool *tool, const char **keys, const char **na
     return count;
 }
 
-/* The top line: "OPCOM", what happened last ("no answer", "stepped to ..."), and on the right
+/* The top line: the page, what happened last ("no answer", "stepped to ..."), and on the right
    when the page was read. It never says that the CPU is stopped: the tool can not know. */
 static void top_line(const OpcomTool *tool, int inside, char *line)
 {
@@ -3066,8 +3117,12 @@ static void top_line(const OpcomTool *tool, int inside, char *line)
         (void)snprintf(right, sizeof right, "not read");
         break;
     }
+    if (tool->page > OPCOM_TOOL_CODE)
+    {
+        right[0] = '\0'; /* the other pages hold no values of the machine with a time */
+    }
     const int length = snprintf(
-        line, LINE_MAX, "OPCOM  %s%s",
+        line, LINE_MAX, "%s   %s%s", k_page_names[tool->page],
         (tool->machine == OPCOM_TOOL_SPEED_LOADER) ? "Speed loader  " : "", tool->detail);
     const int at = (length < 0) ? 0 : ((length > room) ? room : length);
     const int width = (int)strlen(right);
@@ -3086,7 +3141,8 @@ static void body_row(const OpcomTool *tool, int i, const char *page_text, char *
         const bool allowed = opcom_tool_page_allowed(tool->machine, (OpcomToolPage)i);
         const int pad = (LIST_COLS - 1) - (int)strlen(k_page_names[i]) - (allowed ? 0 : 1);
 
-        (void)snprintf(left, sizeof left, "%s%s%s%*s", (i == (int)tool->page) ? MARK : " ",
+        (void)snprintf(left, sizeof left, "%s%s%s" OFF "%*s",
+                       (i != (int)tool->page) ? " " : (tool->in_page ? ">" : MARK),
                        allowed ? "" : DOT, k_page_names[i], (pad > 0) ? pad : 0, "");
     }
     else

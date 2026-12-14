@@ -16,6 +16,7 @@
 #include "ndboot.h"
 #include "ndboot_image.h"
 #include "opcom_file.h"
+#include "menu.h"
 #include "opcom_tool.h"
 #include "retroterm/rt_keys.h"
 
@@ -726,6 +727,28 @@ static void tool_page(OpcomToolPage page)
     CHECK(s_tool.in_page);
 }
 
+/* A control character in a text does not move the drawing out of the box: a CR in a log line
+   drew the rest over the left edge (14 December 2026). The marks take no column. */
+static void test_row_keeps_its_box(void)
+{
+    static char with[512];
+    static char plain[512];
+    Writer a = {with, sizeof with - 1u, 0u, false};
+    Writer b = {plain, sizeof plain - 1u, 0u, false};
+
+    menu_box_row(&a, 1, 1, 20, "ab\r\ncd", false);
+    menu_box_row(&b, 1, 1, 20, "ab..cd", false);
+    with[a.used] = '\0';
+    plain[b.used] = '\0';
+    CHECK(strchr(with, '\r') == NULL);
+    CHECK_STR(with, plain);
+    a.used = 0u;
+    menu_box_row(&a, 1, 1, 20, "a" MENU_ROW_ON "bc" MENU_ROW_OFF "d", false);
+    with[a.used] = '\0';
+    CHECK(strchr(with, MENU_ROW_ON[0]) == NULL);
+    CHECK(strstr(with, "[0;30;47mbc") != NULL);
+}
+
 /* A machine that does not reply, because it runs a program: the top line says so, and stops
    saying so when an answer comes. */
 static void test_tool_no_answer(void)
@@ -750,7 +773,7 @@ static void test_tool_no_answer(void)
     CHECK(strstr(buf, "no answer") == NULL);
 }
 
-/* Nothing is read by itself: opening sends nothing, and every value is "------". */
+/* Nothing is read by itself: opening sends nothing, and every value is "......". */
 static void test_tool_reads_nothing_by_itself(void)
 {
     static char buf[16384];
@@ -760,7 +783,7 @@ static void test_tool_reads_nothing_by_itself(void)
     CHECK(!s_tool.regs_known[0][2]);
     CHECK(opcom_tool_draw(&s_tool, 24, 80, buf, sizeof buf) > 0u);
     CHECK(strstr(buf, "topped") == NULL); /* the tool can not know what the CPU does */
-    CHECK(strstr(buf, "------") != NULL);
+    CHECK(strstr(buf, "......") != NULL);
     CHECK(strstr(buf, "not read") != NULL);
     tool_page(OPCOM_TOOL_REGISTERS);
     CHECK_STR(s_sent, "");
@@ -1156,6 +1179,7 @@ int main(int argc, char **argv)
         {"bad_commands", test_bad_commands},
         {"tool_reads_nothing_by_itself", test_tool_reads_nothing_by_itself},
         {"tool_no_answer", test_tool_no_answer},
+        {"row_keeps_its_box", test_row_keeps_its_box},
         {"tool_step", test_tool_step},
         {"tool_run_closes", test_tool_run_closes},
         {"tool_memory_edit", test_tool_memory_edit},
