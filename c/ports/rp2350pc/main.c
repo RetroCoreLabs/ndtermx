@@ -1298,6 +1298,13 @@ static void get_poll(void)
     {
         const long n = usb_storage_read_at(s_get_name, s_get_at, data, sizeof data);
 
+        if ((n < 0) && (s_get_at == 0u) && !usb_storage_exists(s_get_name) &&
+            usb_storage_is_ready())
+        {
+            LOG(LOG_CAT_MAIN, LOG_WARN, "get: no file %s", s_get_name);
+            s_get_going = false;
+            return;
+        }
         if (n < 0)
         {
             return; /* busy now (the log being written): again next pass */

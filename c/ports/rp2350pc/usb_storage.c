@@ -607,7 +607,7 @@ int usb_storage_cat(const char *name, size_t most)
 {
     static char chunk[128];
     const char *const drive = volume();
-    char path[24];
+    char path[USB_STORAGE_PATH_MAX + 4];
     FIL file;
     UINT got = 0u;
     size_t done = 0u;
@@ -664,7 +664,7 @@ int usb_storage_cat(const char *name, size_t most)
 int usb_storage_roll(const char *name, const char *old, uint32_t most)
 {
     static FILINFO info; /* static: off the 8 KB stack */
-    char path[24];
+    char path[USB_STORAGE_PATH_MAX + 4];
     char old_path[24];
     const char *const drive = volume();
 
@@ -694,7 +694,7 @@ int usb_storage_roll(const char *name, const char *old, uint32_t most)
 int usb_storage_remove(const char *name)
 {
     const char *const drive = volume();
-    char path[24];
+    char path[USB_STORAGE_PATH_MAX + 4];
 
     if ((drive == NULL) || (name == NULL) || s_busy || s_file_open)
     {
@@ -715,7 +715,7 @@ int usb_storage_read_all(const char *name, UsbStorageChunk chunk, void *context)
 {
     static uint8_t data[512];
     const char *const drive = volume();
-    char path[24];
+    char path[USB_STORAGE_PATH_MAX + 4];
     FIL file;
     UINT got = 0u;
     long total = 0;
@@ -748,7 +748,7 @@ int usb_storage_read_all(const char *name, UsbStorageChunk chunk, void *context)
 long usb_storage_read_at(const char *name, uint32_t offset, uint8_t *out, size_t cap)
 {
     const char *const drive = volume();
-    char path[24];
+    char path[USB_STORAGE_PATH_MAX + 4];
     FIL file;
     UINT got = 0u;
 
@@ -819,7 +819,7 @@ int usb_storage_test(void)
     static const char k_text[] = "RP2350pc storage test: written and read back\r\n";
     static char back[sizeof k_text];
     const char *const drive = volume();
-    char path[24];
+    char path[USB_STORAGE_PATH_MAX + 4];
     FIL file;
     UINT got = 0u;
 
@@ -1007,7 +1007,7 @@ int usb_storage_append(const char *name, const void *data, size_t length)
     {
         return -1;
     }
-    char path[24];
+    char path[USB_STORAGE_PATH_MAX + 4];
 
     (void)snprintf(path, sizeof path, "%s%s", volume(), name);
     s_busy = true;
