@@ -342,7 +342,8 @@ typedef struct RtTek4014
     int alpha_y;  /**< its bottom row */
     int size;     /**< character size, 0 (ESC 8, 74 x 35) to 3 (ESC ;, 133 x 64) */
     int margin;   /**< 0, or 512 after a line feed past the bottom */
-    int pattern;  /**< line style ESC ` a b c d, 0 to 4; drawn solid (not built) */
+    int pattern;  /**< line style ESC ` a b c d, 0 to 4: solid, dotted, dot-dash, short, long */
+    bool drew;    /**< a vector was drawn since alpha mode was left; CR then goes to margin 1 */
     bool gin;     /**< ESC SUB: waiting for a graphic input pick */
     int esc;      /**< 1 after ESC */
 } RtTek4014;

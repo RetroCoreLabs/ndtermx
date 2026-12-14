@@ -164,6 +164,35 @@ void rt_draw_fill(const RtSurface *s, RtRect rect, RtRect clip, uint32_t color)
     }
 }
 
+bool rt_draw_mono_row(const RtSurface *s, RtRect line, const uint8_t *bits, RtRect clip,
+                      uint32_t ink, uint32_t ground)
+{
+    const RtRect r = both(line, clip);
+
+    if ((s->format != RT_PIXEL_MONO1) || ((line.x % 8) != 0) || (line.h != 1) || (r.h != 1) ||
+        (r.x != line.x) || (r.w != line.w))
+    {
+        return false;
+    }
+    const uint8_t one = (packed_level(s->format, ink) != 0u) ? 0xFFu : 0u;
+    const uint8_t zero = (packed_level(s->format, ground) != 0u) ? 0xFFu : 0u;
+    uint8_t *const at = (uint8_t *)s->pixels + ((size_t)line.y * s->stride) + (line.x / 8);
+    const int whole = line.w / 8;
+
+    for (int i = 0; i < whole; i++)
+    {
+        at[i] = (uint8_t)((bits[i] & one) | (~bits[i] & zero));
+    }
+    if ((line.w % 8) != 0) /* the last byte is shared with what is beside the row */
+    {
+        const uint8_t mask = (uint8_t)(0xFF00u >> (unsigned)(line.w % 8));
+        const uint8_t value = (uint8_t)((bits[whole] & one) | (~bits[whole] & zero));
+
+        at[whole] = (uint8_t)((at[whole] & ~mask) | (value & mask));
+    }
+    return true;
+}
+
 void rt_draw_glyph(const RtSurface *s, const RtGlyphDraw *g, int x, int y, RtRect clip,
                    uint32_t color)
 {

@@ -748,6 +748,218 @@ static void test_tek4014(void)
     close_fixture(&f);
 }
 
+/* A VT100 in its 4014 mode after one stream, and how many dots of the picture are lit. */
+static int tek4014_dots(const char *stream)
+{
+    Fixture f = open_fixture(RT_MODEL_VT100, NULL);
+
+    put(&f, "\x1b[?38h");
+    put(&f, stream);
+    const int lit = tek4014_lit(rt_term_tek4014(f.t));
+
+    close_fixture(&f);
+    return lit;
+}
+
+/* A line of 33 dots across: GS, (0, 0), (32, 0). */
+#define TEK_LINE "\x1d\x20\x60\x20\x40\x20\x60\x21\x40"
+
+/* CR ends a drawing (4014 user manual, control characters: "resets Terminal from Graph to Alpha
+   Mode; cancels crosshair cursor"): the text after it is text, at the margin. Before 14 December
+   2026 the letters were taken as points. */
+static void test_tek4014_cr(void)
+{
+    const int line = tek4014_dots(TEK_LINE);
+    const int text = tek4014_dots("\x1b\x0cHELLO");
+
+    CHECK_INT(line, 33);
+    CHECK(text > 100);
+    /* PAGE takes the line away: what is left is the text alone */
+    CHECK_INT(tek4014_dots(TEK_LINE "\r\x1b\x0cHELLO"), text);
+    CHECK(tek4014_dots(TEK_LINE "\rHELLO") > 100);
+
+    Fixture f = open_fixture(RT_MODEL_VT100, NULL);
+
+    put(&f, "\x1b[?38h" TEK_LINE "\r");
+    const RtTek4014 *const p = rt_term_tek4014(f.t);
+
+    CHECK_INT(p->decoder.mode, RT_TEK_ALPHA);
+    CHECK_INT(p->alpha_x, 0); /* margin 1 after a vector */
+    put(&f, "\x1b\x1a");
+    CHECK(rt_term_gin_waiting(f.t));
+    put(&f, "\r");
+    CHECK(!rt_term_gin_waiting(f.t));
+    close_fixture(&f);
+}
+
+/* The line styles ESC ` a b c d (4014 user manual, Table F-4): which of 33 dots are lit. Every
+   vector starts with the longest dash (Appendix F, "Written Vectors"). */
+static void test_tek4014_styles(void)
+{
+    static const struct
+    {
+        const char *style;
+        const char *dots;
+    } k_styles[] = {
+        {"\x1b`", "#################################"},
+        {"\x1b" "a", "#.#.#.#.#.#.#.#.#.#.#.#.#.#.#.#.#"},
+        {"\x1b" "b", "####....#.......####....#.......#"},
+        {"\x1b" "c", "##..##..##..##..##..##..##..##..#"},
+        {"\x1b" "d", "####....####....####....####....#"},
+        {"\x1b" "d\x1b" "e", "#################################"},
+    };
+
+    for (size_t i = 0u; i < (sizeof k_styles / sizeof k_styles[0]); i++)
+    {
+        Fixture f = open_fixture(RT_MODEL_VT100, NULL);
+        char got[34];
+
+        put(&f, "\x1b[?38h");
+        put(&f, k_styles[i].style);
+        put(&f, TEK_LINE);
+        const RtTek4014 *const p = rt_term_tek4014(f.t);
+
+        for (int x = 0; x < 33; x++)
+        {
+            got[x] = ((p->dots[0][x / 8] & (0x80u >> (unsigned)(x % 8))) != 0u) ? '#' : '.';
+        }
+        got[33] = '\0';
+        CHECK_STR(got, k_styles[i].dots);
+        close_fixture(&f);
+    }
+}
+
+/* Is pixel (px, py) of an area lit? Dot by dot, as rt_tek4014_paint did until 14 December 2026:
+   the rule the faster routine must keep. */
+static bool slow_pixel(const RtTek4014 *p, int w, int h, int px, int py)
+{
+    const int top = (RT_TEK4014_HEIGHT - 1) - ((py * RT_TEK4014_HEIGHT) / h);
+    const int bottom_end =
+        (RT_TEK4014_HEIGHT - 1) - ((((py + 1) * RT_TEK4014_HEIGHT) / h) - 1);
+    const int y_last = (bottom_end < top) ? bottom_end : top;
+    const int x0 = (px * RT_TEK4014_WIDTH) / w;
+    int x1 = ((px + 1) * RT_TEK4014_WIDTH) / w;
+
+    x1 = (x1 > x0) ? x1 : (x0 + 1);
+    for (int y = y_last; y <= top; y++)
+    {
+        for (int x = x0; x < x1; x++)
+        {
+            if ((p->dots[y][x / 8] & (0x80u >> (unsigned)(x % 8))) != 0u)
+            {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+/* rt_tek4014_paint at sizes smaller and larger than the picture, in both pixel formats, with
+   empty, full, sparse and dense pictures: every pixel as slow_pixel says. */
+static void test_tek4014_paint(void)
+{
+    static const int k_sizes[][2] = {{640, 350},  {720, 400}, {1024, 780}, {1, 1},     {7, 1000},
+                                     {1600, 900}, {333, 91},  {1025, 781}, {1023, 779}, {2100, 3},
+                                     {128, 50},   {256, 50},  {384, 50},   {512, 50},   {768, 50},
+                                     {896, 50}};
+    static RtTek4014 p;
+    static uint32_t pixels[2100 * 1010];
+    uint32_t seed = 1u;
+
+    for (int picture = 0; picture < 5; picture++)
+    {
+        memset(&p, 0, sizeof p);
+        for (int y = 0; y < RT_TEK4014_HEIGHT; y++)
+        {
+            for (int i = 0; i < RT_TEK4014_ROW_BYTES; i++)
+            {
+                seed = (seed * 1103515245u) + 12345u;
+                const unsigned r = (seed >> 16u) & 0x7FFFu;
+
+                p.dots[y][i] = (uint8_t)((picture == 1)   ? 0xFFu
+                                         : (picture == 2) ? (((r % 97u) == 0u) ? (r % 251u) : 0u)
+                                         : (picture == 3) ? (r & 0xFFu)
+                                         : (picture == 4) ? (((y % 50) == 0) ? 0xFFu : 0u)
+                                                          : 0u);
+            }
+        }
+        p.dots[0][0] = (picture == 2) ? 0x80u : p.dots[0][0]; /* the corners */
+        p.dots[RT_TEK4014_HEIGHT - 1][RT_TEK4014_ROW_BYTES - 1] |= (picture == 2) ? 0x01u : 0u;
+        for (size_t n = 0u; n < (2u * (sizeof k_sizes / sizeof k_sizes[0])); n++)
+        {
+            const int w = k_sizes[n / 2u][0];
+            const int h = k_sizes[n / 2u][1];
+            const bool mono = (n % 2u) == 1u;
+            const size_t stride = mono ? (((size_t)w + 7u) / 8u) : ((size_t)w * 4u);
+            const RtPixelFormat format = mono ? RT_PIXEL_MONO1 : RT_PIXEL_ARGB32;
+            const RtSurface surface = {pixels, w, h, stride, format};
+            int wrong = 0;
+
+            memset(pixels, 0x55, stride * (size_t)h); /* neither ink nor ground */
+            rt_tek4014_paint(&p, &surface, (RtRect){0, 0, w, h}, 0xFFFFFFFFu, 0xFF000000u);
+            for (int y = 0; y < h; y++)
+            {
+                const uint8_t *const bytes = (const uint8_t *)pixels + ((size_t)y * stride);
+
+                for (int x = 0; x < w; x++)
+                {
+                    const bool want = slow_pixel(&p, w, h, x, y);
+                    const bool bit = (bytes[x / 8] & (0x80u >> (unsigned)(x % 8))) != 0u;
+                    const uint32_t colour = want ? 0xFFFFFFFFu : 0xFF000000u;
+                    const bool right =
+                        mono ? (bit == want)
+                             : (pixels[((size_t)y * (size_t)w) + (size_t)x] == colour);
+
+                    wrong += right ? 0 : 1;
+                }
+            }
+            check_int(wrong, 0, __LINE__, mono ? "wrong pixels, 1 bit" : "wrong pixels, 32 bits");
+        }
+    }
+}
+
+/* The picture in a part of a 1-bit surface, starting on a byte and not, and hanging over the
+   edges: the same pixels, dark ink on a lit ground, and nothing outside the area touched. */
+static void test_tek4014_paint_area(void)
+{
+    static const RtRect k_areas[] = {
+        {8, 5, 640, 350},     {3, 5, 637, 350},   {16, 0, 101, 60},
+        {-9, -4, 300, 200},   {600, 380, 99, 90}, {5, 7, 640, 350},
+        {200, 100, 640, 350}, {-8, 0, 640, 350},
+    };
+    static RtTek4014 p;
+    static uint8_t pixels[90 * 400];
+    const RtSurface surface = {pixels, 720, 400, 90u, RT_PIXEL_MONO1};
+
+    memset(&p, 0, sizeof p);
+    for (size_t i = 0u; i < sizeof p.dots; i += 7u)
+    {
+        p.dots[i / RT_TEK4014_ROW_BYTES][i % RT_TEK4014_ROW_BYTES] = (uint8_t)(i * 37u);
+    }
+    for (size_t n = 0u; n < (sizeof k_areas / sizeof k_areas[0]); n++)
+    {
+        const RtRect a = k_areas[n];
+        int wrong = 0;
+
+        memset(pixels, 0xA5, sizeof pixels);
+        rt_tek4014_paint(&p, &surface, a, 0xFF000000u, 0xFFFFFFFFu);
+        for (int y = 0; y < 400; y++)
+        {
+            for (int x = 0; x < 720; x++)
+            {
+                const unsigned mask = 0x80u >> (unsigned)(x % 8);
+                const bool inside =
+                    (x >= a.x) && (x < (a.x + a.w)) && (y >= a.y) && (y < (a.y + a.h));
+                const bool want = inside ? !slow_pixel(&p, a.w, a.h, x - a.x, y - a.y)
+                                         : ((0xA5u & mask) != 0u);
+
+                wrong += (((pixels[(y * 90) + (x / 8)] & mask) != 0u) != want) ? 1 : 0;
+            }
+        }
+        check_int(wrong, 0, __LINE__, "wrong pixels in or beside the area");
+    }
+}
+
 /* ---- C# against C: the points of every captured stream in tests/tek ----
    tests/tek/expected-csharp.txt is written by the C# RetroTerm (CTektronixCaseWriterTests): for
    each stream, each point its decoder hands over, as "move|draw|point X Y [dots] [pattern N]".
@@ -1093,6 +1305,10 @@ int main(int argc, char **argv)
         {"clear_picture", test_clear_picture},
         {"dot_at", test_dot_at},
         {"tek4014", test_tek4014},
+        {"tek4014_cr", test_tek4014_cr},
+        {"tek4014_styles", test_tek4014_styles},
+        {"tek4014_paint", test_tek4014_paint},
+        {"tek4014_paint_area", test_tek4014_paint_area},
         {"csharp_streams", test_csharp_streams},
     };
 

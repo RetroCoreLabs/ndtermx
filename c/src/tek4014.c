@@ -61,9 +61,20 @@ static void put_dot(RtTek4014 *p, int x, int y)
     }
 }
 
-/* A solid line, Bresenham; the line styles are not built (unverified which dots each lights). */
+/* The line styles ESC ` a b c d (4014 user manual, Table F-4), 16 dots each, highest bit first.
+   The manual names them and prints no lengths: these are the C# RetroTerm's own choice
+   (LinePattern.cs, LinePatternMask), so that both programs draw the same dashes. */
+#define PATTERN_BITS 16u
+static const uint16_t k_patterns[5] = {0xFFFFu, 0xAAAAu, 0xF080u, 0xCCCCu, 0xF0F0u};
+
+/* A line in the selected style, Bresenham. Every vector starts at the beginning of the longest
+   dash of its pattern (manual Appendix F, "Written Vectors"), so the pattern does not run on
+   from one vector to the next, as it does in the C#. */
 static void line(RtTek4014 *p, int x0, int y0, int x1, int y1)
 {
+    const unsigned pattern = k_patterns[p->pattern];
+    unsigned step = 0u;
+
     const int dx = (x1 > x0) ? (x1 - x0) : (x0 - x1);
     const int dy = (y1 > y0) ? (y0 - y1) : (y1 - y0); /* negative */
     const int sx = (x0 < x1) ? 1 : -1;
@@ -72,7 +83,11 @@ static void line(RtTek4014 *p, int x0, int y0, int x1, int y1)
 
     for (;;)
     {
-        put_dot(p, x0, y0);
+        if ((pattern & (0x8000u >> (step % PATTERN_BITS))) != 0u)
+        {
+            put_dot(p, x0, y0);
+        }
+        step++;
         if ((x0 == x1) && (y0 == y1))
         {
             break;
@@ -105,6 +120,7 @@ static void point(void *context, const RtTekDecoder *d, int x, int y)
     else if (!d->next_starts_figure)
     {
         line(p, p->last_x, p->last_y, x, y);
+        p->drew = true;
     }
     p->last_x = x;
     p->last_y = y;
@@ -168,9 +184,6 @@ static RtTek4014Action alpha(RtTek4014 *p, uint8_t byte)
     case 0x0A:
         line_feed(p);
         return RT_TEK4014_NONE;
-    case 0x0D:
-        p->alpha_x = p->margin;
-        return RT_TEK4014_NONE;
     default:
         break;
     }
@@ -232,7 +245,28 @@ static RtTek4014Action escape(RtTek4014 *p, uint8_t byte, uint8_t reply[5])
     {
         p->pattern = byte - '`'; /* a line style, not a reset (EK-VT3XX-GP-002 p.215) */
     }
+    else if ((byte >= 'e') && (byte <= 'g'))
+    {
+        p->pattern = 0; /* solid again (the same page; the 4014 manual has no e, f, g) */
+    }
     return RT_TEK4014_NONE;
+}
+
+/* CR in any mode: back to alpha and to the margin, and the cross-hair goes (4014 user manual,
+   control characters: "resets Terminal from Graph to Alpha Mode; cancels crosshair cursor").
+   After a vector the margin is margin 1 ("Program Commands" of the same manual). xterm leaves
+   its plot mode on CR too (Tekproc.c, CASE_CR). */
+static void carriage_return(RtTek4014 *p)
+{
+    if ((p->decoder.mode != RT_TEK_ALPHA) && p->drew)
+    {
+        p->margin = 0;
+    }
+    p->decoder.mode = RT_TEK_ALPHA;
+    rt_tek_begin_figure(&p->decoder);
+    p->drew = false;
+    p->gin = false;
+    p->alpha_x = p->margin;
 }
 
 RtTek4014Action rt_tek4014_feed(RtTek4014 *p, uint8_t byte, uint8_t reply[5])
@@ -250,6 +284,15 @@ RtTek4014Action rt_tek4014_feed(RtTek4014 *p, uint8_t byte, uint8_t reply[5])
     {
         p->esc = 1;
         return RT_TEK4014_NONE;
+    }
+    if (byte == 0x0Du)
+    {
+        carriage_return(p);
+        return RT_TEK4014_NONE;
+    }
+    if (p->decoder.mode == RT_TEK_ALPHA)
+    {
+        p->drew = false; /* counted from the byte that leaves alpha mode */
     }
     if (rt_tek_feed(&p->decoder, byte, point, p))
     {
@@ -279,9 +322,240 @@ int rt_tek4014_gin(RtTek4014 *p, uint8_t lead, int x, int y, uint8_t report[5])
     return 5;
 }
 
-static bool lit(const RtTek4014 *p, int x, int y)
+#define ROW_WORDS (RT_TEK4014_ROW_BYTES / 4)
+
+/* The source rows first to last ORed into one row, bit 31 of word 0 the leftmost dot. Returns
+   false when nothing in them is lit. */
+static bool merge_rows(const RtTek4014 *p, int first, int last, uint32_t row[ROW_WORDS])
 {
-    return (p->dots[y][x / 8] & (0x80u >> (unsigned)(x % 8))) != 0u;
+    uint32_t sum[ROW_WORDS] = {0u};
+    uint32_t any = 0u;
+
+    for (int y = first; y <= last; y++)
+    {
+        for (int i = 0; i < ROW_WORDS; i++)
+        {
+            uint32_t word = 0u;
+
+            memcpy(&word, &p->dots[y][i * 4], sizeof word);
+            sum[i] |= word;
+            any |= word;
+        }
+    }
+    if (any == 0u)
+    {
+        return false;
+    }
+    for (int i = 0; i < ROW_WORDS; i++)
+    {
+        uint8_t b[4];
+
+        memcpy(b, &sum[i], sizeof b);
+        row[i] = ((uint32_t)b[0] << 24u) | ((uint32_t)b[1] << 16u) | ((uint32_t)b[2] << 8u) | b[3];
+    }
+    return true;
+}
+
+/* The first dot from x on that is lit (flip 0) or dark (flip all ones); RT_TEK4014_WIDTH when
+   there is none. */
+static int next_dot(const uint32_t row[ROW_WORDS], int x, uint32_t flip)
+{
+    if (x >= RT_TEK4014_WIDTH)
+    {
+        return RT_TEK4014_WIDTH;
+    }
+    int i = x / 32;
+    uint32_t word = (row[i] ^ flip) & (0xFFFFFFFFu >> (unsigned)(x % 32));
+
+    while (word == 0u)
+    {
+        i++;
+        if (i == ROW_WORDS)
+        {
+            return RT_TEK4014_WIDTH;
+        }
+        word = row[i] ^ flip;
+    }
+    return (i * 32) + __builtin_clz(word);
+}
+
+/* n * width / RT_TEK4014_WIDTH, rounded up. */
+static int scaled_up(int n, int width)
+{
+    return ((n * width) + RT_TEK4014_WIDTH - 1) / RT_TEK4014_WIDTH;
+}
+
+/* The next run of lit pixels in a row of width pixels, from dot *dot on; *dot moves past it.
+   Pixel px shows the dots from px * W / width up to, not with, (px + 1) * W / width, and at
+   least one. So the dots from a to b light the pixels from the first whose dots end after a to
+   the last whose dots start at or before b. Runs that touch or share a pixel come as one. */
+static bool next_run(const uint32_t row[ROW_WORDS], int width, int *dot, int *first, int *last)
+{
+    int from = next_dot(row, *dot, 0u);
+
+    if (from == RT_TEK4014_WIDTH)
+    {
+        return false;
+    }
+    const int by_end = scaled_up(from + 1, width) - 1;
+    const int by_start = scaled_up(from, width);
+
+    *first = (by_end < by_start) ? by_end : by_start;
+    for (;;)
+    {
+        const int to = next_dot(row, from, 0xFFFFFFFFu); /* the first dark dot after the run */
+
+        *last = scaled_up(to, width) - 1;
+        from = next_dot(row, to, 0u);
+        *dot = from;
+        if ((from == RT_TEK4014_WIDTH) || ((scaled_up(from + 1, width) - 1) > (*last + 1)))
+        {
+            return true;
+        }
+    }
+}
+
+#define BITS_MAX 512 /* bytes of a row of pixels put together in bits: 4096 pixels */
+
+/* A byte of 8 dots as pixels, for widths where every 8 dots give the same whole number of
+   pixels, 1 to 8 (640 is 5, the RP2350pc's width). */
+typedef struct
+{
+    int pixels;         /* for 8 dots; 0: this width has no table */
+    uint8_t bits[256];  /* the pixels of each byte, in its low bits */
+} DotTable;
+
+static void make_table(DotTable *table, const RtSurface *surface, int width)
+{
+    table->pixels = 0;
+    if ((surface->format != RT_PIXEL_MONO1) || ((width % RT_TEK4014_ROW_BYTES) != 0) ||
+        (width > RT_TEK4014_WIDTH))
+    {
+        return;
+    }
+    table->pixels = width / RT_TEK4014_ROW_BYTES;
+    for (unsigned dots = 0u; dots < 256u; dots++)
+    {
+        unsigned out = 0u;
+
+        for (int px = 0; px < table->pixels; px++)
+        {
+            /* dots a up to, not with, b: the rule of next_run; b never passes the byte */
+            const unsigned a = (unsigned)((px * 8) / table->pixels);
+            const unsigned b = (unsigned)(((px + 1) * 8) / table->pixels);
+            const unsigned under = (0xFFu >> a) & ~(0xFFu >> b);
+
+            out = (out << 1u) | (((dots & under) != 0u) ? 1u : 0u);
+        }
+        table->bits[dots] = (uint8_t)out;
+    }
+}
+
+/* A row through the table: 32 dots at a time, dark ones at once. */
+static void bits_by_table(const uint32_t row[ROW_WORDS], const DotTable *table,
+                          uint8_t bits[BITS_MAX])
+{
+    const unsigned n = (unsigned)table->pixels;
+    uint32_t held = 0u; /* pixels not written yet, the newest in the low bits */
+    unsigned count = 0u;
+    size_t at = 0u;
+
+    for (int i = 0; i < ROW_WORDS; i++)
+    {
+        const uint32_t word = row[i];
+        const uint32_t pixels =
+            (word == 0u) ? 0u
+                         : (((uint32_t)table->bits[word >> 24u] << (3u * n)) |
+                            ((uint32_t)table->bits[(word >> 16u) & 0xFFu] << (2u * n)) |
+                            ((uint32_t)table->bits[(word >> 8u) & 0xFFu] << n) |
+                            table->bits[word & 0xFFu]);
+
+        /* 4 n pixels, two halves: held never has more than 7 + 16 bits */
+        held = (held << (2u * n)) | (pixels >> (2u * n));
+        count += 2u * n;
+        while (count >= 8u)
+        {
+            count -= 8u;
+            bits[at++] = (uint8_t)(held >> count);
+        }
+        held = (held << (2u * n)) | (pixels & ((1u << (2u * n)) - 1u));
+        count += 2u * n;
+        while (count >= 8u)
+        {
+            count -= 8u;
+            bits[at++] = (uint8_t)(held >> count);
+        }
+    }
+}
+
+/* A row run by run, for any width. */
+static void bits_by_runs(const uint32_t row[ROW_WORDS], int width, uint8_t bits[BITS_MAX])
+{
+    int dot = 0;
+    int first = 0;
+    int last = -1;
+
+    memset(bits, 0, ((size_t)width + 7u) / 8u);
+    while (next_run(row, width, &dot, &first, &last))
+    {
+        const int a = first / 8;
+        const int b = last / 8;
+        const uint8_t head = (uint8_t)(0xFFu >> (unsigned)(first % 8));
+        const uint8_t tail = (uint8_t)(0xFF00u >> (unsigned)((last % 8) + 1));
+
+        if (a == b)
+        {
+            bits[a] |= (uint8_t)(head & tail);
+            continue;
+        }
+        bits[a] |= head;
+        memset(&bits[a + 1], 0xFF, (size_t)(b - a - 1));
+        bits[b] |= tail;
+    }
+}
+
+/* One row of pixels. On a 1-bit surface the row is put together as bits and written whole;
+   otherwise its runs are filled. */
+static void paint_row(const uint32_t row[ROW_WORDS], const DotTable *table,
+                      const RtSurface *surface, RtRect line, RtRect clip, uint32_t ink,
+                      uint32_t ground)
+{
+    int dot = 0;
+    int first = 0;
+    int last = -1;
+
+    if ((surface->format == RT_PIXEL_MONO1) && (line.w <= (BITS_MAX * 8)))
+    {
+        uint8_t bits[BITS_MAX];
+
+        if (table->pixels > 0)
+        {
+            bits_by_table(row, table, bits);
+        }
+        else
+        {
+            bits_by_runs(row, line.w, bits);
+        }
+        if (rt_draw_mono_row(surface, line, bits, clip, ink, ground))
+        {
+            return;
+        }
+    }
+    int px = 0; /* drawn up to here */
+
+    while (next_run(row, line.w, &dot, &first, &last))
+    {
+        if (first > px)
+        {
+            rt_draw_fill(surface, (RtRect){line.x + px, line.y, first - px, 1}, clip, ground);
+        }
+        rt_draw_fill(surface, (RtRect){line.x + first, line.y, last - first + 1, 1}, clip, ink);
+        px = last + 1;
+    }
+    if (px < line.w)
+    {
+        rt_draw_fill(surface, (RtRect){line.x + px, line.y, line.w - px, 1}, clip, ground);
+    }
 }
 
 void rt_tek4014_paint(const RtTek4014 *p, const RtSurface *surface, RtRect area, uint32_t ink,
@@ -292,44 +566,39 @@ void rt_tek4014_paint(const RtTek4014 *p, const RtSurface *surface, RtRect area,
         return;
     }
     const RtRect clip = {0, 0, surface->width, surface->height};
+    uint32_t row[ROW_WORDS];
+    DotTable table;
+    int merged_first = -1;
+    int merged_last = -1;
+    bool any = false;
 
+    make_table(&table, surface, area.w);
     /* A pixel shows the dots under it: when the picture is made smaller, a pixel is lit when
        any dot it covers is lit, so no line or text dot is lost (Ronny, 10 December 2026: the
-       grid lost most of its lines); when it is made larger, the dot under the pixel's middle. */
+       grid lost most of its lines); when it is made larger, the dot under the pixel's middle.
+       The rows a pixel row covers are first put together in RAM: testing each dot by itself took
+       189 ms for 640 x 350 on the RP2350pc, whose picture is in PSRAM (14 December 2026). */
     for (int py = 0; py < area.h; py++)
     {
         const int top = (RT_TEK4014_HEIGHT - 1) - ((py * RT_TEK4014_HEIGHT) / area.h);
         const int bottom_end =
             (RT_TEK4014_HEIGHT - 1) - ((((py + 1) * RT_TEK4014_HEIGHT) / area.h) - 1);
-        const int y_last = (bottom_end < top) ? bottom_end : top;
-        int start = 0;
-        bool on = false;
+        const int first = (bottom_end < top) ? bottom_end : top;
+        const RtRect line = {area.x, area.y + py, area.w, 1};
 
-        for (int px = 0; px <= area.w; px++)
+        if ((first != merged_first) || (top != merged_last)) /* made larger: the same dots again */
         {
-            bool now = false;
-
-            if (px < area.w)
-            {
-                const int x0 = (px * RT_TEK4014_WIDTH) / area.w;
-                int x1 = ((px + 1) * RT_TEK4014_WIDTH) / area.w;
-
-                x1 = (x1 > x0) ? x1 : (x0 + 1);
-                for (int y = y_last; (y <= top) && !now; y++)
-                {
-                    for (int x = x0; (x < x1) && !now; x++)
-                    {
-                        now = lit(p, x, y);
-                    }
-                }
-            }
-            if ((px > 0) && ((px == area.w) || (now != on)))
-            {
-                rt_draw_fill(surface, (RtRect){area.x + start, area.y + py, px - start, 1}, clip,
-                             on ? ink : ground);
-                start = px;
-            }
-            on = now;
+            any = merge_rows(p, first, top, row);
+            merged_first = first;
+            merged_last = top;
+        }
+        if (any)
+        {
+            paint_row(row, &table, surface, line, clip, ink, ground);
+        }
+        else
+        {
+            rt_draw_fill(surface, line, clip, ground);
         }
     }
 }
