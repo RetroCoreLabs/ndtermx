@@ -65,7 +65,7 @@ const HdmiTiming *hdmi_timing(HdmiMode mode);
 /**
  * @brief Start sending; from then on the picture is read every frame by DMA. clk_sys must
  *        already be hdmi_timing(mode)->sys_clock_khz (set_sys_clock_khz), as the HSTX runs
- *        from it. Takes core 1 (multicore_launch_core1) and two DMA channels; call once.
+ *        from it. Takes core 1 (multicore_launch_core1) and two DMA channels until hdmi_stop.
  * @param mode       The signal.
  * @param picture    width / 8 * height bytes of the mode, 1 bit a dot, leftmost dot in the
  *                   highest bit of a byte (RT_PIXEL_MONO1); kept, not owned. Draw into it at any
@@ -73,6 +73,13 @@ const HdmiTiming *hdmi_timing(HdmiMode mode);
  * @param foreground The colour of a 1 bit, 0xRRGGBB; a 0 bit is black.
  */
 void hdmi_start(HdmiMode mode, const uint8_t *picture, uint32_t foreground);
+
+/**
+ * @brief Stop sending: core 1, the two DMA channels and the HSTX are free again, and hdmi_start
+ *        can be called with another mode. The monitor has no signal meanwhile. Nothing when
+ *        hdmi_start has not been called.
+ */
+void hdmi_stop(void);
 
 /**
  * @brief Change the colours while sending: the colour of a 1 bit and of a 0 bit, 0xRRGGBB

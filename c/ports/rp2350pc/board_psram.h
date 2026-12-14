@@ -8,6 +8,7 @@
 #ifndef BOARD_PSRAM_H
 #define BOARD_PSRAM_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -40,5 +41,12 @@ const BoardPsram *board_psram(void);
  * @return The address (XIP_BASE + 16 MB, pico-sdk psram_check_address).
  */
 uint8_t *board_psram_base(void);
+
+/**
+ * @brief Set the PSRAM's timing again after clk_sys has changed; what it holds stays. Core 1 must
+ *        not run (hdmi_stop): the flash cannot be read for a moment.
+ * @return true, also when there is no PSRAM; false when the timing could not be set.
+ */
+bool board_psram_retime(void);
 
 #endif

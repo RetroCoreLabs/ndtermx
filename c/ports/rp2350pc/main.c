@@ -323,22 +323,23 @@ static void on_key(const KeyEvent *event, uint8_t usage, void *context)
 }
 #endif
 
+static bool s_colours_set; /* the HDMI table has the settings' colours (apply_colours) */
+
 /* The screen colours of the F12 Colours page (Ronny, 9 December 2026: "colour/themes"), from
  * the settings' colours (rt_colours.h sets, or own colours); given to the HDMI table when they
  * change. */
 static void apply_colours(void)
 {
     static RtColours s_applied;
-    static bool s_done;
     const RtColours *const now = &s_app.session.settings.colours;
     RtLook look = rt_render_look(RT_MODEL_TDV2200);
 
-    if (s_done && (memcmp(now, &s_applied, sizeof s_applied) == 0))
+    if (s_colours_set && (memcmp(now, &s_applied, sizeof s_applied) == 0))
     {
         return;
     }
     s_applied = *now;
-    s_done = true;
+    s_colours_set = true;
     rt_colours_apply(now, &look);
     hdmi_set_colours(look.foreground & 0xFFFFFFu, look.background & 0xFFFFFFu);
 }
@@ -480,8 +481,12 @@ static HdmiMode video_mode_at_start(void)
     return edid_has_720x400_70(&s_edid) ? HDMI_MODE_720X400 : HDMI_MODE_720X480;
 }
 
-/* Use a video mode: keep it in the settings and restart, as the clock, the HSTX and the picture are set up once at start. A watchdog restart
- * with no fault kept is not reported as a fault (fault.c, fault_take_report). A monitor that
+static bool s_video_wanted; /* s_video_next is to be used: the main loop does it (change_video) */
+static HdmiMode s_video_next;
+
+/* Use a video mode: kept in the settings; the main loop changes to it at the start of its next
+ * pass. The board restarted for this until 14 December 2026, and the restart took the power of
+ * the USB sockets away, with it an ND-120 on an FPGA that ran SINTRAN (Ronny). A monitor that
  * can not show the mode shows nothing; the same keys go on to the next one. */
 static void use_video(HdmiMode next)
 {
@@ -491,15 +496,10 @@ static void use_video(HdmiMode next)
     (void)snprintf(s_app.saved.video, sizeof s_app.saved.video, "%s", name);
     if (app_host_settings_save(&s_app, &s_app.saved) != 0)
     {
-        LOG(LOG_CAT_MAIN, LOG_ERROR, "video %s: the settings could not be saved", name);
-        return; /* no restart: it would come back in the same mode */
+        LOG(LOG_CAT_MAIN, LOG_ERROR, "video %s: not kept, the next start has the old mode", name);
     }
-    LOG(LOG_CAT_MAIN, LOG_INFO, "video %s: restart", name);
-    watchdog_reboot(0u, 0u, 10u);
-    for (;;)
-    {
-        tight_loop_contents();
-    }
+    s_video_next = next;
+    s_video_wanted = true;
 }
 
 /* The next (step 1) or the previous (step -1) video mode, round. */
@@ -507,7 +507,9 @@ static HdmiMode next_video(int step)
 {
     const int count = (int)HDMI_MODE_COUNT;
 
-    return (HdmiMode)(((((int)s_video_mode + step) % count) + count) % count);
+    const int from = (int)(s_video_wanted ? s_video_next : s_video_mode);
+
+    return (HdmiMode)((((from + step) % count) + count) % count);
 }
 
 /* Win+Left and Win+Right: the previous and the next video mode, so a monitor that shows
@@ -2675,6 +2677,56 @@ static void connect_line(void)
     LOG(LOG_CAT_LINE, LOG_ERROR, "line: not open: %s", error);
 }
 
+/* The terminal's place in the HDMI picture of a mode (s_surface, s_fits). */
+static void place_terminal(const HdmiTiming *timing)
+{
+    /* The TDV 2200 look sizes the picture: make_surface takes the TDV cell for any model. */
+    const RtLook look = rt_render_look(RT_MODEL_TDV2200);
+
+    s_fits = make_surface(s_app.session.term, &look, timing, &s_surface);
+    /* The terminal's own picture: as wide and high as its place, packed rows (compose). */
+    s_term_surface = (RtSurface){s_term_pixels, s_surface.width, s_surface.height,
+                                 (size_t)s_surface.width / 8u, RT_PIXEL_MONO1};
+    s_fits = s_fits && ((s_term_surface.stride * (size_t)s_surface.height) <= sizeof s_term_pixels);
+}
+
+/* Change to the video mode of use_video without a restart: the line, USB and the power of its
+   sockets stay as they are. Their clocks, and the SD card's, come from the USB PLL
+   (set_sys_clock_pll, pico-sdk clocks.c); only clk_sys changes, which the HSTX and the PSRAM
+   follow. */
+static void change_video(void)
+{
+    const HdmiTiming *const timing = hdmi_timing(s_video_next);
+    const uint64_t start_us = time_us_64();
+
+    s_video_wanted = false;
+    if (s_video_next == s_video_mode)
+    {
+        return;
+    }
+    hdmi_stop();
+    (void)set_sys_clock_khz(timing->sys_clock_khz, true);
+    const bool psram_ok = board_psram_retime();
+
+    s_video_mode = s_video_next;
+    memset(s_picture, 0, sizeof s_picture);
+    if (k_edge_box && edge_box_fits(timing))
+    {
+        draw_edge_box(timing);
+    }
+    place_terminal(timing);
+    hdmi_start(s_video_mode, s_picture, SCREEN_GREEN);
+    s_colours_set = false;     /* hdmi_start made the table green on black */
+    s_app.picture_on = false;  /* a picture file or a test picture was laid out for the old mode */
+    s_test_shown = false;
+    s_gfx_sum = 0u;
+    s_repaint_all = true;
+    s_app.menu_changed = true;
+    LOG(LOG_CAT_MAIN, psram_ok ? LOG_INFO : LOG_ERROR, "video %s: changed in %lu us, psram %s",
+        hdmi_mode_name(s_video_mode), (unsigned long)(time_us_64() - start_us),
+        psram_ok ? "ok" : "NOT set");
+}
+
 /* Start the program: settings from flash, the terminal, the menu's layer, the line. False when
    the terminal could not be made. */
 static bool start_program(const HdmiTiming *timing)
@@ -2693,14 +2745,7 @@ static bool start_program(const HdmiTiming *timing)
     {
         LOG(LOG_CAT_MAIN, LOG_WARN, "settings: %s", error); /* a bad line was left out */
     }
-    /* The TDV 2200 look sizes the picture: make_surface takes the TDV cell for any model. */
-    const RtLook look = rt_render_look(RT_MODEL_TDV2200);
-
-    s_fits = make_surface(s_app.session.term, &look, timing, &s_surface);
-    /* The terminal's own picture: as wide and high as its place, packed rows (compose). */
-    s_term_surface = (RtSurface){s_term_pixels, s_surface.width, s_surface.height,
-                                 (size_t)s_surface.width / 8u, RT_PIXEL_MONO1};
-    s_fits = s_fits && ((s_term_surface.stride * (size_t)s_surface.height) <= sizeof s_term_pixels);
+    place_terminal(timing);
     s_app.menu.has_tests = true; /* the F12 menu shows the Test picture rows */
     /* The menu shows the mode in use; a file without "video" is written with it from now on. */
     (void)snprintf(s_app.session.settings.video, sizeof s_app.session.settings.video, "%s",
@@ -2946,7 +2991,7 @@ int main(void)
     watchdog_enable(4000u, true);
     (void)edid_read(&s_edid); /* no EDID: blocks 0, the report says so */
     s_video_mode = video_mode_at_start();
-    const HdmiTiming *const timing = hdmi_timing(s_video_mode);
+    const HdmiTiming *timing = hdmi_timing(s_video_mode);
 
     /* Before anything that takes its rate from clk_sys (UART); USB has its own PLL. */
     (void)set_sys_clock_khz(timing->sys_clock_khz, true);
@@ -3001,6 +3046,11 @@ int main(void)
     for (;;)
     {
         watchdog_update();
+        if (s_video_wanted)
+        {
+            change_video(); /* here, where nothing of this pass has the old timing yet */
+            timing = hdmi_timing(s_video_mode);
+        }
         const uint32_t now_ms = to_ms_since_boot(get_absolute_time());
 
 #if RP2350PC_DEBUG

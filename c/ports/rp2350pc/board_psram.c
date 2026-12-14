@@ -18,6 +18,8 @@
 #include "debug_log.h"
 #include "hardware/psram.h"
 #include "hardware/regs/addressmap.h"
+#include "hardware/sync.h"
+#include "hardware/xip_cache.h"
 #include "hardware/structs/qmi.h"
 #include "pico/time.h"
 
@@ -116,4 +118,26 @@ void board_psram_start(BoardPsram *out)
     {
         *out = s_psram;
     }
+}
+
+bool board_psram_retime(void)
+{
+    if (s_psram.bytes == 0u)
+    {
+        return true;
+    }
+    if (psram_configure_params(PICO_DEFAULT_PSRAM_MAX_FREQ, PICO_DEFAULT_PSRAM_MAX_SELECT,
+                               PICO_DEFAULT_PSRAM_MIN_DESELECT) != PICO_OK)
+    {
+        return false;
+    }
+    /* No interrupt may read the flash while it is set up again, and what the cache has not yet
+       written to the PSRAM goes there first: flash_start_xip throws the cache away. */
+    const uint32_t kept = save_and_disable_interrupts();
+
+    xip_cache_clean_all();
+    const bool ok = psram_reinitialize() == PICO_OK;
+
+    restore_interrupts(kept);
+    return ok;
 }

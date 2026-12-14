@@ -120,6 +120,7 @@ static uint32_t s_line[2][RING_WORDS] __attribute__((aligned(1u << RING_BITS)));
 static uint32_t s_line_words; /* of the mode: head and pixels */
 static bool s_pong;
 static uint32_t s_scanline = 2u;
+static bool s_sending; /* between hdmi_start and hdmi_stop */
 static volatile uint32_t s_frames; /* written in the DMA interrupt, read by main */
 /* What the DMA interrupt saw, for the log (hdmi_counts): measurement, no action. */
 static uint32_t s_min_frame_us;   /* three quarters of the mode's frame time */
@@ -433,12 +434,43 @@ void hdmi_set_colours(uint32_t foreground, uint32_t background)
     make_table(foreground, background);
 }
 
-void hdmi_start(HdmiMode mode, const uint8_t *picture, uint32_t foreground)
+void hdmi_stop(void)
 {
-    if (picture == NULL)
+    if (!s_sending)
     {
         return;
     }
+    const uint32_t both = (1u << s_ch_ping) | (1u << s_ch_pong);
+
+    /* Core 1 first: its interrupt would load the channels again. */
+    multicore_reset_core1();
+    dma_hw->inte0 &= ~both;
+    /* Both switched off before the abort: an aborted channel that is still enabled starts its
+       partner through the chain (RP2350 datasheet, erratum E5). */
+    hw_clear_bits(&dma_hw->ch[s_ch_ping].al1_ctrl, DMA_CH0_CTRL_TRIG_EN_BITS);
+    hw_clear_bits(&dma_hw->ch[s_ch_pong].al1_ctrl, DMA_CH0_CTRL_TRIG_EN_BITS);
+    dma_hw->abort = both;
+    while (dma_channel_is_busy(s_ch_ping) || dma_channel_is_busy(s_ch_pong))
+    {
+        tight_loop_contents();
+    }
+    dma_hw->ints0 = both;
+    dma_channel_unclaim(s_ch_ping);
+    dma_channel_unclaim(s_ch_pong);
+    hstx_ctrl_hw->csr = 0u;
+    s_sending = false;
+}
+
+void hdmi_start(HdmiMode mode, const uint8_t *picture, uint32_t foreground)
+{
+    if ((picture == NULL) || s_sending)
+    {
+        return;
+    }
+    s_sending = true;
+    s_pong = false;
+    s_scanline = 2u;
+    s_frame_start_us = 0u;
     s_timing = *hdmi_timing(mode);
     s_total_lines = s_t->v_front + s_t->v_sync + s_t->v_back + (uint32_t)s_t->height;
     s_first_active = s_total_lines - (uint32_t)s_t->height;
