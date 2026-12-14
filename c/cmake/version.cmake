@@ -8,6 +8,9 @@
 get_filename_component(RT_VERSION_ROOT "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
 
 function(rt_write_version_header folder)
+    # a new version in package.json runs CMake again, or the programs would keep the old one
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        "${RT_VERSION_ROOT}/../package.json")
     file(READ "${RT_VERSION_ROOT}/../package.json" RT_PACKAGE_JSON)
     string(REGEX MATCH "\"version\": *\"([^\"]+)\"" RT_VERSION_MATCH "${RT_PACKAGE_JSON}")
     set(RT_APP_VERSION "${CMAKE_MATCH_1}")
