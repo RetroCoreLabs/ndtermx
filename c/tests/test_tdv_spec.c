@@ -8,9 +8,9 @@
  *   pc-keymap.json       each PC key of the owner's map: the 4580 key it presses
  *
  * A case that does not match fails by its id. There is no tolerance count and no skip list
- * (Ronny, 8 December 2026): known gaps stay red until the library is fixed. The only cases not
- * run are those the spec says carry nothing to compare: a key case with hostBytes null ("the
- * keyboard sends nothing for this key in this state", README.md).
+ * (Ronny, 8 December 2026): known gaps stay red until the library is fixed. A key case with
+ * hostBytes null ("the keyboard sends nothing for this key in this state", README.md) has
+ * nothing to compare on rt_keys_tdv_press; the PC key and the drawn key must then be silent.
  *
  * The library's cells are mapped to what the terminal stores (README.md, "Numbers and bytes"):
  * the character byte is the cell's tdv_char; a cell equal to the cell after EM (19h) is the
@@ -30,6 +30,7 @@
 #include "json.h"
 #include "retroterm/rt_keys.h"
 #include "retroterm/rt_term.h"
+#include "retroterm/rt_vkeyboard.h"
 
 #ifndef RT_SPEC_DIR
 #error RT_SPEC_DIR must name the spec/tdv2200 folder (tests/CMakeLists.txt)
@@ -39,6 +40,7 @@
 #define BYTES_MAX 512u
 #define CELLS_MAX (25 * 80)
 #define ID_MAX    96u
+#define HOST_KEYS 400 /* PC key codes tried: past the last RT_HOST_ value (rt_keys.h) */
 
 /* Counts of one file: cases run and cases failed. A case can fail in more than one way (cells,
    cursor, replies); each way is printed, the case is counted once. */
@@ -278,6 +280,76 @@ static void key_bytes(int key, unsigned mods, char state, char *out, size_t cap)
     (void)snprintf(out, cap, "(%s)", rt_keys_error_name(n));
 }
 
+/* The bytes of a press that did not come from rt_keys_tdv_press; "" when nothing is sent. */
+static void press_bytes(const RtKeyPress *press, const uint8_t *bytes, char *out, size_t cap)
+{
+    out[0] = '\0';
+    if (press->bytes > 0)
+    {
+        hex_of_bytes(bytes, (size_t)press->bytes, out, cap);
+    }
+}
+
+/*
+ * The same key pressed the two ways a user has: the PC key that the PC map gives it
+ * (rt_keys_tdv_host), and the key of the drawn keyboard. Both must send what the real key sends.
+ * Until 14 December 2026 only rt_keys_tdv_press was compared, and a rule in the other two kept
+ * Ctrl with RETURN, LF, DEL, HOME and the arrows from sending in state A.
+ * LOCK and CAPS are keys of their own on those two ways and are not compared here.
+ */
+static void run_user_keys(FileCount *count, const char *id, int key, const char *modifiers,
+                          char state, const char *want)
+{
+    const unsigned mods = mods_of(modifiers);
+    const RtKeyModes modes = {.extended = (state == 'B'), .language = RT_LANG_NORWEGIAN};
+    uint8_t bytes[RT_KEYS_MAX];
+    char got[HEX_MAX];
+    char what[2u * HEX_MAX + 64u];
+
+    if ((mods & ((unsigned)RT_MOD_LOCK | (unsigned)RT_MOD_CAPS)) != 0u)
+    {
+        return;
+    }
+    for (int host = 1; host < HOST_KEYS; host++)
+    {
+        if (rt_keys_find_host(host) != key)
+        {
+            continue;
+        }
+        const RtKeyPress press = rt_keys_tdv_host(host, mods, &modes, bytes, sizeof bytes);
+
+        if ((press.bytes == RT_KEYS_E_TEXT) || (press.key != key))
+        {
+            continue; /* the window gives the character, or the PC map moves the key */
+        }
+        press_bytes(&press, bytes, got, sizeof got);
+        if (strcmp(got, want) != 0)
+        {
+            (void)snprintf(what, sizeof what, "PC key %d sent \"%s\", must be \"%s\"", host, got,
+                           want);
+            fail(count, id, what);
+        }
+    }
+    for (int i = 0; i < rt_vkeyboard_count(); i++)
+    {
+        RtVKeyboard drawn = {.extended = (state == 'B'), .language = RT_LANG_NORWEGIAN};
+        RtVKey vkey;
+
+        if ((rt_vkeyboard_key(i, &vkey) < 0) || (vkey.key != key))
+        {
+            continue;
+        }
+        const RtKeyPress press = rt_vkeyboard_press(&drawn, i, mods, bytes, sizeof bytes);
+
+        press_bytes(&press, bytes, got, sizeof got);
+        if (strcmp(got, want) != 0)
+        {
+            (void)snprintf(what, sizeof what, "drawn key sent \"%s\", must be \"%s\"", got, want);
+            fail(count, id, what);
+        }
+    }
+}
+
 static void run_key_case(FileCount *count, const char *position, int key, JsonValue c)
 {
     char state[4];
@@ -289,12 +361,16 @@ static void run_key_case(FileCount *count, const char *position, int key, JsonVa
 
     member_text(c, "state", state, sizeof state);
     member_text(c, "modifiers", modifiers, sizeof modifiers);
+    (void)snprintf(id, sizeof id, "%s/%s/%s", position, state, modifiers);
     if (!json_member(c, "hostBytes", &host) || json_is(host, 'n'))
     {
-        return; /* the keyboard sends nothing: nothing to compare (README.md) */
+        /* The keyboard sends nothing, so nothing may go to the host. Not compared on
+           rt_keys_tdv_press (README.md); the ways a user has must be silent. */
+        start_case(count);
+        run_user_keys(count, id, key, modifiers, state[0], "");
+        return;
     }
     (void)json_string(host, want, sizeof want);
-    (void)snprintf(id, sizeof id, "%s/%s/%s", position, state, modifiers);
     start_case(count);
     if (key < 0)
     {
@@ -309,6 +385,7 @@ static void run_key_case(FileCount *count, const char *position, int key, JsonVa
         (void)snprintf(what, sizeof what, "sent \"%s\", must be \"%s\"", got, want);
         fail(count, id, what);
     }
+    run_user_keys(count, id, key, modifiers, state[0], want);
 }
 
 static void run_keys(FileCount *count, JsonValue root)

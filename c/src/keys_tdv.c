@@ -138,6 +138,14 @@ int rt_keys_tdv_code(int key, unsigned mods, const RtKeyModes *modes, uint8_t *o
     {
         return RT_KEYS_E_NOTHING;
     }
+    /* The keypad's ENTER and ESC have no Ctrl code in the keyboard ROM: the keyboard sends
+       nothing (spec/tdv2200/keys.json B54 and G0, ctrl, hostBytes null). RETURN, LF, DEL, HOME
+       and the arrows do have one, and send their plain code with Ctrl too. */
+    if (((mods & RT_MOD_CTRL) != 0u) &&
+        ((strcmp(def->info.grid, "B54") == 0) || (strcmp(def->info.grid, "G0") == 0)))
+    {
+        return RT_KEYS_E_NOTHING;
+    }
     return rt_keys_put(function_code(def, mods, modes), out, cap);
 }
 
@@ -314,17 +322,6 @@ static RtKeyPress alt_press(int host, unsigned mods, const RtKeyModes *modes, ui
     return press;
 }
 
-int rt_keys_mode_off_ctrl(int key, int bytes, unsigned mods, bool extended)
-{
-    const bool function_key = (key >= 0) && (key < rt_keys_count()) &&
-                              (g_rt_key_defs[key].ext_normal != NULL);
-
-    /* the bytes put in out are then not sent */
-    return (function_key && !extended && ((mods & RT_MOD_CTRL) != 0u) && (bytes > 0))
-               ? RT_KEYS_E_NOTHING
-               : bytes;
-}
-
 RtKeyPress rt_keys_tdv_host(int host, unsigned mods, const RtKeyModes *modes, uint8_t *out,
                             size_t cap)
 {
@@ -374,9 +371,10 @@ RtKeyPress rt_keys_tdv_host(int host, unsigned mods, const RtKeyModes *modes, ui
     used.app_keypad = false;
     /* With Extended Control Mode off, the real 2200/9 S (EPROMs U93/U32, keyboard ROM 965313,
        measured 6 December 2026) sends the plain code with Shift held (F47 and A49 09, E13 08,
-       G9 0E, G10 02) and nothing at all with Ctrl or Ctrl+Shift held: the keyboard ROM has no
-       Ctrl code for those keys. So neither Shift nor Ctrl picks the extended code; Alt and Meta
-       still do (not measured). A key without a plain code sends nothing with the mode off (G13
+       G9 0E, G10 02). Ctrl sends nothing for the keys without a Ctrl code in the keyboard ROM
+       and the plain code for RETURN, LF, DEL, HOME and the arrows (keys.json; rt_keys_tdv_code
+       has both). So neither Shift nor Ctrl picks the extended code; Alt and Meta still do (not
+       measured). A key without a plain code sends nothing with the mode off (G13
        ORD, G52 SKRIV, G53 HJELP, G54 SLUTT, F54 F4, measured the same day), so the lack of one
        does not pick the extended code either, as it does in TypeScript; G0 ESC is a fixed key
        and gives 1B in both modes (function_code). */
@@ -388,10 +386,6 @@ RtKeyPress rt_keys_tdv_host(int host, unsigned mods, const RtKeyModes *modes, ui
     {
         /* Kept with Ctrl too: Ctrl+HJELP is MODE, a function of the terminal itself. */
         press.local = rt_keys_local(press.key, 0u);
-    }
-    else
-    {
-        press.bytes = rt_keys_mode_off_ctrl(press.key, press.bytes, held, modes->extended);
     }
     return press;
 }

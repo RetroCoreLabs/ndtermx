@@ -284,17 +284,13 @@ static Want want_tdv_host(int vk, int mods, int modes)
     const GridCase *row = grid_case(grid);
     const bool mode_on = (modes & 1) != 0;
     /* Not as TypeScript: with Extended Control Mode off neither Shift (1) nor Ctrl (2) picks the
-       extended code, and Ctrl sends nothing at all; measured on the 2200/9 S firmware (EPROMs
-       U93/U32, keyboard ROM 965313), 6 December 2026. keys_tdv.c, rt_keys_tdv_host. */
+       extended code; measured on the 2200/9 S firmware (EPROMs U93/U32, keyboard ROM 965313),
+       6 December 2026. keys_tdv.c, rt_keys_tdv_host. What Ctrl sends is checked against
+       spec/tdv2200/keys.json in test_tdv_spec.c. */
     /* nor does the lack of a plain code: those keys send nothing with the mode off */
     const bool picks = mode_on || ((mods & ~3) != 0);
-    const Want want = want_grid(row, (mods & 3) | (picks ? 8 : 0));
 
-    const bool function_key = row->codes[8] != NULL; /* has an extended code */
-
-    return (function_key && !mode_on && ((mods & 2) != 0) && (want.code != NULL))
-               ? want_error(RT_KEYS_E_NOTHING)
-               : want;
+    return want_grid(row, (mods & 3) | (picks ? 8 : 0));
 }
 
 /* The Alt keys a user can change are the same in C (c/src/keymap.c) and on the web

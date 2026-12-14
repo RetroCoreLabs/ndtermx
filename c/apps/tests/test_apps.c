@@ -1668,6 +1668,45 @@ static void test_pictures_in(void)
     CHECK(largest < TEXT_LAYER_MENU_BYTES);
 }
 
+/* What Return sends for each "enter" setting, on both keyboards, and what local echo shows of it:
+   CR goes to column 0 of the same row, LF one row down in the same column (test_crlf.c). */
+static void test_enter_sends(void)
+{
+    static const struct
+    {
+        int enter;
+        const char *sent;
+        int row; /* the cursor after "AB" and Return, with local echo */
+        int col;
+    } k_cases[] = {{0, "AB\r", 0, 0}, {1, "AB\n", 1, 2}, {2, "AB\r\n", 1, 0}};
+    static const RtModel k_models[] = {RT_MODEL_TDV2200, RT_MODEL_VT100};
+    AppSettings settings;
+
+    settings_defaults(&settings);
+    CHECK_INT(settings.enter, 0); /* CR, as the real RETURN key (spec/tdv2200/keys.json C13) */
+    for (size_t i = 0u; i < (2u * (sizeof k_cases / sizeof k_cases[0])); i++)
+    {
+        Session session;
+        const size_t c = i / 2u;
+
+        settings_defaults(&settings);
+        settings.model = k_models[i % 2u];
+        settings.enter = k_cases[c].enter;
+        settings.echo = true;
+        CHECK_INT(session_create(&session, &settings), 0);
+        session_text(&session, 'A', 0u);
+        session_text(&session, 'B', 0u);
+        (void)session_key(&session, RT_HOST_RETURN, 0u);
+        CHECK_INT((int)session.typed_count, (int)strlen(k_cases[c].sent));
+        CHECK(memcmp(session.typed, k_cases[c].sent, strlen(k_cases[c].sent)) == 0);
+        memset(&s_screen, 0, sizeof s_screen);
+        (void)rt_term_copy(session.term, &s_screen);
+        CHECK_INT(s_screen.state.row, k_cases[c].row);
+        CHECK_INT(s_screen.state.col, k_cases[c].col);
+        session_destroy(&session);
+    }
+}
+
 /* Local echo (settings "echo"): what is typed is fed to the terminal too, also with no line;
  * with echo off nothing typed shows. */
 static void test_local_echo(void)
@@ -1718,6 +1757,7 @@ int main(int argc, char **argv)
         {"session_memory", test_session_memory},
         {"settings_text", test_settings_text},
         {"local_echo", test_local_echo},
+        {"enter_sends", test_enter_sends},
         {"menu_text_size", test_menu_text_size},
         {"pictures_in", test_pictures_in},
     };

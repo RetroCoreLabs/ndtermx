@@ -80,20 +80,6 @@ int rt_keys_host_control(int host, unsigned mods, uint8_t *out, size_t cap);
 
 int rt_keys_put(const char *text, uint8_t *out, size_t cap);
 
-/**
- * @brief With Extended Control Mode off the real 2200/9 S sends nothing for a key with Ctrl or
- *        Ctrl+Shift held: its keyboard ROM has no Ctrl code for those keys (EPROMs U93/U32,
- *        keyboard ROM 965313, measured 6 December 2026). Used for the keys of the host and of
- *        the drawn keyboard, so both send the same. Only keys that have an extended code (the
- *        function keys) were measured; a typewriter key keeps its control code (Ctrl+A 01).
- * @param key      The key.
- * @param bytes    The answer of rt_keys_tdv_code or rt_keys_tdv_press.
- * @param mods     RT_MOD_ bits the key was pressed with.
- * @param extended Extended Control Mode of the terminal.
- * @return RT_KEYS_E_NOTHING when bytes would be sent with Ctrl and the mode off, else bytes.
- */
-int rt_keys_mode_off_ctrl(int key, int bytes, unsigned mods, bool extended);
-
 /* Names compared without regard to case, ASCII only: the C library has no such call, and
  * strcasecmp is POSIX, which this library does not use. */
 bool rt_keys_same_name(const char *a, const char *b);

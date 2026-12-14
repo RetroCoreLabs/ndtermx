@@ -7,6 +7,11 @@ add_executable(test_tdv test_tdv.c)
 target_link_libraries(test_tdv PRIVATE test_support)
 add_test(NAME tdv COMMAND test_tdv)
 
+# CR and LF from the host and from the Return keys, as the TDV 2200/9 S firmware has them.
+add_executable(test_crlf test_crlf.c)
+target_link_libraries(test_crlf PRIVATE test_support)
+add_test(NAME crlf COMMAND test_crlf)
+
 # Tektronix: the decoder and the TD720 board picture, the cases of the C# RetroTerm tests.
 add_executable(test_tek test_tek.c)
 target_link_libraries(test_tek PRIVATE test_support)

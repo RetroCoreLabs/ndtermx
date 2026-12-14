@@ -252,7 +252,6 @@ RtKeyPress rt_vkeyboard_press(RtVKeyboard *keyboard, int index, unsigned mods, u
     keyboard->shift = false;
     keyboard->ctrl = false;
     press.bytes = rt_keys_tdv_press(vkey.key, press.mods, &modes, out, cap);
-    press.bytes = rt_keys_mode_off_ctrl(vkey.key, press.bytes, press.mods, modes.extended);
     if (press.bytes == RT_KEYS_E_LOCAL)
     {
         press.local = rt_keys_local(vkey.key, 0u);
