@@ -25,7 +25,8 @@ library, the same menu and the same settings as ndterm and ndtermx on the PC.
 | USB stick or microSD card (optional) | for the log, screenshots, pictures and files moved with Kermit |
 
 **3.3 V only.** Nothing sits between the UEXT pins and the chip. Never connect them to RS-232
-levels; use a level shifter for a real RS-232 line.
+levels; use a level shifter for a real RS-232 line. Cables, pins and fault finding for a
+real ND-100: [A serial line to an ND-100](nd100-serial-line.md).
 
 ## Wiring the serial line
 

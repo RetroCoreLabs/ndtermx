@@ -142,6 +142,7 @@ manuals of the TDV 2215 and the firmware of a TDV 2200/9 S are the sources this 
 - [ndterm](docs/ndterm.md) - the shell window program
 - [ndtermx](docs/ndtermx.md) - the window program
 - [ndtermx RP2350pc](docs/ndtermx-rp2350pc.md) - the stand-alone box
+- [A serial line to an ND-100](docs/nd100-serial-line.md) - cables, pins, card switches and fault finding with SINTRAN
 - [The web library](docs/web-library.md) - `@retroterm/web` for web pages
 - [The C library](c/README.md) - building, the comparisons with TypeScript and C#, rtnet
 - [The PC keyboard map](c/docs/pc-keymap.md) - which PC key gives which TDV key
