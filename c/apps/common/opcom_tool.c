@@ -1818,11 +1818,6 @@ static void text_event(OpcomTool *tool, uint32_t codepoint)
     {
         edit_start(tool, EDIT_ADDRESS, 0u);
     }
-    else if ((tool->page == OPCOM_TOOL_REGISTERS) && ((c == (uint32_t)'+') || (c == (uint32_t)'-')))
-    {
-        tool->reg_level =
-            (tool->reg_level + ((c == (uint32_t)'+') ? 1 : (OPCOM_LEVELS - 1))) % OPCOM_LEVELS;
-    }
     else if (tool->page == OPCOM_TOOL_DEBUG)
     {
         debug_letter(tool, c);
@@ -2941,7 +2936,7 @@ static const char *const k_bar_debug[][2] = {
     {"Space", "read all"}, {"Up/Dn", "field"}, {"Left", "list"},  {"F12", "exit"}};
 static const char *const k_bar_regs[][2] = {
     {"Space", "read all"}, {"arrows", "pick"}, {"Return", "read one"}, {"0-7 Ret", "set"},
-    {"+ -", "level"},     {"Left", "list"},   {"F12", "exit"}};
+    {"Left", "list"},     {"F12", "exit"}};
 static const char *const k_bar_internal[][2] = {{"Space", "read all"},   {"arrows", "pick"},
                                                 {"Return", "read one"}, {"0-7 Ret", "set"},
                                                 {"Left", "list"},       {"F12", "exit"}};

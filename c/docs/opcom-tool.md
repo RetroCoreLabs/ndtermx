@@ -47,7 +47,7 @@ is the screen.
 | Page | Shows | Keys |
 |---|---|---|
 | Debug | PIL (STS bits 8-11, nd100x `cpu_types.h` CURR_LEVEL) and PVL; the 8 registers of that level; step count, break address, run address; the words around P | Z step, B break, R run from, M master clear, E esc, Space read all |
-| Registers | the 8 registers of all 16 levels (0-15) | arrows pick, Return read one, number Return set one, + - level, Space read all |
+| Registers | the 8 registers of all 16 levels (0-15) | arrows pick, Return read one, number Return set one, Space read all |
 | Internal | the internal registers, one set for the CPU (no level): PANS STS OPR PGS PVL IIC PID PIE CSR ACTL ALD PES PCR PEA PANC IIE CCL LCIL UCIL LMP; ALD decoded | arrows, Return read one, number Return set one (TRR), Space read all |
 | Memory | 8 words per row | arrows, PgUp/PgDn 128 words, F address, number Return set, Space read all |
 | Code | one word per line: address, octal value, instruction | Up/Down line, PgUp/PgDn screen, F address, number Return set, Space read all |
