@@ -187,6 +187,10 @@ static bool debug_key(const KeyEvent *event)
 }
 #endif
 
+/* The VT100's Tektronix 4014 picture is still shown after its mode went off (ESC ETX), until a
+   key or a mouse button, as in ndtermx (c/apps/ndtermx/main.c, tek_kept). */
+static bool s_tek_kept;
+
 #if RP2350PC_USB_KEYBOARD
 /* A line about USB, into the log. */
 static void on_usb_line(const char *line, void *context)
@@ -196,6 +200,26 @@ static void on_usb_line(const char *line, void *context)
     /* Into the log only, seen in F12 > Debug log; not into the terminal, which is the host's
        (Ronny, 9 December 2026: "not in the main window after boot"). */
     LOG(LOG_CAT_USB, LOG_INFO, "%s", line);
+}
+
+/* A button while the 4014 waits for a pick (ESC SUB): the button as xterm reports it, 'l', 'm' or
+   'r' with bit 7, then the place in units; as gin_pick of c/apps/ndtermx/main.c. */
+static bool tek_pick(uint8_t pressed)
+{
+    RtTerm *const term = s_app.session.term;
+    const uint8_t button = ((pressed & 0x01u) != 0u)   ? (uint8_t)'l'
+                           : ((pressed & 0x02u) != 0u) ? (uint8_t)'r'
+                                                       : (uint8_t)'m';
+    int x = 0;
+    int y = 0;
+
+    if ((term == NULL) || !rt_term_gin_waiting(term) ||
+        !rt_tek4014_unit_at((RtRect){0, 0, s_surface.width, s_surface.height}, s_pointer_x,
+                            s_pointer_y, &x, &y))
+    {
+        return false;
+    }
+    return rt_term_gin(term, (uint8_t)(button | 0x80u), x, y);
 }
 
 /* A mouse report (usb_keyboard.c, or the "mouse" command): move the pointer, and log a button
@@ -243,6 +267,15 @@ static void on_mouse(uint8_t buttons, int dx, int dy, void *context)
     if (cross && ((dx != 0) || (dy != 0)))
     {
         (void)rt_term_crosshair_to(s_app.session.term, dot_x, dot_y);
+    }
+    if ((pressed != 0u) && s_tek_kept)
+    {
+        s_tek_kept = false; /* the button only takes the kept 4014 picture away */
+        return;
+    }
+    if ((pressed != 0u) && !s_app.menu.open && tek_pick(pressed))
+    {
+        return; /* the 4014 took the button as its graphic input pick */
     }
     if (pressed != 0u)
     {
@@ -529,6 +562,11 @@ static void take_keys(void)
             continue;
         }
 #endif
+        if (s_tek_kept && (event.kind == KEY_EVENT_KEY))
+        {
+            s_tek_kept = false; /* the key only takes the kept 4014 picture away */
+            continue;
+        }
         (void)app_event(&s_app, &event); /* the USB keyboard gives no text of its own */
     }
 }
@@ -804,6 +842,59 @@ static void pointer_row(uint8_t *row, int y)
    is lit. Allocated at the first picture; NULL: no memory, no graphics shown. */
 static uint8_t *s_gfx_pixels;
 static RtSurface s_gfx_surface;
+/* The picture is the VT100's 4014 one: it stands in place of the text (xterm shows its Tektronix
+   window so), where the TD720 one is mixed with the text. */
+static bool s_gfx_opaque;
+
+/* How often the 4014 picture is looked at for a change. It is 100 KB in PSRAM, so not at every
+   paint: the line must be read meanwhile. */
+#define TEK_LOOK_MS 200u
+
+/* The 4014 picture to show: while its mode is on, and after it until a key or a button unless
+   the settings say "tekshow = live"; NULL: the text screen (as paint_graphics of ndtermx). */
+static const RtTek4014 *tek_shown(const RtTerm *term)
+{
+    static bool s_was_on;
+    const bool on = rt_term_tek4014(term) != NULL;
+
+    if (on)
+    {
+        s_tek_kept = false;
+    }
+    else if (s_was_on)
+    {
+        s_tek_kept = !s_app.session.settings.tek_live;
+    }
+    s_was_on = on;
+    return (on || s_tek_kept) ? rt_term_tek4014_picture(term) : NULL;
+}
+
+/* A sum that changes when the 4014 picture changes, taken every TEK_LOOK_MS; never 0, as an
+   empty 4014 picture still covers the text. */
+static uint32_t tek_sum(const RtTek4014 *tek, uint32_t now_ms)
+{
+    static uint32_t s_sum = 1u;
+    static uint32_t s_next_ms;
+
+    if (now_ms >= s_next_ms)
+    {
+        uint32_t sum = 0u;
+
+        s_next_ms = now_ms + TEK_LOOK_MS;
+        for (int y = 0; y < RT_TEK4014_HEIGHT; y++)
+        {
+            for (size_t x = 0u; x < RT_TEK4014_ROW_BYTES; x += sizeof(uint32_t))
+            {
+                uint32_t word;
+
+                memcpy(&word, &tek->dots[y][x], sizeof word);
+                sum = ((sum << 5u) | (sum >> 27u)) + word;
+            }
+        }
+        s_sum = sum | 1u;
+    }
+    return s_sum;
+}
 
 /* A sum that changes when the picture changes (rotate and add, over all 30 KB). */
 static uint32_t gfx_sum(const RtTd720 *board)
@@ -820,8 +911,9 @@ static uint32_t gfx_sum(const RtTd720 *board)
     return sum;
 }
 
-/* Draw the picture into s_gfx_surface (the terminal area's size). */
-static void gfx_draw(const RtTd720 *board)
+/* Draw the picture into s_gfx_surface (the terminal area's size): the 4014's when there is one,
+   else the board's. */
+static void gfx_draw(const RtTd720 *board, const RtTek4014 *tek)
 {
     const size_t stride = (size_t)s_surface.width / 8u;
     const size_t bytes = stride * (size_t)s_surface.height;
@@ -840,17 +932,32 @@ static void gfx_draw(const RtTd720 *board)
                                     .height = s_surface.height, .stride = stride,
                                     .format = RT_PIXEL_MONO1};
     }
-    rt_td720_paint(board, &s_gfx_surface, (RtRect){0, 0, s_surface.width, s_surface.height},
-                   0xFFFFFFFFu, 0xFF000000u);
+    const RtRect area = {0, 0, s_surface.width, s_surface.height};
+
+    if (tek != NULL)
+    {
+        const uint64_t start_us = time_us_64();
+
+        rt_tek4014_paint(tek, &s_gfx_surface, area, 0xFFFFFFFFu, 0xFF000000u);
+        LOG(LOG_CAT_MAIN, LOG_DEBUG, "gfx: 4014 picture drawn in %lu us",
+            (unsigned long)(time_us_64() - start_us));
+        return;
+    }
+    rt_td720_paint(board, &s_gfx_surface, area, 0xFFFFFFFFu, 0xFF000000u);
 }
 
-/* OR the picture's row y into one composed row. */
+/* The picture's row y into one composed row: in place of the text (s_gfx_opaque) or ORed in. */
 static void gfx_row(uint8_t *row, int y)
 {
     const uint8_t *const from = s_gfx_pixels + ((size_t)y * s_gfx_surface.stride);
 
     if ((s_gfx_pixels == NULL) || (y >= s_gfx_surface.height))
     {
+        return;
+    }
+    if (s_gfx_opaque)
+    {
+        memcpy(row, from, s_gfx_surface.stride);
         return;
     }
     for (size_t x = 0u; x < s_gfx_surface.stride; x++)
@@ -864,8 +971,8 @@ static void gfx_row(uint8_t *row, int y)
    terminal where the box is. A cell of the TDV font is 8 pixels across (text_layer.c,
    LED_CELL_W) times scale_x: whole bytes in RT_PIXEL_MONO1. The menu layer's cells are as high
    as the terminal's (both the TDV font), so its pixel rows are the terminal's. The graphics
-   picture, when not empty, is ORed in before the box. */
-static void compose(bool menu_open, const RtTd720 *board, int y_first, int y_end)
+   picture (gfx: there is one) goes in before the box. */
+static void compose(bool menu_open, bool gfx, int y_first, int y_end)
 {
     /* each row is made here and copied into the shown picture in one go: core 1 reads that
        picture while this runs, and a row seen half made (text without its graphics or without
@@ -898,7 +1005,7 @@ static void compose(bool menu_open, const RtTd720 *board, int y_first, int y_end
                             (y < ((r1 + 1) * cell_h)) && (y < layer->height);
 
         memcpy(to, from, row_bytes);
-        if (board != NULL)
+        if (gfx)
         {
             gfx_row(to, y);
         }
@@ -988,13 +1095,18 @@ static void paint(uint32_t now_ms)
        second). Without this the cursor stood still after the last change. */
     const bool blink_due = now_ms >= s_blink_due_ms;
     const RtTd720 *const board = rt_term_graphics(term);
-    const uint32_t sum = (board != NULL) ? gfx_sum(board) : 0u;
-    const bool gfx_new = sum != s_gfx_sum;
+    const RtTek4014 *const tek = tek_shown(term);
+    const uint32_t sum = (tek != NULL)     ? tek_sum(tek, now_ms)
+                         : (board != NULL) ? gfx_sum(board)
+                                           : 0u;
+    const bool gfx = sum != 0u; /* 0: an empty board, nothing to OR */
+    const bool gfx_new = (sum != s_gfx_sum) || (s_gfx_opaque != (tek != NULL));
 
     s_gfx_sum = sum;
-    if (gfx_new && (sum != 0u))
+    s_gfx_opaque = tek != NULL;
+    if (gfx_new && gfx)
     {
-        gfx_draw(board); /* once per change, not per frame */
+        gfx_draw(board, tek); /* once per change, not per frame */
     }
     const bool pointer_new = s_pointer_moved;
     static int s_pointer_drawn_y = -100; /* the top row of the pointer as last drawn */
@@ -1009,9 +1121,8 @@ static void paint(uint32_t now_ms)
         /* only the pointer moved: the rows under its old place and its new one */
         const int rows = (int)sizeof k_pointer;
 
-        compose(menu_open, (sum != 0u) ? board : NULL, s_pointer_drawn_y,
-                s_pointer_drawn_y + rows);
-        compose(menu_open, (sum != 0u) ? board : NULL, s_pointer_y, s_pointer_y + rows);
+        compose(menu_open, gfx, s_pointer_drawn_y, s_pointer_drawn_y + rows);
+        compose(menu_open, gfx, s_pointer_y, s_pointer_y + rows);
         s_pointer_drawn_y = s_pointer_y;
         return;
     }
@@ -1027,7 +1138,7 @@ static void paint(uint32_t now_ms)
     const uint32_t wait_ms = rt_render_next(&s_screen, now_ms);
 
     s_blink_due_ms = (wait_ms == UINT32_MAX) ? UINT32_MAX : (now_ms + wait_ms);
-    compose(menu_open, (sum != 0u) ? board : NULL, 0, s_surface.height); /* empty: no OR */
+    compose(menu_open, gfx, 0, s_surface.height);
     s_pointer_drawn_y = s_pointer_y;
     s_menu_shown = menu_open;
 }
