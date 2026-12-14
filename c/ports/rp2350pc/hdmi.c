@@ -52,13 +52,17 @@ static const uint32_t k_tmds_ctrl[4] = {0x354u, 0x0abu, 0x154u, 0x2abu};
  * "720x400@70Hz": 28.32 MHz, 720 738 846 900, 400 412 414 449, hsync low, vsync high.
  * 720 x 480 at 60 Hz: the same file, CEA mode 2 "720x480@60Hz 4:3": 27.000 MHz, 720 736 798 858,
  * 480 489 495 525, both syncs low; clk_sys 135 MHz, which the pico-sdk's check_sys_clock_khz
- * reaches with the default REFDIV 1 (VCO 1080 MHz / 4 / 2). */
+ * reaches with the default REFDIV 1 (VCO 1080 MHz / 4 / 2). 640 x 400 at 70 Hz: the lines of
+ * 640 x 480 with the 449 lines and sync directions of 720 x 400, as the VGA's 400-line modes
+ * did (from memory, no source read); the 640 x 350 text then fills the most of the screen.
+ * Only used when picked (video_mode_at_start). */
 static const HdmiTiming k_timings[HDMI_MODE_COUNT] = {
     {640, 480, 126000u, 16u, 96u, 48u, 10u, 2u, 33u, false, false},
     {720, 400, 141600u, 18u, 108u, 54u, 12u, 2u, 35u, false, true},
     {720, 480, 135000u, 16u, 62u, 60u, 9u, 6u, 30u, false, false},
+    {640, 400, 126000u, 16u, 96u, 48u, 12u, 2u, 35u, false, true},
 };
-static const char *const k_names[HDMI_MODE_COUNT] = {"640x480", "720x400", "720x480"};
+static const char *const k_names[HDMI_MODE_COUNT] = {"640x480", "720x400", "720x480", "640x400"};
 
 #define MAX_WIDTH 720u
 

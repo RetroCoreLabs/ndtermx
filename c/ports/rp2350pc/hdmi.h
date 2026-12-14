@@ -18,6 +18,7 @@ typedef enum
     HDMI_MODE_640X480, /**< 640 x 480 at 60 Hz */
     HDMI_MODE_720X400, /**< 720 x 400 at 70 Hz, the PC text mode */
     HDMI_MODE_720X480, /**< 720 x 480 at 60 Hz, the TV mode 480p */
+    HDMI_MODE_640X400, /**< 640 x 400 at 70 Hz; not every monitor takes it */
     HDMI_MODE_COUNT
 } HdmiMode;
 
@@ -43,7 +44,7 @@ typedef struct
 /**
  * @brief The name of a mode in the settings ("video = 640x480").
  * @param mode The mode; an unknown value gives the name of 640 x 480.
- * @return "640x480", "720x400" or "720x480"; never NULL.
+ * @return "640x480", "720x400", "720x480" or "640x400"; never NULL.
  */
 const char *hdmi_mode_name(HdmiMode mode);
 

@@ -68,7 +68,7 @@ opening its USB serial port at 1200 baud. Details: [flashing](../c/docs/rp2350pc
 
 - 80 x 25 characters in the TDV 2200 ROM font, sent to the monitor over HDMI.
 - A status line under the terminal (on or off: Win+B, or the menu).
-- Three video modes: 640 x 480, 720 x 400 and 720 x 480. Win+Left and Win+Right step through
+- Four video modes: 640 x 480, 720 x 400, 720 x 480 and 640 x 400, changed without a restart. Win+Left and Win+Right step through
   them, so a monitor that shows nothing can be fixed without seeing the menu.
 - The graphics board of the TDV 2200 and the Tektronix 4014 picture of the VT100.
 - A light pen test (TDV 2200), with the USB mouse as the pen.

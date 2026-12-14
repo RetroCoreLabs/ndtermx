@@ -1925,7 +1925,7 @@ static MenuAction take(Menu *menu)
         return line_connect(menu);
     case MENU_PAGE_VIDEO:
         menu->slot = menu->selected;
-        menu->open = false; /* the board saves it and restarts */
+        menu->open = false; /* the board saves it and changes over */
         return MENU_SET_VIDEO;
     case MENU_PAGE_QUIT:
         if (menu->selected == 0)
