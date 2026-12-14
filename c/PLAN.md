@@ -260,8 +260,7 @@ To do, in the order Ronny chose on 4 December 2026 (font and size first):
 
 ## Phase 8 - Tektronix 4010/4014 graphics (design: `c/docs/tektronix.md`)
 
-Planning only for now: the C# RetroTerm is being changed a great deal, so its code is read again
-before any porting (Ronny, 5 December 2026). For ndtermx, ndterm, the RP2350pc board and the
+Checked against the code on 14 December 2026: each item below says what is built. For ndtermx, ndterm, the RP2350pc board and the
 sintranx kernel (Ronny, 9 December 2026: ndterm too, also for sintranx). Ported from the C# RetroTerm where it has the rule, written
 from the 4014 manual where it does not, checked against tek2plot, xterm and Tek4010, which are
 never copied. Research in `c/docs/research/tektronix/`.
@@ -291,20 +290,25 @@ never copied. Research in `c/docs/research/tektronix/`.
         ROM line walk, scaling and painter (`c/src/td720.c`), ported from the C# (commit
         075d315); `c/tests/test_tek.c` has the cases of its tests; builds for the RP2350pc too
         (Ronny, 10 December 2026: the board picture, not a step list, for the TDV 2200).
-2. [ ] The rest of the 4010 core, ported from the C# (modes, address bytes, omitted
-       bytes, incremental plot, line styles, character sizes, margins, erase, bypass); unit tests.
+2. [ ] The rest of the 4010 core. Built (`c/src/tek.c`, `c/src/tek4014.c`, `test_tek.c`): modes,
+       address bytes, omitted bytes, incremental plot, line styles, CR back to text, character
+       sizes, margins, erase. Not built: bypass, and ESC SUB leaving the drawing mode (4014 manual).
 3. [ ] The 4014 parts the C# lacks, from the manual: Extra byte (4096 x 4096), special point plot
        and intensity, beam modes, write-through; unit tests with the page of each rule.
-4. [ ] Replies: TD720 identify, ESC ENQ status, GIN with the caller's position and key; tests.
-5. [ ] Pixel drawer into `RtSurface`; stored pictures of the corpus.
+4. [x] Replies: TD720 identify, ESC ENQ status, GIN with the caller's position and key; tests.
+       Open: the 4014 status byte, 68h here and something else in the manual (`tek4014.c`, status).
+5. [ ] Pixel drawer into `RtSurface`: built (`rt_td720_paint`, `rt_tek4014_paint`). Stored pictures
+       of the corpus to compare with: not built.
 6. [ ] `rt_tek_encode` and the round-trip test.
-7. [ ] Into `RtTerm`: the TDV 2200 and a model `RT_MODEL_TEK4014`; the TDV mode switches.
-8. [ ] C# against C: a `tek4014` model in `CParityCases`, its file in `c/tests`, a known-differences
-       file with the manual page for each.
+7. [x] Into `RtTerm`: the TDV 2200 with its graphics board, and the 4014 as a mode of the VT100
+       (CSI ? 38 h) in place of a model of its own.
+8. [x] C# against C: the points of 11 streams (`c/tests/tek/expected-csharp.txt`, `test_tek.c`
+       csharp_streams).
 9. [ ] tek2plot as an automatic check through `RT_ORACLES`.
-10. [ ] `rttek_sdl` and ndtermx: the picture drawn on the graphics card at any window size, the
-        crosshair from the mouse.
-11. [ ] By hand (Ronny): NOTIS-BG on real SINTRAN in nd100x, its bytes captured as test input.
+10. [x] ndtermx: the picture at any window size, the crosshair from the mouse. Painted by the
+        library's pixel drawers, not by a library `rttek_sdl`. The RP2350pc board and ndterm do not
+        show the 4014 picture yet (board: asked of the board session, 14 December 2026).
+11. [x] NOTIS-BG bytes as test input: three streams in `c/tests/tek/notis-bg`.
 12. [ ] Native drawing interface for new programs in this library: its own record kind in the same
         store, drawn by the same drawers, never turned into Tektronix bytes (Ronny, 5 December
         2026); sintranx maps 175B onto it.
@@ -312,11 +316,12 @@ never copied. Research in `c/docs/research/tektronix/`.
         pictures shown in the shell window. How is open: a graphics protocol of the window
         program (sixel, kitty) where it has one, or drawn with characters; Ronny decides after
         the choices are listed with which terminals take each one.
-14. [ ] Light pen from the mouse in ndterm, ndtermx, the board and sintranx: a click on the
+14. [ ] (Built in ndtermx and on the board, commits 8964819 and 85ccdda; not in ndterm; sintranx not
+        checked.) Light pen from the mouse in ndterm, ndtermx, the board and sintranx: a click on the
         picture is the pen touching there (Ronny, 5 and 9 December 2026). ndterm reads the
-        mouse with the shell window's mouse reports. The bytes a light pen report sends on the
-        TDV 2200 / TD720 are not known yet: read from a manual or the ROM first, never guessed.
-15. [ ] The RP2350pc board: a USB mouse for the light pen and the crosshair, and the picture's
+        mouse with the shell window's mouse reports. The report's bytes are read from the TD720
+        ROM (`c/docs/tektronix.md`).
+15. [x] The RP2350pc board: a USB mouse for the light pen and the crosshair, and the picture's
         steps in PSRAM if main RAM is too small (Ronny, 9 December 2026).
 
 ## Phase 9 - ndtermx on the Olimex RP2350pc (design: `c/docs/rp2350pc/README.md`)
