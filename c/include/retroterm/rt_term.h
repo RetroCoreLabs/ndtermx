@@ -87,15 +87,20 @@ typedef struct
 {
     uint32_t codepoint; /**< character as received; DEC line drawing is already Unicode */
     uint16_t attrs;     /**< RT_ATTR_ bits in effect */
-    uint8_t font;       /**< font bank as in TS: 0 main, 2, 3, 4, 5 Norw., 6 Swed., 7 German */
+    uint8_t font;       /**< font bank as in TS: 0 main, 2, 3, 4, 5 Norw., 6 Swed., 7 German;
+                             RT_FONT_PAGE a picture of ESC A-L (tdv_page and tdv_char) */
     uint8_t alt_set;    /**< 0, or the NDSS alternate set 1-9 (ND-1200 5.54) */
     uint8_t field;      /**< attribute character: 0, or 1 | attribute bits (2215 4.2.3) */
     uint8_t tdv_char;   /**< TDV 2200: the character byte as the terminal stores it (0 cleared) */
     uint8_t tdv_page;   /**< TDV 2200: upper four bits of the stored attribute byte (ESC A-L,
-                             the national page); what they change in the picture is unknown */
+                             the national page); bits 6-7 pick the ROM's 256 pictures */
     RtColor fg;
     RtColor bg;
 } RtCell;
+
+/** RtCell.font of a cell the TDV 2200 got after ESC A to ESC L: it is drawn as ROM picture
+    page x 100h + tdv_char and has no Unicode character. */
+#define RT_FONT_PAGE 8u
 
 /** Size of a whole line. */
 typedef enum

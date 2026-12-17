@@ -13,8 +13,8 @@
 
 #define ROWS(table) (sizeof(table) / sizeof((table)[0]))
 #define SET_SIZE    128u
-#define O_UMLAUT    1018u
-#define SHARP_S     1019u
+#define O_UMLAUT    1024u /* after the 1024 ROM pictures (font_tdv2200.c) */
+#define SHARP_S     1025u
 
 // clang-format off
 /* Characters of the ROM positions 1 to 31, read off the glyphs. 13 is not known; 8 equals 28. */
@@ -84,6 +84,16 @@ const uint8_t *rt_font_glyph(RtModel model, const RtCell *cell)
     if (model == RT_MODEL_VT100)
     {
         return vt100_glyph(cell->codepoint);
+    }
+    if (cell->font == RT_FONT_PAGE)
+    {
+        /* ESC A to ESC L: the ROM picture page x 100h + the stored character byte, page 1 to 3
+           from bits 6-7 of the stored attribute byte (TDV 2200/9 S User's Guide figure 10.1;
+           RetroCore Tdv2200GraphicSetsTests, all 768 codes; the TDV firmware session's answer
+           of 18 December 2026). Code 20h in a page is a picture too, never a space. */
+        const unsigned picture = ((unsigned)(cell->tdv_page >> 6u) * 0x100u) + cell->tdv_char;
+
+        return (picture < RT_TDV_ROM_GLYPHS) ? g_rt_font_tdv2200[picture] : NULL;
     }
     if ((cell->font >= 2u) && (cell->font <= 4u) && (cell->codepoint < SET_SIZE))
     {

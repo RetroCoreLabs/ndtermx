@@ -960,6 +960,29 @@ static void test_tek4014_paint_area(void)
     }
 }
 
+/* 7Fh inside a drawing is a coordinate byte (low Y 31), not DEL. NOTIS-BG chart BG-EX04 sends
+   27 7F 39 40, the point (800, 255); with 7Fh dropped it would be (768, 807), off the top
+   (answer of the TDV firmware session, 18 December 2026; RetroTerm 9092add3). DEL is dropped in
+   text only (host-sequences.json A-c0-top-7F). */
+static void test_del_in_drawing(void)
+{
+    static const char k_points[] = "\x1d\x20\x60\x20\x40\x27\x7f\x39\x40";
+    Fixture f = open_fixture(RT_MODEL_TDV2200, NULL);
+
+    put(&f, "\x1f\x1b\x0c");
+    put(&f, k_points);
+    CHECK_INT(rt_term_graphics(f.t)->last_x, 800);
+    CHECK_INT(rt_term_graphics(f.t)->last_y, 255);
+    close_fixture(&f);
+
+    f = open_fixture(RT_MODEL_VT100, NULL);
+    put(&f, "\x1b[?38h");
+    put(&f, k_points);
+    CHECK_INT(rt_term_tek4014(f.t)->last_x, 800);
+    CHECK_INT(rt_term_tek4014(f.t)->last_y, 255);
+    close_fixture(&f);
+}
+
 /* ---- C# against C: the points of every captured stream in tests/tek ----
    tests/tek/expected-csharp.txt is written by the C# RetroTerm (CTektronixCaseWriterTests): for
    each stream, each point its decoder hands over, as "move|draw|point X Y [dots] [pattern N]".
@@ -1309,6 +1332,7 @@ int main(int argc, char **argv)
         {"tek4014_styles", test_tek4014_styles},
         {"tek4014_paint", test_tek4014_paint},
         {"tek4014_paint_area", test_tek4014_paint_area},
+        {"del_in_drawing", test_del_in_drawing},
         {"csharp_streams", test_csharp_streams},
     };
 

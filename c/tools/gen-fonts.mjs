@@ -1,11 +1,14 @@
 /*
- * gen-fonts.mjs - writes the fonts of src/fonts as two C files.
+ * gen-fonts.mjs - writes the VT100 font of src/fonts as a C file.
  *
  * SPDX-License-Identifier: MIT
  * Copyright (c) 2026 RetroTerm Contributors
  *
- *   c/src/font_tdv2200.c  FontTDV2200.ts, 1018 ROM glyphs and the two drawn ones
  *   c/src/font_vt100.c    FontVT100.ts, 128 glyphs
+ *
+ * The TDV 2200 font is no longer made here: c/tools/gen-tdv-font.py makes c/src/font_tdv2200.c
+ * from the character ROM itself (FontTDV2200.ts differs from the ROM in 36 pictures, checked on
+ * 18 December 2026).
  *
  * Run from anywhere: node c/tools/gen-fonts.mjs [--check]
  * --check writes nothing and ends with status 1 when a file differs from what would be written.
@@ -22,7 +25,7 @@ const esbuild = require('esbuild');
 
 const built = await esbuild.build({
   stdin: {
-    contents: "export * from './src/fonts/FontTDV2200'; export * from './src/fonts/FontVT100';",
+    contents: "export * from './src/fonts/FontVT100';",
     resolveDir: root, loader: 'ts',
   },
   bundle: true, write: false, format: 'esm', target: 'es2020',
@@ -61,14 +64,6 @@ const uint8_t ${table}[${size}] =
   return out + '};\n// clang-format on\n';
 }
 
-const tdv = new ts.FontTDV2200();
-const tdvRom = [];
-for (let i = 0; i * tdv.height < tdv.glyphs.length; i++) {
-  tdvRom.push(rowsOf(tdv.glyphs.slice(i * tdv.height, (i + 1) * tdv.height), tdv.heightToUse,
-    `TDV2200 glyph ${i}`));
-}
-const drawn = [[0x5C, 6], [0x7E, 7]].map(([code, set]) =>
-  rowsOf(tdv.getFontBits(code, set), tdv.heightToUse, 'TDV2200 drawn glyph'));
 const vt = new ts.FontVT100();
 const vtRom = [];
 for (let i = 0; i * vt.height < vt.glyphs.length; i++) {
@@ -77,9 +72,6 @@ for (let i = 0; i * vt.height < vt.glyphs.length; i++) {
 }
 
 const files = [
-  ['font_tdv2200.c', source('font_tdv2200.c',
-    'the character ROM of the TDV 2200, then O with dots and sharp s, which it lacks.',
-    'g_rt_font_tdv2200', 'RT_TDV_GLYPHS][RT_TDV_HEIGHT', [...tdvRom, ...drawn])],
   ['font_vt100.c', source('font_vt100.c', 'the character ROM of the VT100.',
     'g_rt_font_vt100', 'RT_VT_GLYPHS][RT_VT_HEIGHT', vtRom)],
 ];

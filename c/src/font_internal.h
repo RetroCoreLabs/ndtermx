@@ -16,7 +16,8 @@
 
 #define RT_FONT_WIDTH 8
 #define RT_TDV_HEIGHT 14 /* rows 15 and 16 of the ROM are empty and are not drawn */
-#define RT_TDV_GLYPHS 1020
+#define RT_TDV_ROM_GLYPHS 1024 /* pictures of the character ROM U63 (965115) */
+#define RT_TDV_GLYPHS     1026 /* and O with dots and sharp s (font_tdv2200.c) */
 #define RT_VT_HEIGHT  10
 #define RT_VT_GLYPHS  128
 

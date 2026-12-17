@@ -748,7 +748,7 @@ uint32_t rt_cell_unicode(const RtCell *cell)
     {
         return 0u;
     }
-    if ((cell->alt_set != 0u) || (cell->font == 4u))
+    if ((cell->alt_set != 0u) || (cell->font == 4u) || (cell->font == RT_FONT_PAGE))
     {
         return 0u;
     }

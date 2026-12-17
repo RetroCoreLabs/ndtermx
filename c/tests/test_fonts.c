@@ -107,6 +107,65 @@ static void test_vt100(void)
     CHECK(glyph(RT_MODEL_VT100, 0, 0xC6u) == NULL);
 }
 
+/* The rows of a glyph, as numbers. */
+static void check_bytes(const uint8_t *got, const uint8_t *want, int line)
+{
+    for (int r = 0; r < RT_TDV_HEIGHT; r++)
+    {
+        check_int((got != NULL) ? got[r] : -1, want[r], line, "row");
+    }
+}
+
+/* ESC A to ESC L, drawn as ROM picture page x 100h + the stored byte (the TDV firmware session's
+   answer of 18 December 2026). The rows are the ROM's own bytes (965115 -2-, read with
+   c/tools/gen-tdv-font.py). Code 20h in a page is a picture, never a space. */
+static void test_pages(void)
+{
+    static const uint8_t k_hash[RT_TDV_HEIGHT] = {0x28, 0x28, 0x28, 0xFE, 0x28, 0xFE, 0x28,
+                                                  0x28, 0x28, 0x00, 0x00, 0x00, 0x00, 0x00};
+    static const uint8_t k_heart[RT_TDV_HEIGHT] = {0x00, 0x00, 0x00, 0x00, 0x6C, 0x92, 0x82,
+                                                   0x44, 0x28, 0x10, 0x00, 0x00, 0x00, 0x00};
+    static const uint8_t k_grid[RT_TDV_HEIGHT] = {0x00, 0x54, 0x00, 0x00, 0x00, 0x54, 0x00,
+                                                  0x00, 0x00, 0x54, 0x00, 0x00, 0x00, 0x00};
+    static const struct
+    {
+        const char *bytes;
+        unsigned picture;
+    } k_cases[] = {
+        {"\x1b" "A ", 0x100u}, {"\x1b" "B ", 0x140u}, {"\x1b" "H ", 0x2C0u},
+        {"\x1b" "H$", 0x2C4u}, {"\x1b" "J0", 0x350u}, {"\x1b" "L ", 0x3C0u},
+        {"\x1b" "L_", 0x3FFu},
+    };
+    const RtSwitches on = {.extended = true, .grm = RT_GRM_SGR};
+
+    for (size_t i = 0u; i < (sizeof k_cases / sizeof k_cases[0]); i++)
+    {
+        Fixture f = open_fixture(RT_MODEL_TDV2200, &on);
+
+        put(&f, k_cases[i].bytes);
+        const RtCell *const cell = &rt_term_row(f.t, 0)[0];
+
+        check_int(cell->font, RT_FONT_PAGE, __LINE__, k_cases[i].bytes + 1);
+        check_true(rt_font_glyph(RT_MODEL_TDV2200, cell) ==
+                       g_rt_font_tdv2200[k_cases[i].picture],
+                   __LINE__, k_cases[i].bytes + 1);
+        close_fixture(&f);
+    }
+    check_bytes(g_rt_font_tdv2200[0x100], k_hash, __LINE__);
+    check_bytes(g_rt_font_tdv2200[0x2C0], k_heart, __LINE__);
+    for (unsigned p = 0x3FAu; p <= 0x3FFu; p++)
+    {
+        check_bytes(g_rt_font_tdv2200[p], k_grid, __LINE__);
+    }
+    /* Extended Control off (state A): ESC A is not a page, the letter is drawn as text */
+    const RtSwitches off = {.extended = false, .grm = RT_GRM_SGR};
+    Fixture f = open_fixture(RT_MODEL_TDV2200, &off);
+
+    put(&f, "\x1b" "Aa");
+    check_true(rt_term_row(f.t, 0)[0].font != RT_FONT_PAGE, __LINE__, "state A");
+    close_fixture(&f);
+}
+
 int main(int argc, char **argv)
 {
     static const TestCase k_tests[] = {
@@ -114,6 +173,7 @@ int main(int argc, char **argv)
         {"national", test_national},
         {"unicode", test_unicode},
         {"vt100", test_vt100},
+        {"pages", test_pages},
     };
 
     return run_tests(k_tests, sizeof k_tests / sizeof k_tests[0], (argc > 1) ? argv[1] : NULL);

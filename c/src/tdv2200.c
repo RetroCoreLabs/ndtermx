@@ -554,8 +554,14 @@ void rt_tdv_print(RtTerm *t, uint32_t codepoint)
         t->single_shift = 0;
         return; /* the manuals: no action */
     }
+    const bool paged = t->next_page != 0u; /* ESC A to ESC L before this character */
+
     store_bytes(t, codepoint, &cell);
     choose_font(t, &cell);
+    if (paged)
+    {
+        cell.font = RT_FONT_PAGE; /* drawn from the ROM by its page and byte (font.c) */
+    }
     if (t->insert && (t->col < (t->cols - 1)))
     {
         rt_insert_cells(t, t->row, t->col, 1, t->cols - 1);
@@ -818,9 +824,9 @@ void rt_tdv_escape(RtTerm *t, uint8_t final)
         if ((final >= 'A') && (final <= 'L'))
         {
             /* ESC A to ESC L set the upper bits of the character and attribute bytes of the
-               next character (host-sequences.json B-esc-41 to B-esc-4C; what they change in the
-               picture is not known, README.md). Not modelled yet: the character is drawn as it
-               is. Not the VT100's ESC D, E and H, which the TDV does not have. */
+               next character (host-sequences.json B-esc-41 to B-esc-4C); it is drawn as ROM picture
+               page x 100h + character byte (font.c, RT_FONT_PAGE). Not the VT100's ESC D, E and
+               H, which the TDV does not have. */
             select_page(t, final);
             break;
         }

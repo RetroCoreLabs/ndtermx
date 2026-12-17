@@ -74,7 +74,8 @@ static void check_state(const RtTerm *t)
 
         for (int col = 0; col < rt_term_cols(t); col++)
         {
-            ok = ok && (cells[col].font <= 7u) && (cells[col].alt_set <= 9u);
+            ok = ok && ((cells[col].font <= 7u) || (cells[col].font == RT_FONT_PAGE)) &&
+                 (cells[col].alt_set <= 9u);
         }
     }
     CHECK(ok);
