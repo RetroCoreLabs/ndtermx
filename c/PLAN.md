@@ -419,6 +419,33 @@ ndtermx, ndterm, the board, and the web terminal.
 6. [ ] ndtermx and ndterm: files from and to a folder (the current one, or set in the settings).
 7. [ ] By hand (Ronny): send a file to SINTRAN and get one back, on nd100x and on the board.
 
+## The ndterm session: keys, graphics, ndtermx, options, MCP (plan of 18 December 2026)
+
+Who owns which files: decided by Ronny on 13 December 2026 (ndterm: keys, graphics,
+`c/apps/ndtermx/main.c`, options, MCP; the other session: OPCOM, the board, Kermit, net, docs, CI).
+Order: bugs first, then cleanup, then new work.
+
+1. [ ] Bug, wait for the answer: CR and LF as the real TDV 2200/9 S does them with set-up
+       Carriage Return = CRLF, CSI 32 h, CR or LF inside an escape sequence, local echo. The
+       questions went to the TDV firmware session on 14 December 2026; each answer becomes a
+       case in `c/tests/test_crlf.c`.
+2. [ ] Bug, Ronny decides: the board's "Enter sends" is CR LF; the real RETURN key sends CR only
+       (spec/tdv2200/keys.json C13). An LF sent late can make the next line start too far right.
+       Ronny tries CR with SINTRAN on the line.
+3. [ ] By hand (Ronny): the keys changed on 14 December 2026 (Ctrl with RETURN, LF, DEL, HOME
+       and the arrows), FUNK on the left Windows key, PC Tab, Backspace, HJELP, SLUTT, PUSH.
+4. [ ] Phase 8 items not built: bypass; ESC SUB leaving the drawing mode; the 4014 status byte
+       (68h here); stored pictures to compare with; 1b memory per program; 3 the 4014's finer
+       points and beam modes; 6 encode; 9 tek2plot; 12 drawing for new programs; 13 pictures
+       in ndterm's shell window (Ronny chooses how first).
+5. [x] ESC A to ESC L (TDV, Extended Control on): the next character is drawn as ROM picture
+       page x 100h + its byte (answer of the TDV firmware session, 18 December 2026). The C font
+       is now made from the character ROM itself by `c/tools/gen-tdv-font.py` and checked byte
+       for byte against it; the old table from `src/fonts/FontTDV2200.ts` differed in 36
+       pictures. 7Fh inside a drawing is a coordinate: checked, right, and tested.
+6. [ ] The web version: `src/fonts/FontTDV2200.ts` still has the 36 pictures that differ from
+       the ROM. Ronny decides whether the web font is made from the ROM too.
+
 ## Open outside the phases
 
 Both Claude sessions in this repository work from this one plan (Ronny, 5 December 2026).
