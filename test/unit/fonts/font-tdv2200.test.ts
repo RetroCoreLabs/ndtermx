@@ -21,8 +21,37 @@ describe('FontTDV2200', () => {
 
     it('should have glyph data loaded', () => {
       expect(font.glyphs.length).toBeGreaterThan(0);
-      // 1018 characters × 16 rows = 16288
-      expect(font.glyphs.length).toBe(16288);
+      // the whole character ROM U63 (965115): 1024 pictures x 16 rows
+      expect(font.glyphs.length).toBe(16384);
+    });
+  });
+
+  // Pictures of the character ROM U63 (965115 -2-), read from the ROM file. The whole table is
+  // checked byte for byte against the ROM by c/tools/gen-tdv-font.py ROMFILE --verify (the ROM is
+  // not in this repository); these are fixed points, among them pictures the old table had wrong.
+  describe('Pictures of the character ROM', () => {
+    const picture = (n: number): number[] => Array.from(font.glyphs.slice(n * 16, (n + 1) * 16));
+    const grid = [0x00, 0x54, 0x00, 0x00, 0x00, 0x54, 0x00, 0x00, 0x00, 0x54, 0, 0, 0, 0, 0, 0];
+
+    it('100h is # from the first scan line (the old table had it one line lower)', () => {
+      expect(picture(0x100)).toEqual(
+        [0x28, 0x28, 0x28, 0xFE, 0x28, 0xFE, 0x28, 0x28, 0x28, 0, 0, 0, 0, 0, 0, 0]);
+    });
+
+    it('2C0h is the outlined heart', () => {
+      expect(picture(0x2C0)).toEqual(
+        [0, 0, 0, 0, 0x6C, 0x92, 0x82, 0x44, 0x28, 0x10, 0, 0, 0, 0, 0, 0]);
+    });
+
+    it('13Ch is a letter, not a dot grid (the old table had a grid)', () => {
+      expect(picture(0x13C)).toEqual(
+        [0x00, 0xF8, 0x44, 0x42, 0x42, 0xF2, 0x42, 0x42, 0x44, 0xF8, 0, 0, 0, 0, 0, 0]);
+    });
+
+    it('3FAh to 3FFh are the dot grid of codes not assigned (missing in the old table)', () => {
+      for (let n = 0x3FA; n <= 0x3FF; n++) {
+        expect(picture(n)).toEqual(grid);
+      }
     });
   });
 

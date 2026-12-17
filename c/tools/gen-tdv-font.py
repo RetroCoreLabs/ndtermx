@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""gen-tdv-font.py - write c/src/font_tdv2200.c from the TDV 2200/9 S character ROM U63.
+"""gen-tdv-font.py - write the TDV 2200/9 S character ROM U63 into c/src/font_tdv2200.c and into
+the GLYPHS table of src/fonts/FontTDV2200.ts (the web version).
 
 The ROM (965115 -2-, 16 KB) holds 1024 pictures of 16 bytes, one byte a scan line, bit 7 the
 left dot; scan lines 15 and 16 are empty and are not kept. After the 1024 come O with dots and
@@ -7,10 +8,13 @@ sharp s, which the terminal does not have (drawn by hand, taken from the file as
 The ROM file is not in this repository: its path is given on the command line.
 
     python3 c/tools/gen-tdv-font.py ROMFILE           write c/src/font_tdv2200.c
-    python3 c/tools/gen-tdv-font.py ROMFILE --verify  rebuild ROM bytes from the C file in a
-                                                      temporary folder, compare them with ROMFILE
-                                                      and with spec/tdv2200/font/u63-block0.json,
-                                                      then delete them; status 1 when they differ
+    python3 c/tools/gen-tdv-font.py ROMFILE --ts      write GLYPHS of src/fonts/FontTDV2200.ts
+    python3 c/tools/gen-tdv-font.py ROMFILE --verify  rebuild ROM bytes from the C file and from
+                                                      the TS file in a temporary folder, compare
+                                                      them with ROMFILE, and the ROM's first 4 KB
+                                                      with spec/tdv2200/font/u63-block0.json; the
+                                                      rebuilt bytes are deleted; status 1 when
+                                                      anything differs
 """
 
 import json
@@ -26,6 +30,28 @@ ROWS = 14  # RT_TDV_HEIGHT
 HERE = os.path.dirname(os.path.abspath(__file__))
 C_FILE = os.path.join(HERE, '..', 'src', 'font_tdv2200.c')
 BLOCK0 = os.path.join(HERE, '..', '..', 'spec', 'tdv2200', 'font', 'u63-block0.json')
+TS_FILE = os.path.join(HERE, '..', '..', 'src', 'fonts', 'FontTDV2200.ts')
+TS_START = '// prettier-ignore\nconst GLYPHS = new Uint16Array([\n'
+TS_END = '\n]);\n'
+
+
+def ts_glyphs():
+    """The 16-bit words of GLYPHS in the TS file, and the text before and after them."""
+    with open(TS_FILE, encoding='utf-8') as f:
+        text = f.read()
+    start = text.index(TS_START) + len(TS_START)
+    end = text.index(TS_END, start)
+    words = [int(x, 16) for x in re.findall(r'0x([0-9A-Fa-f]{4})', text[start:end])]
+    return text[:start], words, text[end:]
+
+
+def write_ts(rom):
+    before, _, after = ts_glyphs()
+    lines = ['  ' + ', '.join('0x%04X' % b for b in rom[n * ROM_ROWS:(n + 1) * ROM_ROWS]) + ','
+             for n in range(PICTURES)]
+    with open(TS_FILE, 'w', encoding='utf-8', newline='\n') as f:
+        f.write(before + '\n'.join(lines) + after)
+    print('wrote', os.path.normpath(TS_FILE))
 
 
 def table_of(path):
@@ -71,6 +97,17 @@ def write(rom):
     print('wrote', os.path.normpath(C_FILE))
 
 
+def compare(what, rebuilt, rom):
+    """0 when the rebuilt bytes are the ROM, else 1; says which pictures differ."""
+    if rebuilt == rom:
+        print('%s: all %d ROM bytes the same' % (what, len(rom)))
+        return 0
+    bad = [n for n in range(PICTURES) if rebuilt[n * 16:(n + 1) * 16] != rom[n * 16:(n + 1) * 16]]
+    print('%s: %d bytes, %d pictures differ, first %s' % (what, len(rebuilt), len(bad),
+                                                          ['%03Xh' % n for n in bad[:8]]))
+    return 1
+
+
 def verify(rom):
     table = table_of(C_FILE)
     status = 0
@@ -81,12 +118,18 @@ def verify(rom):
                 f.write(bytes(rows) + bytes(ROM_ROWS - ROWS))
         with open(rebuilt_path, 'rb') as f:
             rebuilt = f.read()
-    if rebuilt == rom:
-        print('C file: all %d ROM bytes the same' % len(rom))
-    else:
-        bad = [n for n in range(PICTURES) if rebuilt[n * 16:(n + 1) * 16] != rom[n * 16:(n + 1) * 16]]
-        print('C file: %d pictures differ, first %s' % (len(bad), ['%03Xh' % n for n in bad[:8]]))
-        status = 1
+    status |= compare('C file', rebuilt, rom)
+    _, words, _ = ts_glyphs()
+    with tempfile.TemporaryDirectory() as folder:  # deleted when done
+        rebuilt_path = os.path.join(folder, 'u63-from-ts.bin')
+        with open(rebuilt_path, 'wb') as f:
+            if any(w > 0xFF for w in words):
+                print('TS file: a word wider than 8 dots')
+                status = 1
+            f.write(bytes(w & 0xFF for w in words))
+        with open(rebuilt_path, 'rb') as f:
+            rebuilt = f.read()
+    status |= compare('TS file', rebuilt, rom)
     with open(BLOCK0, encoding='utf-8') as f:
         block0 = json.load(f)
     joined = bytes.fromhex(''.join(block0['glyphs']))
@@ -105,6 +148,9 @@ def main():
         sys.exit('%s: %d bytes, a 965115 ROM has %d' % (sys.argv[1], len(rom), PICTURES * ROM_ROWS))
     if '--verify' in sys.argv[2:]:
         sys.exit(verify(rom))
+    if '--ts' in sys.argv[2:]:
+        write_ts(rom)
+        return
     write(rom)
 
 
