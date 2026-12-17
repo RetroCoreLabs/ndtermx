@@ -443,8 +443,12 @@ Order: bugs first, then cleanup, then new work.
        is now made from the character ROM itself by `c/tools/gen-tdv-font.py` and checked byte
        for byte against it; the old table from `src/fonts/FontTDV2200.ts` differed in 36
        pictures. 7Fh inside a drawing is a coordinate: checked, right, and tested.
-6. [ ] The web version: `src/fonts/FontTDV2200.ts` still has the 36 pictures that differ from
-       the ROM. Ronny decides whether the web font is made from the ROM too.
+6. [x] The web version: `src/fonts/FontTDV2200.ts` is made from the ROM too (gen-tdv-font.py
+       --ts), and --verify checks both tables against all 16384 ROM bytes (18 December 2026).
+7. [ ] Check later that the board session did its part: the board build with the new table is
+       done (20261218-001836-0588997, no warnings); ON THE SCREEN, once Ronny allows a load,
+       ESC A space must show '#' and ESC H $ a filled heart. The board session reports it to
+       this session; come back to it if it has not.
 
 ## Open outside the phases
 
