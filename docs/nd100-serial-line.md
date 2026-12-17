@@ -9,8 +9,13 @@ the stand-alone box, but the ND-100 side is the same for a PC and for a real Tan
 > connect a UEXT pin to the ND-100's 25-pin socket.
 
 The facts come from Norsk Data's manuals and from this repository's code, listed under
-[Sources](#sources). What has not been tried on a real machine is listed under
-[Not checked yet](#not-checked-yet).
+[Sources](#sources). Some were also tried on a real machine, an ND-110/CX compact with SINTRAN III
+VSX/500 M, on 14 December 2026; those are marked **measured**. What has not been tried is listed
+under [Not checked yet](#not-checked-yet).
+
+> **Plug everything in first, then switch the ND-100 on.** Connecting a cable or a USB adapter to a
+> running machine has stopped it several times, and only a power off brought it back. See
+> [The machine stops when a plug is moved](#the-machine-stops-when-a-plug-is-moved).
 
 ## Start here
 
@@ -22,6 +27,8 @@ The facts come from Norsk Data's manuals and from this repository's code, listed
 | The screen works, keys do nothing | The line from the terminal to the ND-100, or the port has no program behind it | [Find the dead side](#find-the-dead-side) |
 | Keys work, the screen stays empty | The line from the ND-100 to the terminal | [Send from SINTRAN](#send-from-sintran) |
 | Characters missing or stray in long output | Flow control (XON/XOFF) | [Flow control](#flow-control-xonxoff-and-dflag) |
+| `SYSTEM UNAVAILABLE` | Good news: the line works both ways. SINTRAN is still starting, or was closed with `@SET-UNAVAILABLE`. Wait, then press ESC again. | |
+| The whole machine stopped when a plug was moved | | [The machine stops when a plug is moved](#the-machine-stops-when-a-plug-is-moved) |
 
 Press **ESC** to wake a port. SINTRAN may print nothing until then.
 
@@ -36,6 +43,24 @@ If no cable or switch has been touched, the wiring is not the first suspect. Try
    TDV 1200 can lose its settings, and then goes back to the wrong line by itself.
 4. From another terminal, [send a message](#send-from-sintran) to the dead one.
 5. Free the port from SINTRAN: see [A stuck port](#a-stuck-port).
+
+## A set-up that works
+
+**Measured**, in both directions, with bought parts and no joined pins:
+
+ND-100 socket, straight 25-to-9-pin cable, **full null modem adapter**, USB serial adapter (FTDI), PC
+
+| Setting | Value |
+|---|---|
+| Speed and frame | 9600, 7 bits, even parity, 1 stop bit |
+| Flow control in the terminal program | **None** |
+| DTR and RTS | **On** all the time. Through the null modem they feed pins 8 and 5 of the ND-100. RetroTerm does this when flow control is None. |
+
+It worked on terminal 50 (terminal interface 11) and on the console, terminal 1. The same USB adapter
+also worked on an RP2350pc. `@WHO` shows which port you are on: the line marked `===>` is your own.
+
+**The console socket has both RS-232 and current loop.** Both were used on the same socket, with ND's
+current loop cable on pins 15 to 18 one time and the RS-232 set-up above the next. Use one at a time.
 
 ## Wiring
 
@@ -79,6 +104,10 @@ while data flows.** Setting XON/XOFF or not makes no difference to this.
   off when its threshold pins are open, as drawn. If they are tied to the supply it keeps its last
   state instead, and the line could work one day and not the next.
 - In the 3013 drawing, the checks of pins 5 and 8 are switched off for a port in **current loop**.
+
+**Measured** on terminal 50: with 20, 8 and 5 open, the port reported "carrier missing", and ND's test
+program stopped with "Device output buffer is full". With the three pins joined, carrier was there
+and the output ran. The three were joined at once, so this does not show which pin did what.
 
 This is read from the circuit drawing of the **3013** 8-terminal card (no. 5A30) and from SINTRAN's
 terminal driver, `TIAPD` for input and `DWRITE` for output. The driver's source says it serves
@@ -143,13 +172,49 @@ work against pin 20 of the ND-100.
 | | Wiring | What holds pins 8 and 5 on |
 |---|---|---|
 | **Own cable (best)** | The three wires of the table above, and 20-8-5 joined in the ND-100 plug. DTR and RTS of the adapter are not connected. | The ND-100's own DTR |
-| **Plain converter and a full null modem** | The null modem takes the adapter's DTR to pins 8 and 6, and its RTS to pin 5 | The adapter. The RP2350pc switches both on when it opens the line and leaves them on; so do ndterm and ndtermx on Windows. |
+| **Plain converter or straight cable, and a full null modem** (measured) | The null modem takes the adapter's DTR to pins 8 and 6, and its RTS to pin 5 | The adapter. The RP2350pc switches both on when it opens the line and leaves them on; so do ndterm and ndtermx on Windows. |
 
 The null modem way can fail in three ways:
 
 - Some null modems carry only three wires. Pins 8 and 5 then get nothing.
 - Some join 6, 8 and 20 in the plug. Pin 6 must not be joined to them, see above.
 - Some adapters have only the data pins connected inside, whatever the program asks for.
+
+### What kind of cable is this?
+
+Use a 25-pin light tester and a PC. **Keep the ND-100 out of it.** Put the cable's 9-pin end in a USB
+adapter, the 25-pin end in the tester, and open the port with flow control None, so that DTR and RTS
+are on.
+
+| Lights on | Light that flickers when the PC sends | The cable is |
+|---|---|---|
+| **4 and 20** | 2 | Straight. Use it with a full null modem. |
+| **5, 6 and 8** | 3 | A full null modem. Use it as it is. |
+| none | 2 or 3 | Three wires only. Join 20-8-5 in the ND-100 plug. |
+| none | none | Nothing gets through. Test the adapter alone before blaming the cable. |
+
+- **Two null modems after each other cancel out.** If a null modem adapter makes it worse, the cable or
+  the converter may already be one.
+- **The tester on the ND-100 itself says nothing about the cable.** It then shows the ND-100's own
+  signals: 20 on, 2 and 4 off on a quiet port.
+- **To test the wires that go towards the PC,** join 20 to 5, to 6 and to 8 on the tester, one at a time.
+  The PC should see CTS, DSR and carrier in turn. Join 2 to 3 and what you type comes back.
+- A LapLink or other parallel cable fits the 25-pin sockets and is wired differently. Do not use one.
+
+### A cable that turns the plug round
+
+Some flat cables have one plug turned round, so each pin comes out somewhere else at the far end.
+Measured on one of these, on terminal 50:
+
+| ND-100 pin | Far end |
+|---|---|
+| 2 | 12 |
+| 3 | 11 |
+| 7 | 7 |
+| 20, 8 and 5 | 19, 6 and 9 |
+
+Check it before joining anything: pin 7 must beep to pin 7, and 20 to 19. If pin 7 comes out
+anywhere else, the cable is wired in another way and these numbers are wrong.
 
 ### Measure pins 8 and 5
 
@@ -191,7 +256,11 @@ For a terminal with a current loop interface. The card must be set to current lo
 | TXD + | 17 | 12 |
 
 A TDV 1200 also needs its current loop interface; sintran.com lists a passive adapter for it,
-967011 (ND-110140).
+967011 (ND-110140). ND's service notes say some of these cards are set too insensitive, which shows
+most on long cables: turn the black dot of the small control on the card to about 9 o'clock.
+
+In the 3013 drawing the ND-100 supplies the current in both loops, which fits a passive terminal. Two
+ends that both supply current must not be joined.
 
 ## The ND-100 card
 
@@ -273,6 +342,11 @@ the cable and the ND-100 are fine.
 - "CONFIGURATION DATA NOT VALID" at power on: press P2, P1, P1, P2 to store the defaults. Then set
   the values below again.
 - CTRL+HELP twice opens the settings. If it does not, press CTRL+P8/WORD.
+- From CTRL+P8: **P1** (set up), **P4** (comm. menu), then **P2** for the System menu, **P3** for Comm.A
+  or **P4** for Comm.B. Choose an entry with the arrow keys and Return, then pick the value from the
+  keys at the bottom of the screen.
+- After lost settings, **Communication Channel is often the only thing to change** for RS-232. The
+  factory values of Comm.A are already 9600, 7 bits, even parity and 1 stop bit.
 
 | Menu | Setting | Value |
 |---|---|---|
@@ -280,11 +354,19 @@ the cable and the ND-100 are fine.
 | Comm.A | Transmit Speed, Receive Speed | the port's speed, normally 9600 |
 | Comm.A | Code Length, Parity, Stop-Bit(s) | normally 7 bits, Even, 1 bit |
 | Comm.A | Echo On Transmitted Codes | External |
+| Comm.A | Channel A Interface Select | **Internal** for the built-in RS-232 plug; External is for a card in "Optional line A" |
 | Comm.A | Transmit Handshake | None |
 | Comm.A | Receive Handshake | XON/XOFF |
 
-P5 stores, P1 leaves the menu. Check that the terminal is online. The ESC/P1 key may not send an
-escape; **CTRL+ESC/P1** always does.
+P5 stores, P1 leaves the menu. Check that the terminal is online: the plug symbol at the lower left
+must be closed. If it is open, press CTRL+P8, then P8 (LOCAL) until it closes.
+
+**The ESC/P1 key may not send an escape.** It has to be programmed for it, and that can be lost with the
+other settings. Press **CTRL+P7**, then **CTRL+ESC/P1**: that always sends one.
+
+**The plug:** "V.24 Internal line A" is the lowest of the four places at the back. On the terminal we have
+a photo of it is a 25-pin **male**, so the cable or converter must end in a 25-pin **female**. The current
+loop card has a 25-pin plug too, in one of the places above; do not mix them up.
 
 ## Find the dead side
 
@@ -359,6 +441,18 @@ Terminal device number (oct): 340
 Character : U
 ```
 
+**Under SINTRAN it asks for the terminal number in decimal** (measured, version F01 of 1987 with TPE
+B01). ESC stops it, and EXIT leaves TPE:
+
+```
+TPE>FILL-SCREEN
+Logical Dev. No.        (dec): 50
+Character                    : U
+```
+
+"Device output buffer is full" within a second means the port is not sending. A port with nothing
+connected gives the same message, so it does not tell you why.
+
 | Command | What it does | Under SINTRAN |
 |---|---|---|
 | `FILL-SCREEN` | Sends one character without stopping | yes |
@@ -369,8 +463,8 @@ Character : U
 | `INTERFACE-TEST` | Tests the card; tests the line drivers too when output and input are joined outside | no |
 | `FIND-SPEED`, `SET-SPEED` | Reads or sets the speed of the port | no |
 
-The device number depends on how TPE runs. Without SINTRAN it is the hardware number (340). Under
-SINTRAN the program finds the logical numbers, so use the octal terminal number (44).
+The device number depends on how TPE runs. Without SINTRAN it is the hardware number in octal (340).
+Under SINTRAN it is the terminal number in **decimal** (36).
 
 | How to start TPE | What it needs |
 |---|---|
@@ -388,6 +482,65 @@ If none of these is installed, the MAIL message above is the quickest test.
 | The text shows on the terminal | ND-100 to terminal works. Look at the other direction, or at [A stuck port](#a-stuck-port). |
 | Light 2 flickers, no text | Terminal settings, converter or cable |
 | Light 2 never flickers | Pin 5 is not fed (20-8-5 not joined), wrong port or socket, the card is set to current loop, or its sender is faulty |
+
+## Ask the card what it sees
+
+SINTRAN can read the status of a port, which shows whether carrier on pin 8 arrives. Work as SYSTEM.
+The status is at the port's hardware number plus 2 for input and plus 6 for output, so terminal 50
+(hardware number 1320) has 1322 and 1326:
+
+```
+@EXECUTE-IOX 0,1322
+   4521B
+```
+
+`ILLEGAL DEVICE NO.` means the address is not on SINTRAN's list. Add it with `INSERT-IN-IOX-TABLE` in the
+SINTRAN service program, which asks `DEVICE NUMBER (OCT):`. Answer YES for MEMORY and NO for IMAGE and
+SAVE-AREA, and the change is gone at the next restart.
+
+| Octal | Meaning when it is set |
+|---|---|
+| 4000 | **Carrier missing.** Pin 8 gets no plus voltage. |
+| 100 | Parity error |
+| 40 | Framing error: wrong speed, or noise from a loose cable |
+| 20 | One of the errors above |
+| 10 | Ready |
+
+Measured on terminal 50:
+
+| Input status | State |
+|---|---|
+| 4521 | Cable in, nothing feeding pin 8 |
+| 521 | 20-8-5 joined |
+| 401 | Working, with the PC connected |
+
+## The machine stops when a plug is moved
+
+**Measured**, several times in one afternoon. After a cable or a USB adapter was connected, the console
+was silent, also to OPCOM, and only switching the ND-100 off and on helped. It happened on the console
+and on terminal 50.
+
+**The cause is not known.**
+
+| Observation | What it says |
+|---|---|
+| No voltage difference was found between the PC and the ND-100 with a multimeter | A steady ground fault is unlikely. A short jolt would not show. |
+| Unplugging and replugging on terminal 50 went well more than once, and stopped the machine another time | It does not happen every time, so one good try proves nothing |
+| After the two sets of adapter and cable changed places, terminal 50 could be replugged | One adapter or cable may be worse than the other. Not proven. |
+
+What to do:
+
+1. Switch the ND-100 **off** before moving a plug. Connect everything, then switch it on.
+2. If it has stopped: off, wait, and on again. OPCOM prints `#` on the console. Type `*`; the answer
+   `000000` shows that the console works both ways. Then load SINTRAN.
+3. The network is no proof of life. The Ethernet card has its own processor, and answered ping and
+   accepted telnet connections while SINTRAN was stopped. Wait for `ENTER`.
+
+**The USB adapter can hang as well.** One kept its COM port but failed with "A device attached to the system
+is not functioning", and later Windows did not recognise it at all. Every light was then dark, which
+looks just like a bad cable. It came back later. Take it out of the USB port and off the cable before
+trying again. A terminal program must close and open the port after the adapter has been out, even if
+it still says connected.
 
 ## A stuck port
 
@@ -472,12 +625,14 @@ one stop bit can receive two.
 
 ## Not checked yet
 
-- A null modem with a plain converter on a real ND-100. The pins are those of the standard plugs.
+- A complete login on a TDV 1200 over RS-232. It showed `SYSTEM UNAVAILABLE` while SINTRAN was starting,
+  which is SINTRAN's answer to a login attempt.
+- The TDV 1200 on current loop.
+- Why moving a plug can stop the machine, and whether a powered USB hub or a USB isolator helps.
 - Whether DTR on pin 20 is on all the time on the 3111.
-- The whole chain RP2350pc, converter, ND-100 card 3111 and SINTRAN, as wired on this page.
+- The RP2350pc through a 3.3 V converter on the UEXT pins. Only the USB adapter was tried.
 - Whether the 3111 gates data on pins 5 and 8 the way the 3013 does: no circuit drawing was found.
-- TERMINAL-ASYNC itself. The load name is the file name on the floppy, and the number form under
-  SINTRAN is read from the manual's examples.
+- The TERMINAL-ASYNC commands other than FILL-SCREEN.
 
 ## Sources
 
