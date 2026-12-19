@@ -12,6 +12,7 @@
 #include <time.h>
 
 #include "app_host.h"
+#include "page_test.h"
 #include "retroterm/rt_keys.h"
 #include "version.h"
 
@@ -319,6 +320,9 @@ static void menu_action(App *app, MenuAction action)
         break;
     case MENU_TEST_FRAME:
         app->test_picture = 2;
+        break;
+    case MENU_PAGE_TEST:
+        page_test_draw(session->term); /* straight into the terminal: no host needed */
         break;
     case MENU_SET_PUSH:
     {

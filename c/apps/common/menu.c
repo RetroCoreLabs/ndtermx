@@ -83,6 +83,7 @@ enum
     /* Tests (GROUP_TESTS) */
     ITEM_TEST_GRID, /* test pictures of the screen, RP2350pc only (has_tests) */
     ITEM_TEST_FRAME,
+    ITEM_PAGE_TEST, /* the pages ESC A to ESC L, TDV 2200 only (page_test.c) */
     ITEM_PEN_TEST,  /* the built-in light pen test, TDV 2200 only (pen_test.c) */
     /* Files (GROUP_FILES) */
     ITEM_FILES,     /* the files of the stick or card, when the program gives them */
@@ -313,8 +314,8 @@ static bool leaf_shown(const Menu *menu, int item)
                             ((item == ITEM_KERMITAUTO) && !menu->is_board) ||
                             ((item == ITEM_FORMAT_SD) && !menu->is_board) ||
                             ((item == ITEM_COMMAND) && !menu->is_board) ||
-                            ((item == ITEM_PEN_TEST) &&
-                             (menu->settings.model != RT_MODEL_TDV2200)); /* no TD720 */
+                            (((item == ITEM_PEN_TEST) || (item == ITEM_PAGE_TEST)) &&
+                             (menu->settings.model != RT_MODEL_TDV2200)); /* TDV only */
     const bool board_colours = (item == ITEM_COLOURS) && menu->is_board; /* HDMI colours */
 
     return !(((item == ITEM_CONNECT) && !menu->connected) ||
@@ -753,6 +754,9 @@ static void main_item(const Menu *menu, int item, char *text, size_t cap)
         break;
     case ITEM_CLEAR:
         (void)snprintf(text, cap, "Clear screen");
+        break;
+    case ITEM_PAGE_TEST:
+        (void)snprintf(text, cap, "Character pages ESC A to ESC L");
         break;
     case ITEM_PEN_TEST:
         (void)snprintf(text, cap, "Light pen test (mouse; Esc ends)");
@@ -1426,6 +1430,9 @@ static MenuAction take_main(Menu *menu)
     case ITEM_TEST_FRAME:
         menu->open = false;
         return MENU_TEST_FRAME;
+    case ITEM_PAGE_TEST:
+        menu->open = false; /* the pictures cover the screen */
+        return MENU_PAGE_TEST;
     case ITEM_QUIT:
     default:
         if (menu->connected)

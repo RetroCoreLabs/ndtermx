@@ -109,6 +109,7 @@ typedef enum
                             restarts */
     MENU_TEST_GRID,    /**< show the grid test picture (RP2350pc); the menu closed */
     MENU_TEST_FRAME,   /**< show the frame-and-characters test picture (RP2350pc); menu closed */
+    MENU_PAGE_TEST,    /**< draw the pages ESC A to ESC L (page_test.h); the menu closed */
     MENU_FILE,         /**< do menu.key (a MenuFile) with file menu.slot (file_names) */
     MENU_OPCOM,        /**< open the OPCOM tool (opcom_tool) on MENU_PAGE_OPCOM */
     MENU_QUIT          /**< end the program */

@@ -269,9 +269,15 @@ static void draw_cursor(const Frame *f)
     rt_draw_fill(f->surface, r, clip, f->look->cursor);
 }
 
+/* A cell of ESC A to ESC L is a ROM picture even when its byte is a space: code 20h in a page is
+   a real picture (100h '#', 2C0h a heart), never blank (the TDV firmware session's answer of
+   18 December 2026; found by check_pages on 19 December 2026). */
 static bool is_visible(const Frame *f, const RtCell *cell)
 {
-    return (cell->codepoint != 0u) && (cell->codepoint != 0x20u) &&
+    const bool blank = (cell->codepoint == 0u) ||
+                       ((cell->codepoint == 0x20u) && (cell->font != RT_FONT_PAGE));
+
+    return !blank &&
            ((cell->attrs & RT_ATTR_HIDDEN) == 0u) &&
            (((cell->attrs & RT_ATTR_BLINK) == 0u) || f->painter->blink_on);
 }

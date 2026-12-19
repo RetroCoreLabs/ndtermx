@@ -9,6 +9,20 @@ add_library(app_common STATIC ${APP_COMMON_SOURCES} ${APP_PC_SOURCES})
 target_include_directories(app_common PUBLIC common "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(app_common PUBLIC retroterm rtnet PRIVATE rt_warnings)
 
+# The character pages test (page_test.h): check_pages checks a screenshot of it, dot by dot,
+# against the character ROM; make_page_shots makes a right and a wrong one to test the checker.
+add_executable(check_pages ${PROJECT_SOURCE_DIR}/tools/check_pages.c)
+target_link_libraries(check_pages PRIVATE app_common retroterm rt_warnings)
+add_executable(make_page_shots tests/make_page_shots.c)
+target_link_libraries(make_page_shots PRIVATE app_common retroterm rt_warnings)
+add_test(NAME page_shots COMMAND make_page_shots ${CMAKE_CURRENT_BINARY_DIR}/pages-good.bmp
+                                 ${CMAKE_CURRENT_BINARY_DIR}/pages-bad.bmp)
+set_tests_properties(page_shots PROPERTIES FIXTURES_SETUP page_shots)
+add_test(NAME check_pages_good COMMAND check_pages ${CMAKE_CURRENT_BINARY_DIR}/pages-good.bmp)
+add_test(NAME check_pages_bad COMMAND check_pages ${CMAKE_CURRENT_BINARY_DIR}/pages-bad.bmp)
+set_tests_properties(check_pages_good check_pages_bad PROPERTIES FIXTURES_REQUIRED page_shots)
+set_tests_properties(check_pages_bad PROPERTIES WILL_FAIL TRUE) # one dot changed: must be found
+
 # The part of ndterm without an operating system, so that the tests use it too.
 add_library(shell_parts STATIC ndterm/ansi_out.c)
 target_include_directories(shell_parts PUBLIC ndterm)

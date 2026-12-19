@@ -61,6 +61,7 @@ set(APP_COMMON_SOURCES
     ${RT_SOURCE_ROOT}/apps/common/menu.c
     ${RT_SOURCE_ROOT}/apps/common/options.c
     ${RT_SOURCE_ROOT}/apps/common/pen_test.c
+    ${RT_SOURCE_ROOT}/apps/common/page_test.c
     ${RT_SOURCE_ROOT}/apps/common/saver.c
     ${RT_SOURCE_ROOT}/apps/common/saver_fx.c
     ${RT_SOURCE_ROOT}/apps/common/file_view.c
