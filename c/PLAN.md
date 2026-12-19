@@ -450,7 +450,9 @@ Order: bugs first, then cleanup, then new work.
 8. [x] Built-in page test and screenshot check (9ce159c): `c/apps/common/page_test.c`,
        `c/tools/check_pages.c`; CTest makes a right and a one-dot-wrong shot. It found that a page
        cell holding a space was drawn blank; fixed in `c/src/render.c`.
-9. [ ] The web renderer: check whether it too draws a page cell holding a space as blank.
+9. [x] The web version had no pages at all; built 19 December 2026 (pages as font numbers 8 to
+       10), and test/unit/fonts/tdv2200-pages.test.ts checks all 768 dot by dot against the ROM.
+       Seen, not changed: 9 web UI tests (canvas sizes, a 2115 key test) failed before this too.
 
 ## Open outside the phases
 
