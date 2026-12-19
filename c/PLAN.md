@@ -445,10 +445,15 @@ Order: bugs first, then cleanup, then new work.
        pictures. 7Fh inside a drawing is a coordinate: checked, right, and tested.
 6. [x] The web version: `src/fonts/FontTDV2200.ts` is made from the ROM too (gen-tdv-font.py
        --ts), and --verify checks both tables against all 16384 ROM bytes (18 December 2026).
-7. [ ] Check later that the board session did its part: the board build with the new table is
-       done (20261218-001836-0588997, no warnings); ON THE SCREEN, once Ronny allows a load,
-       ESC A space must show '#' and ESC H $ a filled heart. The board session reports it to
-       this session; come back to it if it has not.
+7. [ ] Check later that the board session did its part. Built with the new table: done
+       (20261218-001836-0588997, no warnings). Ronny said yes to a board load on 19 December 2026.
+       Owed by the board session: a build from 9ce159c or later, the F12 Tests "Character pages
+       ESC A to ESC L" on the board, a screenshot, and `c/build/apps/check_pages SHOT.BMP` saying
+       768 of 768 right. Come back to it if no report has come.
+8. [x] Built-in page test and screenshot check (9ce159c): `c/apps/common/page_test.c`,
+       `c/tools/check_pages.c`; CTest makes a right and a one-dot-wrong shot. It found that a page
+       cell holding a space was drawn blank; fixed in `c/src/render.c`.
+9. [ ] The web renderer: check whether it too draws a page cell holding a space as blank.
 
 ## Open outside the phases
 
