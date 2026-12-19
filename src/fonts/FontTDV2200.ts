@@ -1073,6 +1073,14 @@ const GLYPHS = new Uint16Array([
   0x0000, 0x0054, 0x0000, 0x0000, 0x0000, 0x0054, 0x0000, 0x0000, 0x0000, 0x0054, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000,
 ]);
 
+/**
+ * The font numbers of the pages ESC A to ESC L: PAGE_FONT_FIRST is page 1 (ESC A-D), + 1 page 2
+ * (E-H), + 2 page 3 (I-L). A cell in one of them holds the stored byte, and is drawn as ROM
+ * picture page x 100h + byte; a byte of 20h is a picture too, never a space.
+ */
+export const PAGE_FONT_FIRST = 8;
+const PAGE_FONT_LAST = PAGE_FONT_FIRST + 2;
+
 export class FontTDV2200 extends FontBase {
   constructor() {
     super();
@@ -1094,6 +1102,11 @@ export class FontTDV2200 extends FontBase {
    * Non-variant positions fall through to International (fontNum 0).
    */
   override getFontBits(fontValue: number, fontNum: number): Uint16Array | null {
+    if (fontNum >= PAGE_FONT_FIRST && fontNum <= PAGE_FONT_LAST) {
+      // straight from the ROM: no space mapping and no bank offset of FontBase
+      const picture = ((fontNum - PAGE_FONT_FIRST + 1) * 0x100) + (fontValue & 0xFF);
+      return this.glyphs.slice(picture * this.height, (picture + 1) * this.height);
+    }
     if (fontNum >= 5 && fontNum <= 7) {
       const drawn =
         fontNum === 6 ? SWEDISH_GLYPHS[fontValue] :

@@ -16,8 +16,14 @@ import { TDVInputProcessor } from './components/TDVInputProcessor';
 import { TDVDCSHandler } from './components/TDVDCSHandler';
 import { TDVCharacterSetType, CHARSET_TYPE_TO_FONTNUM } from './components/TDVCharacterSets';
 import { LINE_SIZE_ATTRIBUTES } from '../TerminalEmulatorBase';
+import { PAGE_FONT_FIRST } from '../../fonts/FontTDV2200';
 
 export class TDV2200Emulator extends TDVEmulatorBase {
+  /** The page of the next character after ESC A to ESC L: 1 to 3, 0 none. */
+  private _pendingPage = 0;
+  /** What ESC A to ESC L add to the next character's byte: 0, 40h, 80h or C0h. */
+  private _pendingPageAdd = 0;
+
   // Component handlers
   private readonly _iso646Handler: TDVISO646VariantHandler;
   private readonly _characterSetManager: TDVCharacterSetManager;
@@ -137,6 +143,21 @@ export class TDV2200Emulator extends TDVEmulatorBase {
         case 0x6F: // ESC o — LS3 (Locking Shift to G3)
           this._invokedCharacterSet = 3;
           return;
+      }
+      // ESC A to ESC L. With Extended Control on, the next character is drawn as ROM picture
+      // page x 100h + its stored byte: page 1 for A-D, 2 for E-H, 3 for I-L, byte
+      // (c - 20h) + 40h x (letter mod 4) (spec/tdv2200/host-sequences.json B-esc-41 to B-esc-4C;
+      // TDV 2200/9 S User's Guide figure 10.1; the C library's c/src/tdv2200.c, select_page).
+      // In 2115 operation (Extended Control off) the letter is drawn as text (A-esc-41).
+      if (finalByte >= 0x41 && finalByte <= 0x4C) {
+        if (this._compatibilityHandler.is2115CompatibilityMode) {
+          this.handleCharacter(finalByte);
+        } else {
+          const index = finalByte - 0x41;
+          this._pendingPage = Math.floor(index / 4) + 1;
+          this._pendingPageAdd = (index % 4) * 0x40;
+        }
+        return;
       }
     }
 
@@ -270,7 +291,12 @@ export class TDV2200Emulator extends TDVEmulatorBase {
     let fontNumber = 0;
     let mappedCodepoint = codepoint;
 
-    if (this._characterSetManager.isSS2Active) {
+    if (this._pendingPage > 0) {
+      // after ESC A to ESC L: the stored byte, in font PAGE_FONT_FIRST + page - 1 (FontTDV2200)
+      mappedCodepoint = ((codepoint - 0x20) + this._pendingPageAdd) & 0xFF;
+      fontNumber = PAGE_FONT_FIRST + this._pendingPage - 1;
+      this._pendingPage = 0;
+    } else if (this._characterSetManager.isSS2Active) {
       const result = this._characterSetManager.processSingleShift2(codepoint);
       if (result) {
         fontNumber = result.fontNumber;

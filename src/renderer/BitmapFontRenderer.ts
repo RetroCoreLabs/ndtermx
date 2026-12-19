@@ -7,6 +7,7 @@
 
 import { FontBase } from '../fonts/FontBase';
 import { CharacterAttributes, hasAttribute } from '../buffer/CharacterAttributes';
+import { PAGE_FONT_FIRST } from '../fonts/FontTDV2200';
 
 /** Attribute flags — imported values to avoid circular dependency */
 const ATTR_UNDERLINE = CharacterAttributes.Underline;
@@ -105,16 +106,19 @@ export class BitmapFontRenderer {
     if (hasAttribute(attributes, ATTR_BLINK) && !this.blinkOn) return true;
 
     let charValue = codepoint <= 0xFFFF ? codepoint : 0;
+    // A TDV page cell (ESC A to ESC L, FontTDV2200 PAGE_FONT_FIRST and up) holds a ROM byte
+    // 00h-FFh, not a character: no remapping, the font finds the picture.
+    const isPage = fontNumber >= PAGE_FONT_FIRST;
 
     // DEC Special Graphics: map ASCII 0x60-0x7E to ROM positions 0x00-0x1E
     // This is the proper 8-bit path - no Unicode involved
-    if (characterSet === 2 && charValue >= 0x60 && charValue <= 0x7E) {
+    if (!isPage && characterSet === 2 && charValue >= 0x60 && charValue <= 0x7E) {
       charValue = charValue - 0x60;
     }
 
     // If the codepoint came through as Unicode (from applyCharacterSetMapping),
     // reverse-map it back to the ROM position
-    if (charValue > 0x7F) {
+    if (!isPage && charValue > 0x7F) {
       const romPos = UNICODE_TO_VT100_ROM.get(charValue);
       if (romPos !== undefined) {
         charValue = romPos;

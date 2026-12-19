@@ -162,13 +162,14 @@ describe('FontTDV2200', () => {
       }
     });
 
-    it('fontNum 8 should fall through to base class (no variant redirect)', () => {
-      // fontNum 8 is not a variant — base class returns International glyph (no offset applied)
-      const bits8 = font.getFontBits(0x41, 8);
-      const bits0 = font.getFontBits(0x41, 0);
-      expect(bits8).not.toBeNull();
-      for (let i = 0; i < 16; i++) {
-        expect(bits8![i]).toBe(bits0![i]);
+    it('fontNum 8 to 10 are the pages ESC A to ESC L: ROM picture page x 100h + byte', () => {
+      // fontNum 8 is page 1 since 19 December 2026 (PAGE_FONT_FIRST, tdv2200-pages.test.ts)
+      for (const [fontNum, byte] of [[8, 0x41], [9, 0x00], [10, 0xFF]]) {
+        const picture = (fontNum - 7) * 0x100 + byte;
+        const bits = font.getFontBits(byte, fontNum);
+        expect(bits).not.toBeNull();
+        expect(Array.from(bits!)).toEqual(
+          Array.from(font.glyphs.slice(picture * 16, (picture + 1) * 16)));
       }
     });
 
