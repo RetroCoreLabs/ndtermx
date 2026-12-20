@@ -26,7 +26,7 @@
 #include "opcom.h"
 #include "opcom_file.h"
 
-#define OPCOM_TOOL_INTERNALS  20 /**< rows of the Internal page (c/docs/opcom-tool.md) */
+#define OPCOM_TOOL_INTERNALS  21 /**< rows of the Internal page, ACT the last (c/docs/opcom-tool.md) */
 #define OPCOM_TOOL_MEM_ROWS   16 /**< rows of the Memory page */
 #define OPCOM_TOOL_MEM_COLS   8  /**< words in a row of the Memory page */
 #define OPCOM_TOOL_MEM_WORDS  (OPCOM_TOOL_MEM_ROWS * OPCOM_TOOL_MEM_COLS)
@@ -49,6 +49,7 @@ typedef enum
 {
     OPCOM_TOOL_DEBUG,
     OPCOM_TOOL_REGISTERS,
+    OPCOM_TOOL_SCRATCH,
     OPCOM_TOOL_INTERNAL,
     OPCOM_TOOL_MEMORY,
     OPCOM_TOOL_CODE,
@@ -106,6 +107,10 @@ typedef struct
        tool opens, and the values must outlive that until a start. */
     uint16_t regs[OPCOM_LEVELS][OPCOM_REGS]; /**< S D P B L A T X, as opcom.h */
     bool regs_known[OPCOM_LEVELS][OPCOM_REGS];
+    uint16_t scratch[OPCOM_LEVELS][OPCOM_REGS]; /**< Scratch: R0 to R7 of each level (RDE) */
+    bool scratch_known[OPCOM_LEVELS][OPCOM_REGS];
+    int scratch_level; /**< Scratch: the level row, 0 to 15 */
+    int scratch_col;   /**< Scratch: R0 to R7 */
     uint16_t internal[OPCOM_TOOL_INTERNALS]; /**< by row of the Internal page */
     bool internal_known[OPCOM_TOOL_INTERNALS];
     uint16_t mem_base;

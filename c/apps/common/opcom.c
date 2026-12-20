@@ -221,6 +221,13 @@ static void describe(const OpcomCommand *c, char *text, size_t cap)
     case OPCOM_DUMP_INTERNAL:
         (void)snprintf(text, cap, "IRD");
         break;
+    case OPCOM_DUMP_SCRATCH:
+        (void)snprintf(text, cap, "scratch registers of level %o to %o", (unsigned)c->level,
+                       (unsigned)(c->level + dump_levels(c) - 1));
+        break;
+    case OPCOM_READ_ACT:
+        (void)snprintf(text, cap, "ACT");
+        break;
     case OPCOM_BREAK:
         (void)snprintf(text, cap, "break at %06o", (unsigned)c->address);
         break;
@@ -270,6 +277,7 @@ static void finish(Opcom *opcom, bool ok, uint16_t value, const char *error)
     const bool is_write = (kind == OPCOM_WRITE_MEMORY) || (kind == OPCOM_WRITE_REG) ||
                           (kind == OPCOM_WRITE_INTERNAL) || (kind == OPCOM_WRITE_OPR);
     const bool has_value = is_write || (kind == OPCOM_READ_MEMORY) || (kind == OPCOM_READ_REG) ||
+                           (kind == OPCOM_READ_ACT) ||
                            (kind == OPCOM_READ_INTERNAL) || (kind == OPCOM_IOX);
 
     if (!opcom->busy)
@@ -340,6 +348,15 @@ static void command_text(const Opcom *opcom, const OpcomCommand *c, char *text, 
         octal_trimmed((unsigned)c->level, a, sizeof a);
         octal_trimmed((unsigned)(c->level + dump_levels(c) - 1), b, sizeof b);
         (void)snprintf(text, cap, "%s<%sRD\r", a, b); /* "from<toRD" CR, cs:618-620 */
+        break;
+    case OPCOM_DUMP_SCRATCH:
+        /* "xx<yyRDE": the 8 scratch registers of levels xx to yy (OPCOM manual) */
+        octal_trimmed((unsigned)c->level, a, sizeof a);
+        octal_trimmed((unsigned)(c->level + dump_levels(c) - 1), b, sizeof b);
+        (void)snprintf(text, cap, "%s<%sRDE\r", a, b);
+        break;
+    case OPCOM_READ_ACT:
+        (void)snprintf(text, cap, "ACT/"); /* OPCOM manual, DISPLAY PSEUDO-REGISTERS */
         break;
     case OPCOM_READ_INTERNAL:
     case OPCOM_WRITE_INTERNAL:
@@ -428,7 +445,8 @@ static void start_next(Opcom *opcom)
         opcom->dump_count = 0;
         opcom->dump_left = opcom->current.count; /* set before sending, cs:586 */
     }
-    else if (opcom->current.kind == OPCOM_DUMP_REGS)
+    else if ((opcom->current.kind == OPCOM_DUMP_REGS) ||
+             (opcom->current.kind == OPCOM_DUMP_SCRATCH))
     {
         opcom->dump_left = OPCOM_REGS * dump_levels(&opcom->current); /* cs:1289-1292 */
     }
@@ -451,14 +469,16 @@ int opcom_queue(Opcom *opcom, const OpcomCommand *command)
         return -1;
     }
     const bool reg = (command->kind == OPCOM_READ_REG) || (command->kind == OPCOM_WRITE_REG);
-    const bool level = reg || (command->kind == OPCOM_DUMP_REGS);
+    const bool level = reg || (command->kind == OPCOM_DUMP_REGS) ||
+                       (command->kind == OPCOM_DUMP_SCRATCH);
     const bool internal = (command->kind == OPCOM_READ_INTERNAL) ||
                           (command->kind == OPCOM_WRITE_INTERNAL);
 
     if ((reg && ((command->reg < 0) || (command->reg >= OPCOM_REGS))) ||
         (internal && ((command->reg < 0) || (command->reg >= OPCOM_INTERNALS))) ||
         (level && ((command->level < 0) || (command->level >= OPCOM_LEVELS))) ||
-        ((command->kind == OPCOM_DUMP_REGS) && (command->last_level >= OPCOM_LEVELS)) ||
+        (((command->kind == OPCOM_DUMP_REGS) || (command->kind == OPCOM_DUMP_SCRATCH)) &&
+         (command->last_level >= OPCOM_LEVELS)) ||
         ((command->kind == OPCOM_DUMP_MEMORY) &&
          ((command->count < 1) || (command->count > OPCOM_DUMP_MAX))) ||
         ((command->kind == OPCOM_STEP) && (command->count < 1)) ||
@@ -526,6 +546,7 @@ static void after_echo(Opcom *opcom)
     case OPCOM_WRITE_INTERNAL:
     case OPCOM_IOX:
     case OPCOM_WRITE_OPR:
+    case OPCOM_READ_ACT:
         opcom->state = OPCOM_STATE_READING; /* a write reads the old value first, cs:905 */
         opcom->digit_count = 0u;
         break;
@@ -533,6 +554,7 @@ static void after_echo(Opcom *opcom)
         opcom->state = OPCOM_STATE_DUMP_MEMORY;
         break;
     case OPCOM_DUMP_REGS:
+    case OPCOM_DUMP_SCRATCH:
     case OPCOM_DUMP_INTERNAL:
         opcom->state = OPCOM_STATE_DUMP_REGS; /* cs:921-925 */
         break;
@@ -642,9 +664,15 @@ static void value_read(Opcom *opcom, uint16_t value)
     if ((c->kind == OPCOM_WRITE_MEMORY) || (c->kind == OPCOM_WRITE_REG) ||
         (c->kind == OPCOM_WRITE_INTERNAL) || (c->kind == OPCOM_WRITE_OPR))
     {
-        /* now the new value: CR in STOP mode, DEP while running (cs:990-992) */
+        /* now the new value. A register ends with DEP also in STOP mode: "If the CPU is in
+           STOP mode, you must end the value with DEP" (OPCOM manual, EXAMINE REGISTERS;
+           Ronny, 20 December 2026), where RetroTerm sends CR (cs:990-992). Memory and OPR keep
+           CR in STOP mode: RetroTerm measured those on an ND-120/CX. */
+        const bool reg_write = (c->kind == OPCOM_WRITE_REG) || (c->kind == OPCOM_WRITE_INTERNAL);
+
         octal_trimmed(c->value, v, sizeof v);
-        (void)snprintf(text, sizeof text, "%s%s", v, opcom->cpu_running ? "DEP" : "\r");
+        (void)snprintf(text, sizeof text, "%s%s", v,
+                       (reg_write || opcom->cpu_running) ? "DEP" : "\r");
         opcom->write_phase = true;
         type_text(opcom, text);
         return;
@@ -745,7 +773,11 @@ static void dump_value(Opcom *opcom)
     }
     const int level = opcom->current.level + (opcom->reg_index / OPCOM_REGS);
 
-    if (level < OPCOM_LEVELS)
+    if ((level < OPCOM_LEVELS) && (opcom->current.kind == OPCOM_DUMP_SCRATCH))
+    {
+        opcom->scratch[level][opcom->reg_index % OPCOM_REGS] = value; /* R0 to R7 */
+    }
+    else if (level < OPCOM_LEVELS)
     {
         /* S D P B L A T X of each level in turn (cs:1352-1362) */
         opcom->regs[level][opcom->reg_index % OPCOM_REGS] = value;
@@ -757,7 +789,7 @@ static void on_dump(Opcom *opcom, uint8_t b)
 {
     const OpcomKind kind = opcom->current.kind;
     const int expected = (kind == OPCOM_DUMP_MEMORY)     ? opcom->current.count
-                         : (kind == OPCOM_DUMP_INTERNAL) ? OPCOM_IRD_WORDS
+                         : (kind == OPCOM_DUMP_INTERNAL) ? OPCOM_IRD_WORDS /* RDE as RD */
                                                          : (OPCOM_REGS * dump_levels(&opcom->current));
 
     if ((b == (uint8_t)'#') && (opcom->dump_left < expected))

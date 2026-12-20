@@ -58,6 +58,8 @@ typedef enum
     OPCOM_WRITE_OPR,      /**< value into OPR ("OPR/" value CR): the data of an output IOX */
     OPCOM_BOOT,           /**< value: "value&" loads from the device (ALD form); the CPU runs */
     OPCOM_RAW,            /**< text: typed one byte at a time on the echo; done when echoed */
+    OPCOM_DUMP_SCRATCH,   /**< level to last_level: the 8 scratch registers each ("RDE") */
+    OPCOM_READ_ACT,       /**< "ACT/": the panel's ACT pseudo register (OPCOM manual) */
     OPCOM_KIND_COUNT      /**< not a command: the number of kinds */
 } OpcomKind;
 
@@ -141,6 +143,7 @@ typedef struct Opcom
     uint16_t last_value;   /**< of a read, or the value a write deposited */
     char last_error[OPCOM_LOG_LEN];
     uint16_t regs[OPCOM_LEVELS][OPCOM_REGS];
+    uint16_t scratch[OPCOM_LEVELS][OPCOM_REGS]; /**< R0 to R7 of each level, from RDE */
     uint16_t internal[OPCOM_INTERNALS]; /**< as read (TRA side), PANS STS OPR PGS PVL ...*/
     uint16_t dump[OPCOM_DUMP_MAX];
     uint16_t dump_start;

@@ -209,18 +209,19 @@ static void test_memory_write(void)
     CHECK_STR(s_sent, "0/114631\r P/ ");
 }
 
-/* RegisterWriteCompletesOnTheHashAfterCr. */
+/* A register write ends with DEP in STOP mode (OPCOM manual, EXAMINE REGISTERS). The reply after
+   DEP is taken to be the one RetroTerm recorded after CR, CR LF '#': not checked on a machine. */
 static void test_register_write(void)
 {
     fake_reset();
     reply("P/", "000004 ");
-    reply("4\r", CRLF_HASH);
+    reply("4DEP", CRLF_HASH);
     queue(OPCOM_WRITE_REG, 0u, 4u, 0, 2, 0);
     pump();
     CHECK_INT(s_op.done, 1);
     CHECK(s_op.last_ok);
     CHECK_INT(s_op.last_value, 4);
-    CHECK_STR(s_sent, "P/4\r");
+    CHECK_STR(s_sent, "P/4DEP");
     CHECK_INT(s_op.state, OPCOM_STATE_IDLE);
 }
 
@@ -376,13 +377,13 @@ static void test_internal_read_write(void)
     CHECK_STR(s_sent, "I12/ I1/ ");
     fake_reset();
     reply("I12/", "020500 ");
-    reply("1560\r", CRLF_HASH);
+    reply("1560DEP", CRLF_HASH); /* DEP: a register, see test_register_write */
     queue(OPCOM_WRITE_INTERNAL, 0u, 01560u, 0, 10, 0);
     pump();
     CHECK_INT(s_op.done, 1);
     CHECK(s_op.last_ok);
     CHECK_INT(s_op.last_value, 01560);
-    CHECK_STR(s_sent, "I12/1560\r");
+    CHECK_STR(s_sent, "I12/1560DEP");
     CHECK_INT(s_op.state, OPCOM_STATE_IDLE);
 }
 
@@ -764,6 +765,32 @@ static void test_tool_code_instructions(void)
     CHECK(strstr(buf, "150400") != NULL);
     CHECK(strstr(buf, "OPCOM") != NULL);
     CHECK(strstr(buf, "VERSN") != NULL);
+}
+
+/* Scratch: Space dumps R0 to R7 of all levels with RDE; Internal: Space reads ACT too. */
+static void test_tool_scratch_and_act(void)
+{
+    tool_reset();
+    tool_page(OPCOM_TOOL_SCRATCH);
+    reply("0<17RDE\r", "\r\n000000 / 000001 000002 000003 000004 000005 000006 000007 000010\r\n");
+    (void)tool_text(" ");
+    pump();
+    CHECK(strstr(s_sent, "0<17RDE\r") != NULL);
+    CHECK_INT(s_op.scratch[0][7], 010);
+    s_now += OPCOM_TIMEOUT_MS + 1u; /* the other levels do not come in this test */
+    opcom_tick(&s_op, s_now);
+    tool_reset();
+    tool_page(OPCOM_TOOL_INTERNAL);
+    reply("IRD\r", "\r\n000000 / 000000 000001 000002 000003 000004 000005 000006 000007\r\n"
+                   "000010 / 000010 000011 000012 000013 000014 000015 000016\r\n#");
+    reply("ACT/", "000123 ");
+    (void)tool_text(" ");
+    pump();
+    wait_ms(OPCOM_SETTLE_MS + 1u); /* the dump ends on quiet, then ACT is typed */
+    pump();
+    CHECK(strstr(s_sent, "ACT/") != NULL);
+    CHECK(s_tool.internal_known[20]);
+    CHECK_INT(s_tool.internal[20], 0123);
 }
 
 /* A read shows a bar above the key bar until every value has come, then the bar goes. */
@@ -1217,6 +1244,7 @@ int main(int argc, char **argv)
         {"tool_reads_nothing_by_itself", test_tool_reads_nothing_by_itself},
         {"tool_no_answer", test_tool_no_answer},
         {"tool_read_bar", test_tool_read_bar},
+        {"tool_scratch_and_act", test_tool_scratch_and_act},
         {"tool_code_instructions", test_tool_code_instructions},
         {"row_keeps_its_box", test_row_keeps_its_box},
         {"tool_step", test_tool_step},
