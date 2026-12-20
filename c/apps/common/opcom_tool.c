@@ -34,8 +34,6 @@
 #define STS_ROW   1 /* rows of the Internal page (k_internal) */
 #define PVL_ROW   4
 #define ALD_ROW   10
-#define ACT_ROW   20
-#define ACT_SLOT  (-2) /* read_slot of ACT: not an I register, typed "ACT/" */
 #define ASK_INNER 52 /* columns inside the frame of a question box */
 
 /* What a queued command is for, in OpcomCommand.tag with an argument above bit 8. */
@@ -163,9 +161,9 @@ enum
    (TRR side), -1 for none. The TRA names and slots are RetroTerm's InternalRegisterDefs
    (OpcomRegisters.cs:47-63, PGS as OpcomDebugWindow.axaml.cs:413); the TRR names and slots
    are OpcomDebugWindow.axaml.cs:237-238. I3 is PSR, as the OPCOM manual (EXAMINE REGISTERS)
-   names it, where RetroTerm has PGS. ACT is the panel's pseudo register, read as "ACT/"; it is
-   read with the others on Space (Ronny, 20 December 2026), where the comment says a deposit into slot n writes
-   the TRR register of n. Unverified on a real ND-100 by this program. */
+   names it, where RetroTerm has PGS. The panel's ACT pseudo register is not read: "ACT/" got
+   no answer on the real ND-120 (Ronny, 20 December 2026). That a deposit into slot n writes
+   the TRR register of n is unverified on a real ND-100 by this program. */
 typedef struct
 {
     const char *name;
@@ -177,8 +175,7 @@ static const InternalRow k_internal[OPCOM_TOOL_INTERNALS] = {
     {"PANS", 0, -1}, {"STS", 1, 1},   {"OPR", 2, -1},  {"PSR", 3, -1},   {"PVL", 4, -1},
     {"IIC", 5, -1},  {"PID", 6, 6},   {"PIE", 7, 7},   {"CSR", 8, -1},   {"ACTL", 9, -1},
     {"ALD", 10, -1}, {"PES", 11, -1}, {"PCR", 12, 3},  {"PEA", 13, -1},  {"PANC", -1, 0},
-    {"IIE", -1, 5},  {"CCL", -1, 8},  {"LCIL", -1, 9}, {"UCIL", -1, 10}, {"LMP", -1, 2},
-    {"ACT", ACT_SLOT, -1}};
+    {"IIE", -1, 5},  {"CCL", -1, 8},  {"LCIL", -1, 9}, {"UCIL", -1, 10}, {"LMP", -1, 2}};
 
 static const char *const k_page_names[OPCOM_TOOL_PAGES] = {
     "Debug", "Registers", "Scratch", "Internal", "Memory", "Code", "IOX", "Boot", "Files", "Console", "Log"};
@@ -368,12 +365,6 @@ static int queue_kind(OpcomTool *tool, OpcomKind kind, int tag, int argument)
 
 static int queue_internal(OpcomTool *tool, int row, int tag)
 {
-    if (k_internal[row].read_slot == ACT_SLOT)
-    {
-        const OpcomCommand act = {.kind = OPCOM_READ_ACT};
-
-        return queue(tool, act, tag, row);
-    }
     const OpcomCommand c = {.kind = OPCOM_READ_INTERNAL, .reg = k_internal[row].read_slot};
 
     return (k_internal[row].read_slot < 0) ? 0 : queue(tool, c, tag, row);
@@ -505,9 +496,7 @@ static void debug_next(OpcomTool *tool, int tag)
 
 static void on_internal(OpcomTool *tool, const Opcom *opcom, int tag, int row)
 {
-    tool->internal[row] = (k_internal[row].read_slot == ACT_SLOT)
-                              ? opcom->last_value
-                              : opcom->internal[k_internal[row].read_slot];
+    tool->internal[row] = opcom->internal[k_internal[row].read_slot];
     tool->internal_known[row] = true;
     if (tag == TAG_DEBUG_STS)
     {
@@ -1730,9 +1719,8 @@ static void refresh(OpcomTool *tool)
         (void)queue_regs(tool, 0, OPCOM_LEVELS - 1, TAG_REGS);
         break;
     case OPCOM_TOOL_INTERNAL:
-        read_begin(tool, OPCOM_IRD_WORDS + 1);
+        read_begin(tool, OPCOM_IRD_WORDS);
         (void)queue_kind(tool, OPCOM_DUMP_INTERNAL, TAG_IRD, 0);
-        (void)queue_internal(tool, ACT_ROW, TAG_INTERNAL); /* ACT with the rest */
         break;
     case OPCOM_TOOL_SCRATCH:
     {

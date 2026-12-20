@@ -59,7 +59,6 @@ typedef enum
     OPCOM_BOOT,           /**< value: "value&" loads from the device (ALD form); the CPU runs */
     OPCOM_RAW,            /**< text: typed one byte at a time on the echo; done when echoed */
     OPCOM_DUMP_SCRATCH,   /**< level to last_level: the 8 scratch registers each ("RDE") */
-    OPCOM_READ_ACT,       /**< "ACT/": the panel's ACT pseudo register (OPCOM manual) */
     OPCOM_KIND_COUNT      /**< not a command: the number of kinds */
 } OpcomKind;
 

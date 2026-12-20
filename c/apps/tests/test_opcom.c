@@ -787,8 +787,9 @@ static void test_tool_code_instructions(void)
     CHECK(strstr(buf, "VERSN") != NULL);
 }
 
-/* Scratch: Space dumps R0 to R7 of all levels with RDE; Internal: Space reads ACT too. */
-static void test_tool_scratch_and_act(void)
+/* Scratch: Space dumps R0 to R7 of all levels with RDE. Internal: Space is IRD alone; ACT is
+   not read, as "ACT/" got no answer on the real ND-120 (20 December 2026). */
+static void test_tool_scratch_and_internal(void)
 {
     tool_reset();
     tool_page(OPCOM_TOOL_SCRATCH);
@@ -803,14 +804,12 @@ static void test_tool_scratch_and_act(void)
     tool_page(OPCOM_TOOL_INTERNAL);
     reply("IRD\r", "\r\n000000 / 000000 000001 000002 000003 000004 000005 000006 000007\r\n"
                    "000010 / 000010 000011 000012 000013 000014 000015 000016\r\n#");
-    reply("ACT/", "000123 ");
     (void)tool_text(" ");
     pump();
-    wait_ms(OPCOM_SETTLE_MS + 1u); /* the dump ends on quiet, then ACT is typed */
+    wait_ms(OPCOM_SETTLE_MS + 1u);
     pump();
-    CHECK(strstr(s_sent, "ACT/") != NULL);
-    CHECK(s_tool.internal_known[20]);
-    CHECK_INT(s_tool.internal[20], 0123);
+    CHECK(strstr(s_sent, "ACT/") == NULL);
+    CHECK_INT(s_op.queue_count, 0);
 }
 
 /* A read shows a bar above the key bar until every value has come, then the bar goes. */
@@ -1265,7 +1264,7 @@ int main(int argc, char **argv)
         {"tool_reads_nothing_by_itself", test_tool_reads_nothing_by_itself},
         {"tool_no_answer", test_tool_no_answer},
         {"tool_read_bar", test_tool_read_bar},
-        {"tool_scratch_and_act", test_tool_scratch_and_act},
+        {"tool_scratch_and_internal", test_tool_scratch_and_internal},
         {"tool_code_instructions", test_tool_code_instructions},
         {"row_keeps_its_box", test_row_keeps_its_box},
         {"tool_step", test_tool_step},

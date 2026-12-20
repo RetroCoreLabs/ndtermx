@@ -26,7 +26,7 @@
 #include "opcom.h"
 #include "opcom_file.h"
 
-#define OPCOM_TOOL_INTERNALS  21 /**< rows of the Internal page, ACT the last (c/docs/opcom-tool.md) */
+#define OPCOM_TOOL_INTERNALS  20 /**< rows of the Internal page (c/docs/opcom-tool.md) */
 #define OPCOM_TOOL_MEM_ROWS   16 /**< rows of the Memory page */
 #define OPCOM_TOOL_MEM_COLS   8  /**< words in a row of the Memory page */
 #define OPCOM_TOOL_MEM_WORDS  (OPCOM_TOOL_MEM_ROWS * OPCOM_TOOL_MEM_COLS)

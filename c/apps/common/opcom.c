@@ -225,9 +225,6 @@ static void describe(const OpcomCommand *c, char *text, size_t cap)
         (void)snprintf(text, cap, "scratch registers of level %o to %o", (unsigned)c->level,
                        (unsigned)(c->level + dump_levels(c) - 1));
         break;
-    case OPCOM_READ_ACT:
-        (void)snprintf(text, cap, "ACT");
-        break;
     case OPCOM_BREAK:
         (void)snprintf(text, cap, "break at %06o", (unsigned)c->address);
         break;
@@ -277,7 +274,6 @@ static void finish(Opcom *opcom, bool ok, uint16_t value, const char *error)
     const bool is_write = (kind == OPCOM_WRITE_MEMORY) || (kind == OPCOM_WRITE_REG) ||
                           (kind == OPCOM_WRITE_INTERNAL) || (kind == OPCOM_WRITE_OPR);
     const bool has_value = is_write || (kind == OPCOM_READ_MEMORY) || (kind == OPCOM_READ_REG) ||
-                           (kind == OPCOM_READ_ACT) ||
                            (kind == OPCOM_READ_INTERNAL) || (kind == OPCOM_IOX);
 
     if (!opcom->busy)
@@ -354,9 +350,6 @@ static void command_text(const Opcom *opcom, const OpcomCommand *c, char *text, 
         octal_trimmed((unsigned)c->level, a, sizeof a);
         octal_trimmed((unsigned)(c->level + dump_levels(c) - 1), b, sizeof b);
         (void)snprintf(text, cap, "%s<%sRDE\r", a, b);
-        break;
-    case OPCOM_READ_ACT:
-        (void)snprintf(text, cap, "ACT/"); /* OPCOM manual, DISPLAY PSEUDO-REGISTERS */
         break;
     case OPCOM_READ_INTERNAL:
     case OPCOM_WRITE_INTERNAL:
@@ -546,7 +539,6 @@ static void after_echo(Opcom *opcom)
     case OPCOM_WRITE_INTERNAL:
     case OPCOM_IOX:
     case OPCOM_WRITE_OPR:
-    case OPCOM_READ_ACT:
         opcom->state = OPCOM_STATE_READING; /* a write reads the old value first, cs:905 */
         opcom->digit_count = 0u;
         break;
