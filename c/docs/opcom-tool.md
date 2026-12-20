@@ -40,7 +40,7 @@ is the screen.
   `stepped to 170005`), `Speed loader` while it runs, and on the right when the page was read
   (`read 12:41:05`, `read after step`, `not read since start`).
 - The chosen item is drawn black on white, in the list or in the page, whichever the keys go to.
-- Left: the list of pages; Space there reads the page beside it. Right: the chosen page. A page the state does not allow is marked `.`.
+- Left: the list of pages; Space there reads the page beside it. Right: the chosen page. A page the state does not allow is marked `-` in the first column; the names never move.
 - While a page is read, it fills as the values come: Registers and Scratch a level when its 8
   values are in, Int read register by register, Memory and Code word by word. A bar under the
   box shows how many of the values have come.

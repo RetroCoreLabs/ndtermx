@@ -28,7 +28,6 @@
    front of it came out as an empty box: the TDV font has none (Ronny, 14 December 2026). */
 #define MARK    " " MENU_ROW_ON
 #define OFF     MENU_ROW_OFF
-#define DOT     "."      /* a page the state does not allow (spec) */
 #define UNKNOWN "......" /* a value not known; dashes ran together into one line */
 #define F12       (RT_HOST_F1 + 11)
 /* Examine codes (ND-06.015.02 7.2.3.3.1), here and in OpcomTool.internal as numbers: the
@@ -3503,11 +3502,15 @@ static void body_row(const OpcomTool *tool, int i, const char *page_text, char *
     if (i < OPCOM_TOOL_PAGES)
     {
         const bool allowed = opcom_tool_page_allowed(tool->machine, (OpcomToolPage)i);
-        const int pad = (LIST_COLS - 1) - (int)strlen(k_page_names[i]) - (allowed ? 0 : 1);
+        const int pad = (LIST_COLS - 1) - (int)strlen(k_page_names[i]);
+        /* the first column marks the row: chosen, opened, or not usable now; the name never
+           moves (a mark in front of it pushed it right and skewed the list, 21 December 2026) */
+        const char *const lead = (i == (int)tool->page) ? (tool->in_page ? ">" : MARK)
+                                 : allowed              ? " "
+                                                        : "-";
 
-        (void)snprintf(left, sizeof left, "%s%s%s" OFF "%*s",
-                       (i != (int)tool->page) ? " " : (tool->in_page ? ">" : MARK),
-                       allowed ? "" : DOT, k_page_names[i], (pad > 0) ? pad : 0, "");
+        (void)snprintf(left, sizeof left, "%s%s" OFF "%*s", lead, k_page_names[i],
+                       (pad > 0) ? pad : 0, "");
     }
     else
     {
