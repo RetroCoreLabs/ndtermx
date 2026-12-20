@@ -1041,6 +1041,32 @@ static void test_mouse_speed(void)
     CHECK(settings_parse(&read, "mousespeed = 5\n", NULL, error, sizeof error) != 0);
 }
 
+/* Any key ends the saver, also when the menu is open behind it: the menu took the keys first and
+   the saver never ended (Ronny, 21 December 2026). */
+static void test_saver_ends_over_menu(void)
+{
+    static App app;
+    AppOptions options;
+    char error[160];
+    const KeyEvent key = {.kind = KEY_EVENT_KEY, .host = RT_HOST_DOWN};
+
+#ifdef _WIN32
+    CHECK_INT(_putenv_s("XDG_CONFIG_HOME", "test-config"), 0);
+#else
+    CHECK_INT(setenv("XDG_CONFIG_HOME", "test-config", 1), 0);
+#endif
+    CHECK_INT(parse("", &options, error, sizeof error), 0);
+    CHECK_INT(app_start(&app, "test_apps", &options, error, sizeof error), 0);
+    app.saver_width = 640;
+    app.saver_height = 350;
+    app.menu.open = true;
+    app_saver(&app, true);
+    CHECK(app.saver.on);
+    CHECK(app_event(&app, &key));
+    CHECK(!app.saver.on);
+    app_stop(&app);
+}
+
 /* The screen saver: a step every 116 ms, not sooner; after enough steps heads (reverse) are on
    the screen, every character is a-z or 0-9, and only even columns are used. */
 static void test_saver(void)
@@ -1751,6 +1777,7 @@ int main(int argc, char **argv)
         {"pen_test", test_pen_test},
         {"mouse_speed", test_mouse_speed},
         {"saver", test_saver},
+        {"saver_ends_over_menu", test_saver_ends_over_menu},
         {"file_view", test_file_view},
         {"bmp_image", test_bmp_image},
         {"status", test_status},

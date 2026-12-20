@@ -787,6 +787,13 @@ bool app_event(App *app, const KeyEvent *event)
         app->kermit_cancel_wanted = true;
         return true;
     }
+    if (app->saver.on)
+    {
+        /* first: with the menu or the OPCOM tool open behind the saver they took every key, and
+           no key ended the saver (Ronny, 21 December 2026) */
+        app_saver(app, false); /* any key ends the saver, and is not sent */
+        return true;
+    }
     if (app->menu.open && app->opcom_tool.open && (app->menu.page == MENU_PAGE_OPCOM))
     {
         /* the tool takes every key but Ctrl+F12; Text for keys it took is left out, as for
@@ -801,11 +808,6 @@ bool app_event(App *app, const KeyEvent *event)
         menu_action(app, menu_event(&app->menu, event));
         /* Text for a key the menu took (Return, Esc, arrows) is left out; letters come as text. */
         return is_key && (typed_char(event) == 0u);
-    }
-    if (app->saver.on)
-    {
-        app_saver(app, false); /* any key ends the saver, and is not sent */
-        return true;
     }
     if (is_key && ((event->mods & (unsigned)RT_MOD_META) != 0u) &&
         (event->host == RT_HOST_SPACE))
@@ -977,6 +979,7 @@ void app_tick(App *app, uint64_t now_ms)
     /* saver_width is set only by a program that draws the saver (the board); ndtermx does not
        draw it yet, and there a saver nobody sees would only eat the next key */
     if ((app->session.settings.saverwait > 0) && !app->saver.on && (app->saver_width > 0) &&
+        !app->menu.open && /* not over the menu or the OPCOM tool: they wait for the machine */
         ((now_ms - app->input_ms) >= ((uint64_t)app->session.settings.saverwait * 60000u)))
     {
         app_saver(app, true); /* no key or mouse for "saverwait" minutes (Ronny, 11 Dec 2026) */
