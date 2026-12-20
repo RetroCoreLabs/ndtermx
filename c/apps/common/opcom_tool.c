@@ -13,6 +13,7 @@
 #include <string.h>
 
 #include "menu.h"
+#include "nd100dis/decode.h"
 #include "ndboot_image.h"
 #include "retroterm/rt_keys.h"
 #include "writer.h"
@@ -2652,10 +2653,18 @@ static int code_page(const OpcomTool *tool, char lines[][LINE_MAX])
     {
         char v[8];
 
-        /* the instruction column stays empty: the disassembler is not decided (spec) */
+        char instruction[64] = "";
+
         value_text(tool->code_known[i], tool->code[i], v, sizeof v);
-        (void)snprintf(lines[2 + i], LINE_MAX, "%s%06o  %s" OFF, mark(tool, i == tool->code_sel),
-                       (unsigned)(uint16_t)(tool->code_base + (unsigned)i), v);
+        if (tool->code_known[i])
+        {
+            /* nd100-dis (nd100dis/SOURCE.md) in ND-110 mode: the ND-120 runs the ND-110's
+               instructions, VERSN among them (inferred, not checked in a manual) */
+            nd100_disasm(tool->code[i], instruction, (int)sizeof instruction, CPU_ND110);
+        }
+        (void)snprintf(lines[2 + i], LINE_MAX, "%s%06o  %s" OFF "  %s",
+                       mark(tool, i == tool->code_sel),
+                       (unsigned)(uint16_t)(tool->code_base + (unsigned)i), v, instruction);
     }
     return 2 + OPCOM_TOOL_CODE_WORDS;
 }

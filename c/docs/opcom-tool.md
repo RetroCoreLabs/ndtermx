@@ -62,8 +62,8 @@ is the screen.
 Editing a word (Memory, Code, registers): the first octal digit opens an edit line
 `Edit <address>  old <value>  new <typed>`; Return writes and reads back, Esc cancels.
 
-The instruction text on the Code page waits for the disassembler: nd100-dis is moving to the
-nd-lang repository, and whether it is copied in or used from outside is not decided.
+The instruction text on the Code page comes from nd100-dis, copied into `c/apps/common/nd100dis`
+(its `SOURCE.md` names the commit), in ND-110 mode.
 
 ## Files and loading
 

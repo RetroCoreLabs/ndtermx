@@ -749,6 +749,23 @@ static void test_row_keeps_its_box(void)
     CHECK(strstr(with, "[0;30;47mbc") != NULL);
 }
 
+/* The Code page shows each word as an instruction (nd100dis, ND-110 mode). */
+static void test_tool_code_instructions(void)
+{
+    static char buf[16384];
+
+    tool_reset();
+    tool_page(OPCOM_TOOL_CODE);
+    s_tool.code[0] = 0150400u; /* OPCOM, as nd100-dis decodes it */
+    s_tool.code_known[0] = true;
+    s_tool.code[1] = 0140133u; /* VERSN, an ND-110 instruction */
+    s_tool.code_known[1] = true;
+    CHECK(opcom_tool_draw(&s_tool, 24, 80, buf, sizeof buf) > 0u);
+    CHECK(strstr(buf, "150400") != NULL);
+    CHECK(strstr(buf, "OPCOM") != NULL);
+    CHECK(strstr(buf, "VERSN") != NULL);
+}
+
 /* A read shows a bar above the key bar until every value has come, then the bar goes. */
 static void test_tool_read_bar(void)
 {
@@ -1200,6 +1217,7 @@ int main(int argc, char **argv)
         {"tool_reads_nothing_by_itself", test_tool_reads_nothing_by_itself},
         {"tool_no_answer", test_tool_no_answer},
         {"tool_read_bar", test_tool_read_bar},
+        {"tool_code_instructions", test_tool_code_instructions},
         {"row_keeps_its_box", test_row_keeps_its_box},
         {"tool_step", test_tool_step},
         {"tool_run_closes", test_tool_run_closes},

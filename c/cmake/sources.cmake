@@ -77,7 +77,8 @@ set(APP_COMMON_SOURCES
     ${RT_SOURCE_ROOT}/apps/common/settings.c
     ${RT_SOURCE_ROOT}/apps/common/text_layer.c
     ${RT_SOURCE_ROOT}/apps/common/png_write.c
-    ${RT_SOURCE_ROOT}/apps/common/writer.c)
+    ${RT_SOURCE_ROOT}/apps/common/writer.c
+    ${RT_SOURCE_ROOT}/apps/common/nd100dis/decode.c)
 
 # The PC side of it: the settings file, --feed and the MCP server.
 set(APP_PC_SOURCES

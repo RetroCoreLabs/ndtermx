@@ -99,6 +99,9 @@ target_compile_options(rtnet PRIVATE -Wall -Wextra -Wformat=2 -Wstrict-prototype
 include("${RT_SOURCE_ROOT}/cmake/version.cmake")
 rt_write_version_header("${CMAKE_BINARY_DIR}/version")
 add_library(app_common STATIC ${APP_COMMON_SOURCES})
+# copied code, not edited here (c/apps/common/nd100dis/SOURCE.md; c-coding-standard 0)
+set_source_files_properties(${RT_SOURCE_ROOT}/apps/common/nd100dis/decode.c PROPERTIES
+    COMPILE_OPTIONS -w)
 target_include_directories(app_common PUBLIC ${APP_COMMON_INCLUDE_DIR}
     "${CMAKE_BINARY_DIR}/version")
 target_link_libraries(app_common PUBLIC retroterm rtnet)
