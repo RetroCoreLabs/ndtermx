@@ -24,7 +24,8 @@ is the screen.
   tool again.
 - After any start, every value (registers, internal registers, memory, code) counts as unknown:
   shown as `......` until the user presses Space.
-- After a step, the working registers of all 16 levels (`0<17RD`) and STS and PVL are read again.
+- After a step, the working registers of all 16 levels (`0<17RD`) and STS and PVL (`I1/`, `I4/`)
+  are read again.
   Nothing is read by itself otherwise; there is no automatic refresh.
 - The speed loader (NDBoot, `src/bootstrap.s` of the NDBoot repository) answers only W, R, G and P.
   To stop it, the tool writes WAIT (151000) at 171100 with W and jumps there with G: with the
@@ -40,6 +41,9 @@ is the screen.
   (`read 12:41:05`, `read after step`, `not read since start`).
 - The chosen item is drawn black on white, in the list or in the page, whichever the keys go to.
 - Left: the list of pages; Space there reads the page beside it. Right: the chosen page. A page the state does not allow is marked `.`.
+- While a page is read, it fills as the values come: Registers and Scratch a level when its 8
+  values are in, Int read register by register, Memory and Code word by word. A bar under the
+  box shows how many of the values have come.
 - Bottom: the key bar, two inverted lines, the key on the first line and its word under it, for
   every key (F-keys, letters, Space, Return, arrows). Keys are named only there.
 - No help sentences on any page. The only sentence is the warning box of the speed loader state.
@@ -51,20 +55,34 @@ is the screen.
 | Debug | PIL (STS bits 8-11, nd100x `cpu_types.h` CURR_LEVEL) and PVL; the 8 registers of that level; step count, break address, run address; the words around P | Z step, B break, R run from, M master clear, E esc, Space read all |
 | Registers | the 8 registers of all 16 levels (0-15) | arrows pick, Return read one, number Return set one, Space read all |
 | Scratch | the 8 scratch registers R0 to R7 of all 16 levels, read with `0<17RDE`; read only (OPCOM manual: for debugging microprograms) | Space read all, arrows pick |
-| Internal | the internal registers, one set for the CPU (no level): PANS STS OPR PSR PVL IIC PID PIE CSR ACTL ALD PES PCR PEA PANC IIE CCL LCIL UCIL LMP, and the panel pseudo register ACT, all read on Space; ALD decoded | arrows, Return read one, number Return set one (TRR), Space read all |
+| Int read | the 16 internal registers by examine code 0-17 octal: PANS STS OPR PSR PVL IIC PID PIE CSR ACTL ALD PES PCR PEA spare spare (ND-06.015.02 7.2.3.3.1); read only; ALD decoded | Space read all (`IRD`), arrows pick, Return read one (`I<code>/`, not a spare) |
+| Int write | the deposit codes without the spares: PANC STS LMP PCR IIE PID PIE CCLR LCILR UCILR ECCR (ND-06.015.02 7.2.3.3.2); the last value the tool wrote, `......` when none; nothing is read | arrows pick, number Return write (`I<code>/` then the value) |
 | Memory | 8 words per row | arrows, PgUp/PgDn 128 words, F address, Return read one, number Return set, Space read all |
 | Code | one word per line: address, octal value, instruction | Up/Down line, PgUp/PgDn screen, F address, Return read one, number Return set, Space read all |
 | IOX | device, read value, write value | R read, W write, number Return set |
 | Boot | ALD now, boot device (ALD presets), [boot], [master clear + boot]; both ask "Boot from ...? Yes / Cancel" | Left/Right device, Return do |
 | Files | file, format, word count, load and entry address, checksum, how (slow / fast), [load]; save memory from A to B as a BPUN file | Up/Down field, Left/Right change, Return do, Del cancel |
 | Console | raw OPCOM: typed lines and answers, earlier lines | type, Up/Down earlier, Return send, Esc back |
-| Log | every exchange | H hex, A auto-scroll, Del clear, F save to file |
+| Log | `To file: on/off`, then every exchange | H hex, A auto-scroll, Del clear, F save to file, L log to file on/off |
 
 Every deposit (memory, register, internal register, OPR) ends with CR while the CPU is stopped,
 and with DEP only while it runs: "If the CPU is running, 'DEP' must be written between the number
 and CR" (ND-06.015.02 ND-100 Functional Description, 7.2.3.3.2). RetroTerm measured CR in STOP
 mode for memory and OPR on an ND-120/CX. BUS (what
 the panel display shows) is left out: no program here draws the panel.
+
+Internal registers (ND-06.015.02 ND-100 Functional Description, 7.2.3.3):
+
+- A deposit follows the examine of the same code, so the value OPCOM shows after `I<code>/` on
+  the Int write page is that of the examine register of that code, not of the register written.
+  The example of the manual: `I12/ 021540 20044` shows ALD and writes UCILR.
+- `IRD` prints 16 values (7.2.3.3.3). RetroTerm measured 15 on an ND-120/CX; a dump that brings
+  only 15 and goes quiet ends with those, the 16th left unknown.
+- The panel's ACT pseudo register is not read: on the real ND-120 `ACT/` got no answer (no
+  response for 2000 ms, 20 December 2026).
+- Log to file (L on the Log page): each new text line of the log, not the bytes of the hex view,
+  is added to the end of `OPCOM.LOG`, on a PC in the folder of the file list, on the RP2350pc on
+  the USB stick or card. F writes the log shown as `OPCOM.LOG` anew, in the same place.
 
 Editing a word (Memory, Code, registers): the first octal digit opens an edit line
 `Edit <address>  old <value>  new <typed>`; Return writes and reads back, Esc cancels.
@@ -96,5 +114,7 @@ The instruction text on the Code page comes from nd100-dis, copied into `c/apps/
 
 - The BPUN checksum: RetroTerm adds the words; the ND-110 microcode notes say XOR.
 - a.out16 sizes: words (RetroTerm) or bytes.
-- The OPCOM commands that read STS and PVL, and how PVL holds the level.
+- How PVL holds the level.
+- What OPCOM answers after a deposit typed with DEP while the CPU runs (taken to be as after CR).
+- Whether `IRD` prints 15 or 16 values on the real ND-120.
 - Stopping the speed loader with WAIT on a real ND-100.
