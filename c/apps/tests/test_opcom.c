@@ -13,6 +13,8 @@
 #include <string.h>
 
 #include "opcom.h"
+#include "app.h"
+#include "app_host.h"
 #include "ndboot.h"
 #include "ndboot_image.h"
 #include "opcom_file.h"
@@ -1171,6 +1173,57 @@ static void test_tool_log(void)
     CHECK_INT(s_op.log_count, 0);
 }
 
+/* Log page, L: while "To file" is on, each new text line waits, with CR LF, for the program to
+   append to OPCOM.LOG; off, nothing waits; a failed write turns it off. The PC append adds to
+   the end of the file. */
+static void test_tool_log_to_file(void)
+{
+    static char buf[16384];
+    static App app;
+    size_t length = 0u;
+    const char *text = NULL;
+    char back[64];
+    FILE *file = NULL;
+
+    tool_reset();
+    tool_page(OPCOM_TOOL_LOG);
+    CHECK(opcom_tool_draw(&s_tool, 24, 80, buf, sizeof buf) > 0u);
+    CHECK(strstr(buf, "To file: off") != NULL);
+    reply("P/", "000004 ");
+    queue(OPCOM_READ_REG, 0u, 0u, 0, 2, 0);
+    pump();
+    (void)opcom_tool_log_text(&s_tool, &length);
+    CHECK_INT((int)length, 0); /* off: nothing waits */
+    (void)tool_text("l");
+    CHECK(s_tool.log_to_file);
+    CHECK(opcom_tool_draw(&s_tool, 24, 80, buf, sizeof buf) > 0u);
+    CHECK(strstr(buf, "To file: on") != NULL);
+    queue(OPCOM_READ_REG, 0u, 0u, 0, 2, 0);
+    pump();
+    text = opcom_tool_log_text(&s_tool, &length);
+    CHECK_INT((int)length, (int)strlen("level 0 P = 000004\r\n"));
+    CHECK(strncmp(text, "level 0 P = 000004\r\n", length) == 0);
+    (void)opcom_tool_log_text(&s_tool, &length);
+    CHECK_INT((int)length, 0); /* taken */
+    opcom_tool_log_written(&s_tool, false);
+    CHECK(!s_tool.log_to_file);
+    CHECK_STR(s_tool.detail, "OPCOM.LOG could not be written");
+
+    (void)remove(OPCOM_TOOL_LOG_FILE); /* in the folder the test runs in */
+    CHECK_INT(app_host_opcom_log(&app, "one\r\n", 5u), 0);
+    CHECK_INT(app_host_opcom_log(&app, "two\r\n", 5u), 0);
+    file = fopen(OPCOM_TOOL_LOG_FILE, "rb");
+    CHECK(file != NULL);
+    if (file != NULL)
+    {
+        length = fread(back, 1u, sizeof back - 1u, file);
+        back[length] = '\0';
+        (void)fclose(file);
+        CHECK_STR(back, "one\r\ntwo\r\n");
+    }
+    (void)remove(OPCOM_TOOL_LOG_FILE);
+}
+
 /* Files page: Return on File asks for the pick window; a picked BPUN loads slowly, word by
    word; a save reads memory and gives a BPUN to write. */
 static void test_tool_files(void)
@@ -1396,6 +1449,7 @@ int main(int argc, char **argv)
         {"tool_boot", test_tool_boot},
         {"tool_console", test_tool_console},
         {"tool_log", test_tool_log},
+        {"tool_log_to_file", test_tool_log_to_file},
         {"bpun_parse", test_bpun_parse},
         {"aout_parse", test_aout_parse},
         {"bpun_write", test_bpun_write},

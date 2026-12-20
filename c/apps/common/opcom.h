@@ -104,6 +104,9 @@ struct Opcom;
     the line. */
 typedef void (*OpcomRawFn)(void *ctx, const uint8_t *data, size_t length, bool received);
 
+/** A line has been added to the text log (opcom_log_line); line is the text as kept. */
+typedef void (*OpcomLineFn)(void *ctx, const char *line);
+
 /** A command has finished; the results of the engine (dump, regs, internal) are those of this
     command while it runs. It may queue commands; it must not feed, reset or tick the engine. */
 typedef void (*OpcomDoneFn)(void *ctx, const struct Opcom *opcom, const OpcomCommand *command,
@@ -118,6 +121,8 @@ typedef struct Opcom
     void *done_ctx;
     OpcomRawFn raw_fn; /**< opcom_set_raw; NULL: none */
     void *raw_ctx;
+    OpcomLineFn line_fn; /**< opcom_set_line; NULL: none */
+    void *line_ctx;
     OpcomCommand queue[OPCOM_QUEUE_MAX];
     int queue_head;
     int queue_count;
@@ -183,6 +188,14 @@ void opcom_set_done(Opcom *opcom, OpcomDoneFn done, void *ctx);
  * @param ctx   Given to raw.
  */
 void opcom_set_raw(Opcom *opcom, OpcomRawFn raw, void *ctx);
+
+/**
+ * @brief Be given each new line of the text log as it is added (the OPCOM tool's log to a file).
+ * @param opcom The engine.
+ * @param line  Called for each line; NULL: nothing is called.
+ * @param ctx   Given to line.
+ */
+void opcom_set_line(Opcom *opcom, OpcomLineFn line, void *ctx);
 
 /**
  * @brief Send bytes as they are, outside any command (a speed loader frame). The engine must

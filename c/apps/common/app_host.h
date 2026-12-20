@@ -92,6 +92,17 @@ int app_host_settings_save(App *app, const AppSettings *settings);
 int app_host_data_log(App *app, const char *text, size_t length);
 
 /**
+ * @brief Append text of the OPCOM tool's log to OPCOM.LOG (Log page, L): on a PC in the folder
+ *        of the file list, where F saves the log; on the RP2350pc OPCOM.LOG on the USB stick or
+ *        card, through the queue that writes while the line is quiet.
+ * @param app    The program.
+ * @param text   The text.
+ * @param length Its bytes.
+ * @return 0, or -1 when it could not be written (no stick, no file).
+ */
+int app_host_opcom_log(App *app, const char *text, size_t length);
+
+/**
  * @brief --feed: the bytes of a file into the terminal, as if a host had sent them.
  * @param app   The program; its session has a terminal.
  * @param path  The file.

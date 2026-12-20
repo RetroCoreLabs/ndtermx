@@ -261,6 +261,27 @@ int app_host_data_log(App *app, const char *text, size_t length)
     return ((fclose(file) == 0) && written) ? 0 : -1;
 }
 
+int app_host_opcom_log(App *app, const char *text, size_t length)
+{
+    char path[APP_PATH_MAX + 16]; /* the folder and the name */
+    FILE *file = NULL;
+
+    if ((app == NULL) || ((text == NULL) && (length > 0u)))
+    {
+        return -1;
+    }
+    /* the folder of the file list, where F on the Log page saves OPCOM.LOG too */
+    (void)snprintf(path, sizeof path, "%s%s", s_folder, OPCOM_TOOL_LOG_FILE);
+    file = fopen(path, "ab");
+    if (file == NULL)
+    {
+        return -1;
+    }
+    const bool written = fwrite(text, 1u, length, file) == length;
+
+    return ((fclose(file) == 0) && written) ? 0 : -1;
+}
+
 int app_host_feed(App *app, const char *path, char *error, size_t cap)
 {
     uint8_t buf[4096];

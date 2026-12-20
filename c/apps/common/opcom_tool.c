@@ -192,6 +192,7 @@ static const int k_reg_order[OPCOM_REGS] = {2, 7, 6, 5, 1, 4, 0, 3};
 static void on_done(void *ctx, const Opcom *opcom, const OpcomCommand *command, bool ok,
                     uint16_t value);
 static void on_raw(void *ctx, const uint8_t *data, size_t length, bool received);
+static void on_line(void *ctx, const char *line);
 static void fast_checked(OpcomTool *tool, const Opcom *opcom);
 
 static const char k_no_answer[] = "no answer";
@@ -1429,6 +1430,7 @@ void opcom_tool_open(OpcomTool *tool, Opcom *opcom)
     tool->detail[0] = '\0'; /* nothing is known before the machine has answered */
     opcom_set_done(opcom, on_done, tool);
     opcom_set_raw(opcom, on_raw, tool);
+    opcom_set_line(opcom, on_line, tool);
 }
 
 /* A start was typed: the CPU runs, every value is unknown, and the tool leaves once the
@@ -2260,6 +2262,50 @@ static void log_line(const OpcomTool *tool, int index, char *out, size_t cap)
     (void)snprintf(out, cap, " %s", opcom_log_line(tool->opcom, index));
 }
 
+/* A new line of the engine's text log: kept for the program to append to OPCOM.LOG while
+   "To file" is on (Log page, L). Only the text lines, not the bytes of the hex view (Ronny,
+   20 December 2026). A line that does not fit while the program has not taken the text is
+   dropped: the program takes it each tick. */
+static void on_line(void *ctx, const char *line)
+{
+    OpcomTool *const tool = ctx;
+    const size_t length = strlen(line);
+
+    if (!tool->log_to_file || ((tool->log_out_length + length + 2u) > sizeof tool->log_out))
+    {
+        return;
+    }
+    memcpy(&tool->log_out[tool->log_out_length], line, length);
+    tool->log_out_length += length;
+    tool->log_out[tool->log_out_length++] = '\r';
+    tool->log_out[tool->log_out_length++] = '\n';
+}
+
+const char *opcom_tool_log_text(OpcomTool *tool, size_t *length)
+{
+    if (length != NULL)
+    {
+        *length = (tool != NULL) ? tool->log_out_length : 0u;
+    }
+    if (tool == NULL)
+    {
+        return "";
+    }
+    tool->log_out_length = 0u; /* the bytes stay in log_out until the next line comes */
+    return tool->log_out;
+}
+
+void opcom_tool_log_written(OpcomTool *tool, bool ok)
+{
+    if ((tool == NULL) || ok)
+    {
+        return;
+    }
+    tool->log_to_file = false;
+    (void)snprintf(tool->detail, sizeof tool->detail, "%s could not be written",
+                   OPCOM_TOOL_LOG_FILE);
+}
+
 /* F on the Log page: the lines as shown into the file buffer, to be saved as OPCOM.LOG. */
 static void log_save(OpcomTool *tool)
 {
@@ -2282,12 +2328,13 @@ static void log_save(OpcomTool *tool)
         s_file.bytes[at++] = (uint8_t)'\r';
         s_file.bytes[at++] = (uint8_t)'\n';
     }
-    (void)snprintf(tool->save_name, sizeof tool->save_name, "OPCOM.LOG");
+    (void)snprintf(tool->save_name, sizeof tool->save_name, "%s", OPCOM_TOOL_LOG_FILE);
     tool->save_length = at;
     tool->want = OPCOM_TOOL_SAVE;
 }
 
-/* The Log page: H hex, A hold or follow, Del clear, F save, Up/Down and PgUp/PgDn while held. */
+/* The Log page: H hex, A hold or follow, Del clear, F save, L log to the file on or off,
+   Up/Down and PgUp/PgDn while held. */
 static bool log_event(OpcomTool *tool, const KeyEvent *event)
 {
     const uint32_t c = event->codepoint | 0x20u;
@@ -2305,6 +2352,11 @@ static bool log_event(OpcomTool *tool, const KeyEvent *event)
         else if (c == (uint32_t)'f')
         {
             log_save(tool);
+        }
+        else if (c == (uint32_t)'l')
+        {
+            tool->log_to_file = !tool->log_to_file;
+            tool->log_out_length = 0u; /* from now on, not what came before */
         }
         else
         {
@@ -3151,15 +3203,18 @@ static int console_page(const OpcomTool *tool, char lines[][LINE_MAX], int body)
     return body;
 }
 
+/* The first row says whether the lines go to the file (L); the log under it. */
 static int log_page(const OpcomTool *tool, char lines[][LINE_MAX], int body)
 {
+    const int shown = body - 1;
     const int count = log_lines(tool);
-    const int newest = (count > body) ? (count - body) : 0;
+    const int newest = (count > shown) ? (count - shown) : 0;
     const int first = tool->log_hold ? ((tool->log_top < count) ? tool->log_top : newest) : newest;
 
-    for (int i = 0; (i < body) && ((first + i) < count); i++)
+    (void)snprintf(lines[0], LINE_MAX, " To file: %s", tool->log_to_file ? "on" : "off");
+    for (int i = 0; (i < shown) && ((first + i) < count); i++)
     {
-        log_line(tool, first + i, lines[i], LINE_MAX);
+        log_line(tool, first + i, lines[1 + i], LINE_MAX);
     }
     return body;
 }
@@ -3248,9 +3303,9 @@ static const char *const k_bar_warn[][2] = {{"Return", "ok"}, {"F12", "stop+exit
 static const char *const k_bar_name[][2] = {{"type", "name"}, {"Return", "done"}, {"F12", "exit"}};
 static const char *const k_bar_console[][2] = {
     {"type", "line"}, {"Up/Dn", "earlier"}, {"Return", "send"}, {"Esc", "back"}, {"F12", "exit"}};
-static const char *const k_bar_log[][2] = {{"H", "hex"},   {"A", "scroll"},   {"Del", "clear"},
-                                           {"F", "save"},  {"Up/Dn", "move"}, {"Esc", "back"},
-                                           {"F12", "exit"}};
+static const char *const k_bar_log[][2] = {{"H", "hex"},     {"A", "scroll"},   {"Del", "clear"},
+                                           {"F", "save"},    {"L", "to file"},  {"Up/Dn", "move"},
+                                           {"Esc", "back"},  {"F12", "exit"}};
 
 static KeyBar page_bar(const OpcomTool *tool)
 {

@@ -958,6 +958,16 @@ void app_tick(App *app, uint64_t now_ms)
             app_host_clock(app, clock, sizeof clock);
             opcom_tool_act(app, opcom_tool_tick(&app->opcom_tool, now_ms, clock));
         }
+        size_t log_length = 0u;
+        const char *const log_text = opcom_tool_log_text(&app->opcom_tool, &log_length);
+
+        if (log_length > 0u)
+        {
+            /* the Log page's "To file": the new lines onto the end of OPCOM.LOG */
+            opcom_tool_log_written(&app->opcom_tool,
+                                   app_host_opcom_log(app, log_text, log_length) == 0);
+            app->menu_changed = true;
+        }
     }
     keep_push_loads(app);
     data_log_flush(app, now_ms, false);

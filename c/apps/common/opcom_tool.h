@@ -44,6 +44,8 @@
 #define OPCOM_TOOL_RAW_MAX   1024   /**< bytes both ways kept for the hex view of the Log page */
 #define OPCOM_TOOL_FILE_MAX  65536u /**< bytes of the one file buffer (load, save) */
 #define OPCOM_TOOL_NAME_MAX  64     /**< a file name, with the NUL */
+#define OPCOM_TOOL_LOG_OUT   2048   /**< log text waiting to be appended to OPCOM.LOG */
+#define OPCOM_TOOL_LOG_FILE  "OPCOM.LOG" /**< the file of the Log page (F and L) */
 
 /** The pages, in the order of the list on the left. */
 typedef enum
@@ -163,6 +165,9 @@ typedef struct
     bool log_hex;         /**< H: the bytes in hex, not the text log */
     bool log_hold;        /**< A: the view stays where it is; false: the newest line is in sight */
     int log_top;          /**< the first line shown while log_hold */
+    bool log_to_file;     /**< L: each new text line is appended to OPCOM_TOOL_LOG_FILE */
+    char log_out[OPCOM_TOOL_LOG_OUT]; /**< lines waiting for the program (opcom_tool_log_text) */
+    size_t log_out_length;
     OpcomToolAction want; /**< what the event or tick being taken gives back (save, pick) */
     /* Files page */
     char file_name[OPCOM_TOOL_NAME_MAX]; /**< the file picked; "" none */
@@ -296,6 +301,23 @@ void opcom_tool_file(OpcomTool *tool, const char *name, long length);
  * @param ok   true when it was written.
  */
 void opcom_tool_saved(OpcomTool *tool, bool ok);
+
+/**
+ * @brief The log lines that came since the last call while "To file" is on, CR LF after each,
+ *        for the program to append to OPCOM_TOOL_LOG_FILE; then call opcom_tool_log_written.
+ * @param tool   The tool.
+ * @param length Gets the number of bytes; 0 when nothing waits.
+ * @return The text; valid until the next call into the tool.
+ */
+const char *opcom_tool_log_text(OpcomTool *tool, size_t *length);
+
+/**
+ * @brief The program appended the text of opcom_tool_log_text, or could not: then "To file"
+ *        goes off and the top line says so.
+ * @param tool The tool.
+ * @param ok   true when it was written.
+ */
+void opcom_tool_log_written(OpcomTool *tool, bool ok);
 
 /**
  * @brief Tell if a page can be used in a machine state; one that cannot is marked in the list.

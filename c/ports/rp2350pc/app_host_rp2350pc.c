@@ -168,6 +168,20 @@ int app_host_data_log(App *app, const char *text, size_t length)
 #endif
 }
 
+int app_host_opcom_log(App *app, const char *text, size_t length)
+{
+    (void)app;
+#if RP2350PC_DEBUG && RP2350PC_USB_KEYBOARD
+    /* OPCOM.LOG on the stick or card, through the same PSRAM queue as DATA.LOG: the name is
+       kept by pointer, so it is the literal (file_queue.h) */
+    return file_queue_add(OPCOM_TOOL_LOG_FILE, NULL, 0u, text, length);
+#else
+    (void)text;
+    (void)length;
+    return -1;
+#endif
+}
+
 int app_host_feed(App *app, const char *path, char *error, size_t cap)
 {
     (void)app;

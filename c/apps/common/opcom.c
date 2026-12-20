@@ -63,6 +63,10 @@ static void add_log(Opcom *opcom, const char *text)
     memcpy(opcom->log[at], text, length);
     opcom->log[at][length] = '\0';
     opcom->log_serial++;
+    if (opcom->line_fn != NULL)
+    {
+        opcom->line_fn(opcom->line_ctx, opcom->log[at]);
+    }
 }
 
 const char *opcom_log_line(const Opcom *opcom, int index)
@@ -140,6 +144,16 @@ void opcom_set_raw(Opcom *opcom, OpcomRawFn raw, void *ctx)
     }
     opcom->raw_fn = raw;
     opcom->raw_ctx = ctx;
+}
+
+void opcom_set_line(Opcom *opcom, OpcomLineFn line, void *ctx)
+{
+    if (opcom == NULL)
+    {
+        return;
+    }
+    opcom->line_fn = line;
+    opcom->line_ctx = ctx;
 }
 
 int opcom_send_raw(Opcom *opcom, const uint8_t *data, size_t length)
