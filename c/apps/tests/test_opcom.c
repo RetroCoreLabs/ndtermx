@@ -1350,6 +1350,121 @@ static void test_tool_fast(void)
     CHECK_INT(opcom_tool_tick(&s_tool, s_now, "12:41:11"), OPCOM_TOOL_LEAVE_CLEAR);
 }
 
+/* A fast load of the small test file from the Files page; the machine state as the test set. */
+static void fast_load_return(void)
+{
+    static const uint8_t k_file[] = {'1',  '0',  '/',  '!',  0x00, 0x08, 0x00, 0x02,
+                                     0x00, 0x05, 0x00, 0x06, 0x00, 0x0B, 0x00, 0x00};
+
+    memcpy(opcom_tool_buffer(NULL), k_file, sizeof k_file);
+    opcom_tool_file(&s_tool, "TEST.BPN", (long)sizeof k_file);
+    tool_page(OPCOM_TOOL_FILES);
+    (void)tool_key(RT_HOST_DOWN); /* How */
+    (void)tool_key(RT_HOST_RIGHT);
+    (void)tool_key(RT_HOST_DOWN); /* [ load ] */
+    (void)tool_key(RT_HOST_RETURN);
+}
+
+/* The tool thinks the CPU is stopped but the loader runs: a PING goes first and is answered,
+   so nothing is dumped through OPCOM and step 1 is skipped (ND-120, 20 December 2026). */
+static void test_tool_fast_probe(void)
+{
+    static const uint16_t k_ping[] = {1u, 0xF000u, 0xF233u};
+    static const uint16_t k_block[] = {1u, 010u, 2u, 5u, 6u};
+
+    tool_reset();
+    fast_load_return();
+    CHECK(sent_frame('P', NULL, 0));
+    loader_says('P', k_ping, 3);
+    (void)opcom_tool_tick(&s_tool, s_now, "12:41:10");
+    (void)opcom_tool_tick(&s_tool, s_now, "12:41:10");
+    CHECK_INT(s_tool.machine, OPCOM_TOOL_SPEED_LOADER);
+    CHECK(s_tool.f1_skipped);
+    CHECK(strstr(s_sent, "170000<") == NULL); /* no dump through OPCOM */
+    CHECK(sent_frame('W', k_block, 5));
+}
+
+/* No loader answers the PING: the fingerprint is dumped through OPCOM; it is the loader, so it
+   is started; after "170000!" the state is the speed loader's at once, and stays so when the
+   PING then gets no answer; OPCOM pages are blocked. */
+static void test_tool_fast_ping_silent(void)
+{
+    static OpcomFile loader;
+    static uint8_t image[NDBOOT_IMAGE_BYTES];
+    static char dump[256];
+
+    memcpy(image, g_ndboot_image, sizeof image);
+    CHECK_INT(opcom_file_parse(image, sizeof image, &loader), 0);
+    (void)snprintf(dump, sizeof dump,
+                   "\r\n170000 / %06o %06o %06o %06o %06o %06o %06o %06o \r\n"
+                   "170010 / %06o %06o \r\n#",
+                   (unsigned)loader.words[0], (unsigned)loader.words[1],
+                   (unsigned)loader.words[2], (unsigned)loader.words[3],
+                   (unsigned)loader.words[4], (unsigned)loader.words[5],
+                   (unsigned)loader.words[6], (unsigned)loader.words[7],
+                   (unsigned)loader.words[8], (unsigned)loader.words[9]);
+    tool_reset();
+    fast_load_return();
+    CHECK(sent_frame('P', NULL, 0));
+    s_un_len = 0u; /* OPCOM answers no PING */
+    s_typed_len = 0u;
+    s_now += 2001u;
+    (void)opcom_tool_tick(&s_tool, s_now, "12:41:10");
+    CHECK_INT(s_tool.machine, OPCOM_TOOL_STOPPED);
+    reply("170000<170011\r", dump);
+    reply("170000!", "");
+    pump();
+    wait_ms(OPCOM_SETTLE_MS);
+    (void)opcom_tool_tick(&s_tool, s_now, "12:41:10"); /* the loader is there: start it */
+    pump();
+    CHECK(strstr(s_sent, "170000!") != NULL);
+    CHECK_INT(s_tool.machine, OPCOM_TOOL_SPEED_LOADER);
+    s_now += 3001u; /* no banner */
+    (void)opcom_tool_tick(&s_tool, s_now, "12:41:11");
+    s_now += 2001u; /* and no answer to the PING */
+    (void)opcom_tool_tick(&s_tool, s_now, "12:41:12");
+    CHECK_INT(s_tool.job, 0);
+    CHECK_INT(s_tool.machine, OPCOM_TOOL_SPEED_LOADER);
+    CHECK_STR(s_tool.detail, "speed loader started, no answer to PING");
+    (void)tool_key(RT_HOST_ESCAPE);
+    while (s_tool.page != OPCOM_TOOL_DEBUG)
+    {
+        (void)tool_key(RT_HOST_UP);
+    }
+    (void)tool_key(RT_HOST_RIGHT);
+    CHECK(!s_tool.in_page);
+    CHECK(s_tool.ask != 0); /* the warning box */
+}
+
+/* Del in a phase where nothing answers ends the fast load at once, the state kept. */
+static void test_tool_fast_del(void)
+{
+    tool_reset();
+    s_tool.machine = OPCOM_TOOL_SPEED_LOADER;
+    fast_load_return();
+    CHECK_INT(s_tool.job, 3); /* JOB_FAST, waiting for the PING */
+    (void)tool_key(RT_HOST_DELETE);
+    (void)opcom_tool_tick(&s_tool, s_now, "12:41:10");
+    CHECK_INT(s_tool.job, 0);
+    CHECK_INT(s_tool.machine, OPCOM_TOOL_SPEED_LOADER);
+    CHECK_STR(s_tool.detail, "fast load: cancelled");
+    CHECK(!s_op.busy);
+    CHECK_INT(s_op.queue_count, 0);
+}
+
+/* A command with no answer after a start: the top line says the CPU state is unknown. */
+static void test_tool_state_unknown(void)
+{
+    tool_reset();
+    queue(OPCOM_START, 020u, 0u, 0, 0, 0);
+    pump();
+    tool_page(OPCOM_TOOL_REGISTERS);
+    (void)tool_text(" ");
+    s_now += OPCOM_TIMEOUT_MS + 1u;
+    opcom_tick(&s_op, s_now);
+    CHECK_STR(s_tool.detail, "no answer, CPU state unknown (started)");
+}
+
 /* F12 while the speed loader runs: WAIT is written at 171100 and jumped to, then the tool
    leaves (spec "The machine states"). */
 static void test_tool_stop_loader(void)
@@ -1458,6 +1573,10 @@ int main(int argc, char **argv)
         {"ndboot_reply", test_ndboot_reply},
         {"ndboot_image", test_ndboot_image},
         {"tool_fast", test_tool_fast},
+        {"tool_fast_probe", test_tool_fast_probe},
+        {"tool_fast_ping_silent", test_tool_fast_ping_silent},
+        {"tool_fast_del", test_tool_fast_del},
+        {"tool_state_unknown", test_tool_state_unknown},
         {"tool_stop_loader", test_tool_stop_loader},
         {"tool_loader_warns", test_tool_loader_warns},
         {"tool_esc_stays", test_tool_esc_stays},

@@ -82,6 +82,7 @@ enum
 /* The phases of a fast load and of a stop (OpcomTool.fast_phase). */
 enum
 {
+    FP_PROBE,   /* a PING first: does the loader run already? (OPCOM then does not answer) */
     FP_CHECK,   /* step 1: is the loader still in memory? the first words at 170000 */
     FP_DEPOSIT, /* step 1: put it in through OPCOM, word by word */
     FP_START,   /* 170000! */
@@ -581,7 +582,13 @@ static void on_done(void *ctx, const Opcom *opcom, const OpcomCommand *command, 
     if (!ok)
     {
         /* nothing came back (opcom.c, the watchdog): the CPU runs, or it is not the console line */
-        if (strncmp(opcom->last_error, "no response", 11u) == 0)
+        if ((strncmp(opcom->last_error, "no response", 11u) == 0) && opcom->cpu_running)
+        {
+            /* the last known action was a start: whether the CPU runs or stopped is not known */
+            (void)snprintf(tool->detail, sizeof tool->detail, "%s, CPU state unknown (started)",
+                           k_no_answer);
+        }
+        else if (strncmp(opcom->last_error, "no response", 11u) == 0)
         {
             (void)snprintf(tool->detail, sizeof tool->detail, "%s", k_no_answer);
         }
@@ -599,7 +606,7 @@ static void on_done(void *ctx, const Opcom *opcom, const OpcomCommand *command, 
         }
         return;
     }
-    if (strcmp(tool->detail, k_no_answer) == 0)
+    if (strncmp(tool->detail, k_no_answer, sizeof k_no_answer - 1u) == 0)
     {
         tool->detail[0] = '\0'; /* it answers again */
     }
@@ -689,6 +696,9 @@ static void on_done(void *ctx, const Opcom *opcom, const OpcomCommand *command, 
         tool->f1_done++;
         break;
     case TAG_FAST_START:
+        /* "170000!" is out: the CPU runs the loader from now, so OPCOM does not answer, also
+           when the PING that follows fails (Ronny, on the real ND-120, 20 December 2026) */
+        tool->machine = OPCOM_TOOL_SPEED_LOADER;
         ndboot_rx_clear(&tool->rx);
         tool->fast_phase = FP_BANNER;
         tool->fast_ms = tool->now_ms;
@@ -936,12 +946,26 @@ static void send_ping(OpcomTool *tool)
     send_frame(tool, 'P', NULL, 0);
 }
 
-/* Return on [load] with How fast: step 1 is skipped when the tool knows the loader runs. */
-static void fast_start(OpcomTool *tool)
+/* The fingerprint through OPCOM: the first words at 170000 (fast_checked). */
+static void fast_check(OpcomTool *tool)
 {
     const OpcomCommand check = {
         .kind = OPCOM_DUMP_MEMORY, .address = NDBOOT_IMAGE_LOAD, .count = FINGERPRINT};
 
+    fast_phase(tool, FP_CHECK);
+    if (queue(tool, check, TAG_FAST_CHECK, 0) != 0)
+    {
+        tool->job = JOB_NONE;
+    }
+}
+
+/* Return on [load] with How fast: step 1 is skipped when the loader runs. When the tool
+   thinks the CPU is stopped, a PING goes first: the loader may run although the tool does not
+   know it, and a dump through OPCOM then failed with no response (Ronny, on the real ND-120,
+   20 December 2026). Only when the PING gets no answer is the fingerprint dumped. What OPCOM
+   does with the bytes of a PING frame is unverified on a real machine. */
+static void fast_start(OpcomTool *tool)
+{
     if (!loader_words())
     {
         (void)snprintf(tool->detail, sizeof tool->detail, "fast load: the loader image is bad");
@@ -958,16 +982,11 @@ static void fast_start(OpcomTool *tool)
     tool->f2_sent = 0;
     tool->f2_silent = 0;
     tool->f3_done = 0;
-    if (tool->machine == OPCOM_TOOL_SPEED_LOADER)
+    tool->f1_skipped = true; /* until the PING of the probe is found silent */
+    send_ping(tool);
+    if (tool->machine != OPCOM_TOOL_SPEED_LOADER)
     {
-        tool->f1_skipped = true;
-        send_ping(tool);
-        return;
-    }
-    fast_phase(tool, FP_CHECK);
-    if (queue(tool, check, TAG_FAST_CHECK, 0) != 0)
-    {
-        tool->job = JOB_NONE;
+        tool->fast_phase = FP_PROBE;
     }
 }
 
@@ -1212,8 +1231,11 @@ static void fast_tick(OpcomTool *tool)
     uint16_t w[NDBOOT_REPLY_MAX];
     const OpcomCommand start = {.kind = OPCOM_START, .address = NDBOOT_IMAGE_LOAD};
 
-    if ((tool->job == JOB_FAST) && tool->job_cancel && job_drained(tool))
+    if ((tool->job == JOB_FAST) && tool->job_cancel)
     {
+        /* Del ends it at once: in a silent phase nothing would ever drain the engine. The
+           machine state stays as it is (Ronny, 20 December 2026). */
+        opcom_reset(tool->opcom);
         fast_fail(tool, "cancelled");
         return;
     }
@@ -1252,13 +1274,38 @@ static void fast_tick(OpcomTool *tool)
             send_ping(tool);
         }
         break;
+    case FP_PROBE:
+    {
+        const int got = one_reply(tool, 'P', w, PING_MS);
+
+        if (got == 0)
+        {
+            tool->f1_skipped = false; /* no loader runs: OPCOM answers, step 1 as before */
+            ndboot_rx_clear(&tool->rx);
+            fast_check(tool);
+        }
+        else if (got > 0)
+        {
+            fast_pinged(tool, w);
+        }
+        else
+        {
+            /* waiting */
+        }
+        break;
+    }
     case FP_PING:
     {
         const int got = one_reply(tool, 'P', w, PING_MS);
 
         if (got == 0)
         {
-            fast_fail(tool, "the loader did not answer the PING");
+            /* the loader was started, so the state stays SPEED_LOADER: OPCOM does not answer
+               now; S on the Files page stops it, load stays possible */
+            tool->machine = OPCOM_TOOL_SPEED_LOADER;
+            fast_fail(tool, "");
+            (void)snprintf(tool->detail, sizeof tool->detail,
+                           "speed loader started, no answer to PING");
         }
         else if (got > 0)
         {
