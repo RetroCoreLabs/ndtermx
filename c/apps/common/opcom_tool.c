@@ -418,18 +418,29 @@ static void take_word(uint16_t address, uint16_t value, uint16_t base, uint16_t 
     }
 }
 
-static void take_regs(OpcomTool *tool, const Opcom *opcom, const OpcomCommand *c)
+/* Levels of a register set of the engine (regs or scratch) into the tool's, known from now. */
+static void take_levels(uint16_t to[][OPCOM_REGS], bool known[][OPCOM_REGS],
+                        const uint16_t from[][OPCOM_REGS], int first, int count)
 {
-    const int last = (c->last_level > c->level) ? c->last_level : c->level;
-
-    for (int level = c->level; level <= last; level++)
+    for (int level = first; (level < (first + count)) && (level < OPCOM_LEVELS); level++)
     {
-        memcpy(tool->regs[level], opcom->regs[level], sizeof tool->regs[level]);
+        memcpy(to[level], from[level], sizeof to[level]);
         for (int r = 0; r < OPCOM_REGS; r++)
         {
-            tool->regs_known[level][r] = true;
+            known[level][r] = true;
         }
     }
+}
+
+/* Levels a register or scratch dump covers: level to last_level, or level alone (opcom.c). */
+static int levels_of(const OpcomCommand *c)
+{
+    return (c->last_level > c->level) ? ((c->last_level - c->level) + 1) : 1;
+}
+
+static void take_regs(OpcomTool *tool, const Opcom *opcom, const OpcomCommand *c)
+{
+    take_levels(tool->regs, tool->regs_known, opcom->regs, c->level, levels_of(c));
 }
 
 /* Values one command brings: a dump its count, anything else one. */
@@ -439,7 +450,7 @@ static int values_of(const OpcomCommand *c)
     {
     case OPCOM_DUMP_REGS:
     case OPCOM_DUMP_SCRATCH:
-        return OPCOM_REGS * ((c->last_level > c->level) ? ((c->last_level - c->level) + 1) : 1);
+        return OPCOM_REGS * levels_of(c);
     case OPCOM_DUMP_INTERNAL:
         return OPCOM_IRD_WORDS;
     case OPCOM_DUMP_MEMORY:
@@ -629,14 +640,8 @@ static void on_done(void *ctx, const Opcom *opcom, const OpcomCommand *command, 
         stamp(tool, OPCOM_TOOL_INT_READ);
         break;
     case TAG_SCRATCH:
-        memcpy(tool->scratch, opcom->scratch, sizeof tool->scratch);
-        for (int l = 0; l < OPCOM_LEVELS; l++)
-        {
-            for (int r = 0; r < OPCOM_REGS; r++)
-            {
-                tool->scratch_known[l][r] = true;
-            }
-        }
+        take_levels(tool->scratch, tool->scratch_known, opcom->scratch, command->level,
+                    levels_of(command));
         stamp(tool, OPCOM_TOOL_SCRATCH);
         break;
     case TAG_MEM:
@@ -1445,6 +1450,49 @@ static OpcomToolAction leave(OpcomTool *tool)
     return OPCOM_TOOL_LEAVE;
 }
 
+/* While a dump of a page runs, what has come so far goes on the page, so the page fills as the
+   values come and not all at once at the end (Ronny, 20 December 2026): Registers and Scratch
+   a level when its 8 values are in, Memory and Code word by word, Int read register by
+   register. The engine keeps them in its results as they come (opcom.c dump_value); on_done
+   takes the whole dump at the end as before. */
+static void take_partial(OpcomTool *tool)
+{
+    const Opcom *const o = tool->opcom;
+    const OpcomCommand *const c = &o->current;
+    const int tag = c->tag & 0xFF;
+
+    if (!o->busy || (o->done_ctx != tool))
+    {
+        return; /* no command, or not one of the tool's */
+    }
+    if ((c->kind == OPCOM_DUMP_REGS) &&
+        ((tag == TAG_REGS) || (tag == TAG_STEP_REGS) || (tag == TAG_DEBUG_REGS)))
+    {
+        take_levels(tool->regs, tool->regs_known, o->regs, c->level, o->reg_index / OPCOM_REGS);
+    }
+    else if ((c->kind == OPCOM_DUMP_SCRATCH) && (tag == TAG_SCRATCH))
+    {
+        take_levels(tool->scratch, tool->scratch_known, o->scratch, c->level,
+                    o->reg_index / OPCOM_REGS);
+    }
+    else if ((c->kind == OPCOM_DUMP_MEMORY) && (tag == TAG_MEM))
+    {
+        take_words(o, tool->mem_base, tool->mem, tool->mem_known, OPCOM_TOOL_MEM_WORDS);
+    }
+    else if ((c->kind == OPCOM_DUMP_MEMORY) && (tag == TAG_CODE))
+    {
+        take_words(o, tool->code_base, tool->code, tool->code_known, OPCOM_TOOL_CODE_WORDS);
+    }
+    else if ((c->kind == OPCOM_DUMP_INTERNAL) && (tag == TAG_IRD))
+    {
+        take_ird(tool, o);
+    }
+    else
+    {
+        /* the other commands bring their value at the end */
+    }
+}
+
 OpcomToolAction opcom_tool_tick(OpcomTool *tool, uint64_t now_ms, const char *clock)
 {
     if ((tool == NULL) || !tool->open)
@@ -1456,6 +1504,7 @@ OpcomToolAction opcom_tool_tick(OpcomTool *tool, uint64_t now_ms, const char *cl
     {
         (void)snprintf(tool->clock, sizeof tool->clock, "%s", clock);
     }
+    take_partial(tool);
     job_tick(tool);
     if (tool->want != OPCOM_TOOL_STAY)
     {

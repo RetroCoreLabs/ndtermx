@@ -885,6 +885,36 @@ static void test_tool_int_pages(void)
     CHECK_INT(s_op.busy, 0);
 }
 
+/* A page fills while its dump comes: a level of Registers when its 8 values are in, Memory
+   word by word, before the dump has ended. */
+static void test_tool_live_values(void)
+{
+    tool_reset();
+    tool_page(OPCOM_TOOL_REGISTERS);
+    reply("0<17RD\r", "\r\n000000 / 000004 000000 000005 114631 000000 000000 000000 000000\r\n"
+                      "000001 / 000001 000002");
+    (void)tool_text(" ");
+    pump();
+    (void)opcom_tool_tick(&s_tool, s_now, "12:41:06");
+    CHECK(s_op.busy); /* the dump has not ended */
+    CHECK(s_tool.regs_known[0][2]);
+    CHECK_INT(s_tool.regs[0][2], 05);
+    CHECK(!s_tool.regs_known[1][0]); /* level 1 has 2 of its 8 values: not yet */
+
+    tool_reset();
+    tool_page(OPCOM_TOOL_MEMORY);
+    reply("0<000177\r", "\r\n000000 / 000011 000022 000033");
+    (void)tool_text(" ");
+    pump();
+    (void)opcom_tool_tick(&s_tool, s_now, "12:41:07");
+    CHECK(s_op.busy);
+    CHECK(s_tool.mem_known[0]);
+    CHECK(s_tool.mem_known[1]);
+    CHECK_INT(s_tool.mem[1], 022);
+    CHECK(!s_tool.mem_known[2]); /* its value has not ended with a space yet */
+    CHECK(!s_tool.mem_known[3]);
+}
+
 /* A read shows a bar above the key bar until every value has come, then the bar goes. */
 static void test_tool_read_bar(void)
 {
@@ -1338,6 +1368,7 @@ int main(int argc, char **argv)
         {"tool_reads_nothing_by_itself", test_tool_reads_nothing_by_itself},
         {"tool_no_answer", test_tool_no_answer},
         {"tool_read_bar", test_tool_read_bar},
+        {"tool_live_values", test_tool_live_values},
         {"tool_int_pages", test_tool_int_pages},
         {"tool_scratch_and_internal", test_tool_scratch_and_internal},
         {"tool_code_instructions", test_tool_code_instructions},
