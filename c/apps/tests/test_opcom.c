@@ -749,6 +749,26 @@ static void test_row_keeps_its_box(void)
     CHECK(strstr(with, "[0;30;47mbc") != NULL);
 }
 
+/* A read shows a bar above the key bar until every value has come, then the bar goes. */
+static void test_tool_read_bar(void)
+{
+    static char buf[16384];
+
+    tool_reset();
+    tool_page(OPCOM_TOOL_REGISTERS);
+    (void)tool_text(" ");
+    CHECK(opcom_tool_draw(&s_tool, 24, 80, buf, sizeof buf) > 0u);
+    CHECK(strstr(buf, "0 of 128") != NULL);
+    reply("0<17RD\r", "\r\n000000 / 000004 000000 000000 114631 000000 000000 000000 000000\r\n");
+    pump();
+    CHECK(opcom_tool_draw(&s_tool, 24, 80, buf, sizeof buf) > 0u);
+    CHECK(strstr(buf, "8 of 128") != NULL); /* one level came: 8 of the 128 values */
+    s_now += OPCOM_TIMEOUT_MS + 1u;          /* the rest never comes */
+    opcom_tick(&s_op, s_now);
+    CHECK(opcom_tool_draw(&s_tool, 24, 80, buf, sizeof buf) > 0u);
+    CHECK(strstr(buf, "of 128") == NULL);   /* a failed read takes the bar away */
+}
+
 /* A machine that does not reply, because it runs a program: the top line says so, and stops
    saying so when an answer comes. */
 static void test_tool_no_answer(void)
@@ -1179,6 +1199,7 @@ int main(int argc, char **argv)
         {"bad_commands", test_bad_commands},
         {"tool_reads_nothing_by_itself", test_tool_reads_nothing_by_itself},
         {"tool_no_answer", test_tool_no_answer},
+        {"tool_read_bar", test_tool_read_bar},
         {"row_keeps_its_box", test_row_keeps_its_box},
         {"tool_step", test_tool_step},
         {"tool_run_closes", test_tool_run_closes},

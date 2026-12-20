@@ -163,6 +163,10 @@ typedef struct
     uint16_t save_from;
     uint16_t save_to;
     char save_as[OPCOM_TOOL_NAME_MAX];
+    /* A read of a page that runs (Space, or the reads after a step): shown as a bar above the
+       key bar until every value has come (Ronny, 20 December 2026) */
+    int read_total; /**< values the read waits for in all; 0: no read runs */
+    int read_done;  /**< values of the read's finished commands */
     /* A transfer that runs: a load or a save */
     int job;         /**< 0 none, else what runs (opcom_tool.c) */
     bool job_cancel; /**< Del: no more is sent; it ends when the queue is empty */

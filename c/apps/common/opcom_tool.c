@@ -421,6 +421,47 @@ static void take_regs(OpcomTool *tool, const Opcom *opcom, const OpcomCommand *c
     }
 }
 
+/* Values one command brings: a dump its count, anything else one. */
+static int values_of(const OpcomCommand *c)
+{
+    switch (c->kind)
+    {
+    case OPCOM_DUMP_REGS:
+        return OPCOM_REGS * ((c->last_level > c->level) ? ((c->last_level - c->level) + 1) : 1);
+    case OPCOM_DUMP_INTERNAL:
+        return OPCOM_IRD_WORDS;
+    case OPCOM_DUMP_MEMORY:
+        return c->count;
+    default:
+        return 1;
+    }
+}
+
+/* A read of the page starts: the bar waits for total values. */
+static void read_begin(OpcomTool *tool, int total)
+{
+    tool->read_total = total;
+    tool->read_done = 0;
+}
+
+/* Values come now: those of finished commands and those of a dump that is coming in. */
+static int read_now(const OpcomTool *tool)
+{
+    const Opcom *const o = tool->opcom;
+    int now = tool->read_done;
+
+    if ((o != NULL) && o->busy)
+    {
+        const OpcomKind k = o->current.kind;
+
+        if ((k == OPCOM_DUMP_REGS) || (k == OPCOM_DUMP_INTERNAL) || (k == OPCOM_DUMP_MEMORY))
+        {
+            now += values_of(&o->current) - ((o->dump_left > 0) ? o->dump_left : 0);
+        }
+    }
+    return (now < tool->read_total) ? now : tool->read_total;
+}
+
 /* After a step: the working registers of all 16 levels, STS and PVL (spec). */
 static void after_step(OpcomTool *tool)
 {
@@ -428,6 +469,7 @@ static void after_step(OpcomTool *tool)
     tool->internal_known[STS_ROW] = false;
     tool->internal_known[PVL_ROW] = false;
     tool->around_known = false; /* P moved; the words are read again only by Space */
+    read_begin(tool, (OPCOM_REGS * OPCOM_LEVELS) + 2);
     (void)queue_regs(tool, 0, OPCOM_LEVELS - 1, TAG_STEP_REGS); /* 0<17RD */
     /* Which OPCOM command reads STS and PVL is unverified (spec "Unverified"): I1 and I4 are
        RetroTerm's slots (OpcomRegisters.cs:49, 52). */
@@ -503,6 +545,14 @@ static void on_done(void *ctx, const Opcom *opcom, const OpcomCommand *command, 
     const int tag = command->tag & 0xFF;
     const int argument = command->tag >> 8u;
 
+    if (tool->read_total > 0)
+    {
+        tool->read_done += values_of(command);
+        if (!ok || (tool->read_done >= tool->read_total))
+        {
+            tool->read_total = 0; /* every value has come, or the read failed: the bar goes */
+        }
+    }
     if (!ok)
     {
         /* nothing came back (opcom.c, the watchdog): the CPU runs, or it is not the console line */
@@ -1644,19 +1694,24 @@ static void refresh(OpcomTool *tool)
     {
     case OPCOM_TOOL_DEBUG:
         /* STS gives the level, then its registers, then the words around its P */
+        read_begin(tool, 2 + OPCOM_REGS + OPCOM_TOOL_AROUND);
         (void)queue_internal(tool, STS_ROW, TAG_DEBUG_STS);
         (void)queue_internal(tool, PVL_ROW, TAG_INTERNAL);
         break;
     case OPCOM_TOOL_REGISTERS:
+        read_begin(tool, OPCOM_REGS * OPCOM_LEVELS);
         (void)queue_regs(tool, 0, OPCOM_LEVELS - 1, TAG_REGS);
         break;
     case OPCOM_TOOL_INTERNAL:
+        read_begin(tool, OPCOM_IRD_WORDS);
         (void)queue_kind(tool, OPCOM_DUMP_INTERNAL, TAG_IRD, 0);
         break;
     case OPCOM_TOOL_MEMORY:
+        read_begin(tool, OPCOM_TOOL_MEM_WORDS);
         (void)queue_dump(tool, tool->mem_base, OPCOM_TOOL_MEM_WORDS, TAG_MEM);
         break;
     case OPCOM_TOOL_CODE:
+        read_begin(tool, OPCOM_TOOL_CODE_WORDS);
         (void)queue_dump(tool, tool->code_base, OPCOM_TOOL_CODE_WORDS, TAG_CODE);
         break;
     case OPCOM_TOOL_BOOT:
@@ -2772,21 +2827,32 @@ static int boot_page(const OpcomTool *tool, char lines[][LINE_MAX])
     return 12;
 }
 
-/* The bar: full and light shade blocks (U+2588, U+2591) and the percent, for done of total. */
+/* The bar: the done part as cells drawn black on white, the rest as dots, then the percent.
+   The block characters U+2588 and U+2591 are not in the TDV font and came out as empty boxes
+   (checked with rt_font_tdv_unicode, 20 December 2026). */
 static void progress_bar(int done, int total, char *line)
 {
-    const int cells = 30;
+    const int cells = 40;
     const int full = (total > 0) ? ((done * cells) / total) : 0;
 
-    (void)snprintf(line, LINE_MAX, " ");
+    (void)snprintf(line, LINE_MAX, " [" MENU_ROW_ON);
     for (int i = 0; i < cells; i++)
     {
-        add(line, LINE_MAX, (i < full) ? "\xe2\x96\x88" : "\xe2\x96\x91");
+        if (i == full)
+        {
+            add(line, LINE_MAX, MENU_ROW_OFF);
+        }
+        add(line, LINE_MAX, (i < full) ? " " : ".");
+    }
+    if (full >= cells)
+    {
+        add(line, LINE_MAX, MENU_ROW_OFF);
     }
     {
-        char part[16];
+        char part[24];
 
-        (void)snprintf(part, sizeof part, "  %3d %%", (total > 0) ? ((done * 100) / total) : 0);
+        (void)snprintf(part, sizeof part, "]  %3d %%  %d of %d", (total > 0) ? ((done * 100) / total) : 0,
+                       done, total);
         add(line, LINE_MAX, part);
     }
 }
@@ -3198,6 +3264,11 @@ size_t opcom_tool_draw(const OpcomTool *tool, int rows, int cols, char *buf, siz
     if (tool->edit != EDIT_NONE)
     {
         edit_line(tool, lines[body - 1]);
+    }
+    else if (tool->read_total > 0)
+    {
+        /* the row right above the key bar, while a read of the page runs */
+        progress_bar(read_now(tool), tool->read_total, lines[body - 1]);
     }
     writer_text(&w, ESC_TEXT "[?25l");
     menu_box_edge(&w, top, col, width, "OPCOM");
