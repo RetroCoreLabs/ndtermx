@@ -53,6 +53,10 @@
 #define CFG_TUH_CDC_CP210X   1
 #define CFG_TUH_CDC_CH34X    1
 #define CFG_TUH_CDC_PL2303   1
+/* What a USB serial adapter can be given at once. TinyUSB's default is one packet, 64 bytes
+   (cdc_host.h), and a speed loader block of about 390 bytes, four at a time, was mostly dropped
+   ("send buffer full"; the blocks never came whole, 20 December 2026). */
+#define CFG_TUH_CDC_TX_BUFSIZE 4096
 #define CFG_TUH_HID          8 /* a keyboard can have 2 to 4 HID interfaces */
 /* A USB stick for the log and screenshots (usb_storage.c): debug build only. */
 #if RP2350PC_DEBUG

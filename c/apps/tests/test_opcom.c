@@ -917,6 +917,28 @@ static void test_tool_live_values(void)
     CHECK(!s_tool.mem_known[3]);
 }
 
+/* L turns logging to a file on from the list too; F2 on the Console shows the bytes in hex. */
+static void test_tool_log_and_console_keys(void)
+{
+    static char buf[16384];
+    const KeyEvent f2 = {.kind = KEY_EVENT_KEY, .host = RT_HOST_F1 + 1};
+
+    tool_reset();
+    s_tool.in_page = false;
+    while (s_tool.page != OPCOM_TOOL_LOG)
+    {
+        (void)tool_key(RT_HOST_DOWN);
+    }
+    CHECK(!s_tool.log_to_file);
+    (void)tool_text("l");
+    CHECK(s_tool.log_to_file);
+    tool_page(OPCOM_TOOL_CONSOLE);
+    CHECK(!s_tool.con_hex);
+    (void)opcom_tool_event(&s_tool, &f2);
+    CHECK(s_tool.con_hex);
+    CHECK(opcom_tool_draw(&s_tool, 24, 80, buf, sizeof buf) > 0u);
+}
+
 /* A read shows a bar above the key bar until every value has come, then the bar goes. */
 static void test_tool_read_bar(void)
 {
@@ -1548,6 +1570,7 @@ int main(int argc, char **argv)
         {"tool_reads_nothing_by_itself", test_tool_reads_nothing_by_itself},
         {"tool_no_answer", test_tool_no_answer},
         {"tool_read_bar", test_tool_read_bar},
+        {"tool_log_and_console_keys", test_tool_log_and_console_keys},
         {"tool_scratch_bar", test_tool_scratch_bar},
         {"tool_live_values", test_tool_live_values},
         {"tool_int_pages", test_tool_int_pages},

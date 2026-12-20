@@ -40,7 +40,8 @@ static uint s_rx_pin = 39u;
 #define LINE_UART s_uart
 #define TX_PIN    s_tx_pin
 #define RX_PIN    s_rx_pin
-#define RING_BYTES  1024u /* a power of two: the indices wrap with a mask */
+#define RING_BYTES  4096u /* a power of two: the indices wrap with a mask; four speed loader
+                                blocks of about 390 bytes go out at once (opcom_tool.c) */
 #define BREAK_MS    250u  /* longer than one character at 300 baud (33 ms): a choice */
 
 /* The log (stdio, debug_log.c) is on UART0, GPIO0/1 on UEXT1 (boards/olimex_rp2350pc.h); it

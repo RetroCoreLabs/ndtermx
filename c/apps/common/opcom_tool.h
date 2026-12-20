@@ -181,6 +181,8 @@ typedef struct
     /* A read of a page that runs (Space, or the reads after a step): shown as a bar above the
        key bar until every value has come (Ronny, 20 December 2026) */
     int read_total; /**< values the read waits for in all; 0: no read runs */
+    unsigned loader_version; /**< the speed loader's version, from its PING answer */
+    bool con_hex;            /**< Console: every byte both ways in hex (F2) */
     int read_done;  /**< values of the read's finished commands */
     /* A transfer that runs: a load or a save */
     int job;         /**< 0 none, else what runs (opcom_tool.c) */

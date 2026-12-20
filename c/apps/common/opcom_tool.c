@@ -1012,6 +1012,7 @@ static void fast_pinged(OpcomTool *tool, const uint16_t *w)
     const unsigned end = load + tool->file.count;
 
     tool->machine = OPCOM_TOOL_SPEED_LOADER;
+    tool->loader_version = w[0];
     tool->loader_base = w[1];
     tool->loader_top = w[2];
     (void)snprintf(tool->detail, sizeof tool->detail, "running at %06o", (unsigned)w[1]);
@@ -2197,6 +2198,9 @@ static bool console_event(OpcomTool *tool, const KeyEvent *event)
     }
     switch (event->host)
     {
+    case RT_HOST_F1 + 1: /* F2 */
+        tool->con_hex = !tool->con_hex;
+        return true;
     case RT_HOST_BACKSPACE:
         if (length > 0u)
         {
@@ -2616,6 +2620,12 @@ OpcomToolAction opcom_tool_event(OpcomTool *tool, const KeyEvent *event)
 
         tool->want = OPCOM_TOOL_STAY;
         return want;
+    }
+    if (!tool->in_page && (tool->page == OPCOM_TOOL_LOG) &&
+        ((event->kind == KEY_EVENT_TEXT) || (event->host == RT_HOST_DELETE)) &&
+        log_event(tool, event))
+    {
+        return OPCOM_TOOL_STAY; /* the Log page's letters work from the list too */
     }
     if (!tool->in_page)
     {
@@ -3142,15 +3152,19 @@ static void fast_lines(const OpcomTool *tool, char lines[][LINE_MAX])
         (void)snprintf(lines[0], LINE_MAX, " Stopping the speed loader");
         return;
     }
-    if (tool->f1_skipped || (phase > FP_DEPOSIT))
+    if (tool->machine == OPCOM_TOOL_SPEED_LOADER)
     {
-        (void)snprintf(lines[0], LINE_MAX, " 1 speed loader in   %s",
-                       tool->f1_skipped ? "already there" : "done");
+        (void)snprintf(lines[0], LINE_MAX, " Speed loader running, version %u, at %06o",
+                       (unsigned)tool->loader_version, (unsigned)tool->loader_base);
+    }
+    else if (tool->f1_skipped || (phase > FP_DEPOSIT))
+    {
+        (void)snprintf(lines[0], LINE_MAX, " Starting the speed loader");
     }
     else
     {
         time_left(tool, tool->f1_done, tool->f1_total, left, sizeof left);
-        (void)snprintf(lines[0], LINE_MAX, " 1 speed loader in   %d of %d words   %s",
+        (void)snprintf(lines[0], LINE_MAX, " Putting the speed loader in   %d of %d words   %s",
                        tool->f1_done, tool->f1_total, left);
         progress_bar(tool->f1_done, tool->f1_total, lines[1]);
     }
@@ -3158,14 +3172,14 @@ static void fast_lines(const OpcomTool *tool, char lines[][LINE_MAX])
     {
         time_left(tool, tool->f2_done, count, left, sizeof left);
         (void)snprintf(lines[2], LINE_MAX,
-                       " 2 file sent   %d of %d words   block %d of %d   %s   resent %d",
+                       " Sending the file   %d of %d words   block %d of %d   %s   resent %d",
                        tool->f2_done, count, tool->f2_acked, tool->f2_blocks, left,
                        (tool->f2_sent > tool->f2_blocks) ? (tool->f2_sent - tool->f2_blocks) : 0);
         progress_bar(tool->f2_done, count, lines[3]);
     }
     if (phase >= FP_READ)
     {
-        (void)snprintf(lines[4], LINE_MAX, " 3 read back   %d of %d words", tool->f3_done, count);
+        (void)snprintf(lines[4], LINE_MAX, " Checking what was sent   %d of %d words", tool->f3_done, count);
         progress_bar(tool->f3_done, count, lines[5]);
     }
 }
@@ -3239,6 +3253,27 @@ static int files_page(const OpcomTool *tool, char lines[][LINE_MAX])
 static int console_page(const OpcomTool *tool, char lines[][LINE_MAX], int body)
 {
     const int shown = body - 1; /* the typed line is the last */
+
+    if (tool->con_hex)
+    {
+        /* every byte both ways, as the Log page's hex view, the newest at the bottom */
+        int count = 0;
+        char probe[LINE_MAX];
+
+        while (hex_line(tool, count, probe, sizeof probe))
+        {
+            count++;
+        }
+        for (int i = 0; i < shown; i++)
+        {
+            const int at = (count > shown) ? (count - shown + i) : i;
+
+            lines[i][0] = '\0';
+            (void)hex_line(tool, at, lines[i], LINE_MAX);
+        }
+        (void)snprintf(lines[shown], LINE_MAX, " > %s_", tool->typed);
+        return body;
+    }
     const int first = (tool->con_count > shown) ? (tool->con_count - shown) : 0;
 
     for (int i = 0; (i < shown) && ((first + i) < tool->con_count); i++)
@@ -3349,7 +3384,8 @@ static const char *const k_bar_loader[][2] = {{"Up/Dn", "field"}, {"Lt/Rt", "cha
 static const char *const k_bar_warn[][2] = {{"Return", "ok"}, {"F12", "stop+exit"}};
 static const char *const k_bar_name[][2] = {{"type", "name"}, {"Return", "done"}, {"F12", "exit"}};
 static const char *const k_bar_console[][2] = {
-    {"type", "line"}, {"Up/Dn", "earlier"}, {"Return", "send"}, {"Esc", "back"}, {"F12", "exit"}};
+    {"type", "line"}, {"Up/Dn", "earlier"}, {"Return", "send"}, {"F2", "hex"}, {"Esc", "back"},
+    {"F12", "exit"}};
 static const char *const k_bar_log[][2] = {{"H", "hex"},     {"A", "scroll"},   {"Del", "clear"},
                                            {"F", "save"},    {"L", "to file"},  {"Up/Dn", "move"},
                                            {"Esc", "back"},  {"F12", "exit"}};
