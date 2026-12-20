@@ -209,20 +209,40 @@ static void test_memory_write(void)
     CHECK_STR(s_sent, "0/114631\r P/ ");
 }
 
-/* A register write ends with DEP in STOP mode (OPCOM manual, EXAMINE REGISTERS). The reply after
-   DEP is taken to be the one RetroTerm recorded after CR, CR LF '#': not checked on a machine. */
+/* RegisterWriteCompletesOnTheHashAfterCr: a deposit in STOP mode ends with CR (ND-06.015.02
+   7.2.3.3.2: DEP only while the CPU runs). */
 static void test_register_write(void)
 {
     fake_reset();
     reply("P/", "000004 ");
-    reply("4DEP", CRLF_HASH);
+    reply("4\r", CRLF_HASH);
     queue(OPCOM_WRITE_REG, 0u, 4u, 0, 2, 0);
     pump();
     CHECK_INT(s_op.done, 1);
     CHECK(s_op.last_ok);
     CHECK_INT(s_op.last_value, 4);
-    CHECK_STR(s_sent, "P/4DEP");
+    CHECK_STR(s_sent, "P/4\r");
     CHECK_INT(s_op.state, OPCOM_STATE_IDLE);
+}
+
+/* While the CPU runs a deposit ends with DEP, not CR (ND-06.015.02 7.2.3.3.2), for a register,
+   an internal register and memory alike. The reply after DEP is taken to be CR LF '#' as after
+   CR: not checked on a machine. */
+static void test_deposit_while_running(void)
+{
+    fake_reset();
+    reply("P/", "000004 ");
+    reply("4DEP", CRLF_HASH);
+    reply("I7/", "030013 ");
+    reply("0DEP", CRLF_HASH);
+    reply("20!", ""); /* a start has no answer */
+    queue(OPCOM_START, 020u, 0u, 0, 0, 0);
+    queue(OPCOM_WRITE_REG, 0u, 4u, 0, 2, 0);
+    queue(OPCOM_WRITE_INTERNAL, 0u, 0u, 0, 7, 0);
+    pump();
+    CHECK_INT(s_op.done, 3);
+    CHECK(s_op.last_ok);
+    CHECK_STR(s_sent, "20!P/4DEPI7/0DEP");
 }
 
 /* StopIsSentWithACarriageReturn, SingleStepIsSentWithACarriageReturnToo. */
@@ -377,13 +397,13 @@ static void test_internal_read_write(void)
     CHECK_STR(s_sent, "I12/ I1/ ");
     fake_reset();
     reply("I12/", "020500 ");
-    reply("1560DEP", CRLF_HASH); /* DEP: a register, see test_register_write */
+    reply("1560\r", CRLF_HASH); /* CR in STOP mode, see test_register_write */
     queue(OPCOM_WRITE_INTERNAL, 0u, 01560u, 0, 10, 0);
     pump();
     CHECK_INT(s_op.done, 1);
     CHECK(s_op.last_ok);
     CHECK_INT(s_op.last_value, 01560);
-    CHECK_STR(s_sent, "I12/1560DEP");
+    CHECK_STR(s_sent, "I12/1560\r");
     CHECK_INT(s_op.state, OPCOM_STATE_IDLE);
 }
 
@@ -1227,6 +1247,7 @@ int main(int argc, char **argv)
         {"memory_reads", test_memory_reads},
         {"memory_write", test_memory_write},
         {"register_write", test_register_write},
+        {"deposit_while_running", test_deposit_while_running},
         {"stop_and_step", test_stop_and_step},
         {"macl", test_macl},
         {"rejected", test_rejected},

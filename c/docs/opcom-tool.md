@@ -60,8 +60,10 @@ is the screen.
 | Console | raw OPCOM: typed lines and answers, earlier lines | type, Up/Down earlier, Return send, Esc back |
 | Log | every exchange | H hex, A auto-scroll, Del clear, F save to file |
 
-A register or internal register written in STOP mode ends with DEP, as the OPCOM manual says
-(EXAMINE REGISTERS); memory and OPR end with CR, as RetroTerm measured on an ND-120/CX. BUS (what
+Every deposit (memory, register, internal register, OPR) ends with CR while the CPU is stopped,
+and with DEP only while it runs: "If the CPU is running, 'DEP' must be written between the number
+and CR" (ND-06.015.02 ND-100 Functional Description, 7.2.3.3.2). RetroTerm measured CR in STOP
+mode for memory and OPR on an ND-120/CX. BUS (what
 the panel display shows) is left out: no program here draws the panel.
 
 Editing a word (Memory, Code, registers): the first octal digit opens an edit line

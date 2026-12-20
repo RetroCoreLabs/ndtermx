@@ -664,15 +664,13 @@ static void value_read(Opcom *opcom, uint16_t value)
     if ((c->kind == OPCOM_WRITE_MEMORY) || (c->kind == OPCOM_WRITE_REG) ||
         (c->kind == OPCOM_WRITE_INTERNAL) || (c->kind == OPCOM_WRITE_OPR))
     {
-        /* now the new value. A register ends with DEP also in STOP mode: "If the CPU is in
-           STOP mode, you must end the value with DEP" (OPCOM manual, EXAMINE REGISTERS;
-           Ronny, 20 December 2026), where RetroTerm sends CR (cs:990-992). Memory and OPR keep
-           CR in STOP mode: RetroTerm measured those on an ND-120/CX. */
-        const bool reg_write = (c->kind == OPCOM_WRITE_REG) || (c->kind == OPCOM_WRITE_INTERNAL);
-
+        /* now the new value. Every deposit (memory, register, internal register, OPR) ends
+           with CR in STOP mode and with DEP only while the CPU runs: "If the CPU is running,
+           'DEP' must be written between the number and CR" (ND-06.015.02 ND-100 Functional
+           Description, 7.2.3.3.2), as RetroTerm does (cs:990-992) and measured on an
+           ND-120/CX for memory and OPR. */
         octal_trimmed(c->value, v, sizeof v);
-        (void)snprintf(text, sizeof text, "%s%s", v,
-                       (reg_write || opcom->cpu_running) ? "DEP" : "\r");
+        (void)snprintf(text, sizeof text, "%s%s", v, opcom->cpu_running ? "DEP" : "\r");
         opcom->write_phase = true;
         type_text(opcom, text);
         return;
