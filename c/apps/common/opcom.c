@@ -12,7 +12,18 @@
 #include <stdio.h>
 #include <string.h>
 
+/* The letters OPCOM is typed with to read one register ("S/", RetroTerm OpcomRegisters.cs:22).
+   Whether OPCOM takes S for the status register is not checked on a real ND-100. */
 static const char *const k_reg_names[OPCOM_REGS] = {"S", "D", "P", "B", "L", "A", "T", "X"};
+/* The names shown: the ND-100 has no S register; the first of a level's set is its status
+   register, STS, in the order the register dump prints (OPCOM manual, REGISTER DUMP: "STS, D, P,
+   B, L, A, T, X", the D printed there as 0 by the scan). */
+static const char *const k_reg_labels[OPCOM_REGS] = {"STS", "D", "P", "B", "L", "A", "T", "X"};
+
+const char *opcom_reg_label(int reg)
+{
+    return ((reg >= 0) && (reg < OPCOM_REGS)) ? k_reg_labels[reg] : "?";
+}
 
 static void start_next(Opcom *opcom);
 
@@ -197,7 +208,7 @@ static void describe(const OpcomCommand *c, char *text, size_t cap)
         break;
     case OPCOM_READ_REG:
     case OPCOM_WRITE_REG:
-        (void)snprintf(text, cap, "level %o %s", (unsigned)c->level, opcom_reg_name(c->reg));
+        (void)snprintf(text, cap, "level %o %s", (unsigned)c->level, opcom_reg_label(c->reg));
         break;
     case OPCOM_DUMP_REGS:
         (void)snprintf(text, cap, "registers of level %o to %o", (unsigned)c->level,

@@ -2450,7 +2450,7 @@ static void debug_regs(const OpcomTool *tool, char lines[][LINE_MAX])
 
             value_text((level >= 0) && tool->regs_known[level][reg],
                        (level >= 0) ? tool->regs[level][reg] : 0u, v, sizeof v);
-            (void)snprintf(part, sizeof part, " %s %s ", opcom_reg_name(reg), v);
+            (void)snprintf(part, sizeof part, " %s %s ", opcom_reg_label(reg), v);
             add(line, LINE_MAX, part);
         }
     }
@@ -2509,7 +2509,7 @@ static int registers_page(const OpcomTool *tool, char lines[][LINE_MAX])
     {
         char part[12];
 
-        (void)snprintf(part, sizeof part, "%-7s", opcom_reg_name(k_reg_order[c]));
+        (void)snprintf(part, sizeof part, "%-7s", opcom_reg_label(k_reg_order[c]));
         add(lines[0], LINE_MAX, part);
     }
     for (int level = 0; level < OPCOM_LEVELS; level++)
@@ -2629,7 +2629,7 @@ static void edit_line(const OpcomTool *tool, char *line)
     {
         const int reg = k_reg_order[tool->reg_col];
 
-        (void)snprintf(what, sizeof what, "%d %s", tool->reg_level, opcom_reg_name(reg));
+        (void)snprintf(what, sizeof what, "%d %s", tool->reg_level, opcom_reg_label(reg));
         known = tool->regs_known[tool->reg_level][reg];
         value = tool->regs[tool->reg_level][reg];
         break;

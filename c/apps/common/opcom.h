@@ -245,4 +245,12 @@ const char *opcom_log_line(const Opcom *opcom, int index);
  */
 const char *opcom_reg_name(int reg);
 
+/**
+ * @brief The name of a working register as shown: "STS" for the status register, else as
+ *        opcom_reg_name.
+ * @param reg 0..7 in the order S D P B L A T X of the engine.
+ * @return The name, or "?" when reg is out of range.
+ */
+const char *opcom_reg_label(int reg);
+
 #endif
