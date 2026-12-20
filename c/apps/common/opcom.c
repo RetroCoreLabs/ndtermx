@@ -445,7 +445,7 @@ static void start_next(Opcom *opcom)
     }
     else if (opcom->current.kind == OPCOM_DUMP_INTERNAL)
     {
-        opcom->dump_left = OPCOM_IRD_WORDS; /* fifteen, measured (cs:632) */
+        opcom->dump_left = OPCOM_IRD_WORDS; /* sixteen (opcom.h; RetroTerm cs:632 has 15) */
     }
     else
     {
@@ -651,7 +651,9 @@ static void value_read(Opcom *opcom, uint16_t value)
     }
     if ((c->kind == OPCOM_READ_INTERNAL) || (c->kind == OPCOM_WRITE_INTERNAL))
     {
-        opcom->internal[c->reg] = value; /* the TRA value, also before a write (cs:1085-1100) */
+        /* before a write too: what OPCOM shows after "I<code>/" is the examine register of
+           that code (ND-06.015.02 7.2.3.3.2: the deposit follows the examine) (cs:1085-1100) */
+        opcom->internal[c->reg] = value;
     }
     if ((c->kind == OPCOM_WRITE_MEMORY) || (c->kind == OPCOM_WRITE_REG) ||
         (c->kind == OPCOM_WRITE_INTERNAL) || (c->kind == OPCOM_WRITE_OPR))
@@ -753,7 +755,7 @@ static void dump_value(Opcom *opcom)
     }
     if (opcom->current.kind == OPCOM_DUMP_INTERNAL)
     {
-        /* one value more than the table: counted, not kept (cs:1342-1349) */
+        /* by examine code, 0 to 17 octal (ND-06.015.02 7.2.3.3.1) */
         if (opcom->reg_index < OPCOM_INTERNALS)
         {
             opcom->internal[opcom->reg_index] = value;
@@ -989,6 +991,16 @@ void opcom_tick(Opcom *opcom, uint64_t now_ms)
         {
             settled(opcom);
         }
+        return;
+    }
+    if ((opcom->state == OPCOM_STATE_DUMP_REGS) && (opcom->current.kind == OPCOM_DUMP_INTERNAL) &&
+        (opcom->reg_index >= OPCOM_IRD_WORDS_OLD) &&
+        ((now_ms - opcom->watchdog_ms) >= OPCOM_SETTLE_MS))
+    {
+        /* an IRD that printed 15 values, as RetroTerm measured on an ND-120/CX, and then went
+           quiet: done with what came, not failed by the watchdog (watchdog_ms is the last
+           byte, opcom_feed) */
+        settled(opcom);
         return;
     }
     if (opcom->watchdog_on && (opcom->state != OPCOM_STATE_IDLE) &&

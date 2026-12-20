@@ -26,7 +26,8 @@
 #include "opcom.h"
 #include "opcom_file.h"
 
-#define OPCOM_TOOL_INTERNALS  20 /**< rows of the Internal page (c/docs/opcom-tool.md) */
+#define OPCOM_TOOL_INT_WRITES 11 /**< deposit codes of the Int write page, spares left out
+                                     (ND-06.015.02 7.2.3.3.2) */
 #define OPCOM_TOOL_MEM_ROWS   16 /**< rows of the Memory page */
 #define OPCOM_TOOL_MEM_COLS   8  /**< words in a row of the Memory page */
 #define OPCOM_TOOL_MEM_WORDS  (OPCOM_TOOL_MEM_ROWS * OPCOM_TOOL_MEM_COLS)
@@ -50,7 +51,8 @@ typedef enum
     OPCOM_TOOL_DEBUG,
     OPCOM_TOOL_REGISTERS,
     OPCOM_TOOL_SCRATCH,
-    OPCOM_TOOL_INTERNAL,
+    OPCOM_TOOL_INT_READ,  /**< the 16 examine codes (ND-06.015.02 7.2.3.3.1) */
+    OPCOM_TOOL_INT_WRITE, /**< the deposit codes (ND-06.015.02 7.2.3.3.2) */
     OPCOM_TOOL_MEMORY,
     OPCOM_TOOL_CODE,
     OPCOM_TOOL_IOX,
@@ -111,8 +113,10 @@ typedef struct
     bool scratch_known[OPCOM_LEVELS][OPCOM_REGS];
     int scratch_level; /**< Scratch: the level row, 0 to 15 */
     int scratch_col;   /**< Scratch: R0 to R7 */
-    uint16_t internal[OPCOM_TOOL_INTERNALS]; /**< by row of the Internal page */
-    bool internal_known[OPCOM_TOOL_INTERNALS];
+    uint16_t internal[OPCOM_INTERNALS]; /**< Int read: by examine code, 0 to 17 octal */
+    bool internal_known[OPCOM_INTERNALS];
+    uint16_t int_write[OPCOM_TOOL_INT_WRITES]; /**< Int write: the last value the tool wrote */
+    bool int_write_known[OPCOM_TOOL_INT_WRITES];
     uint16_t mem_base;
     uint16_t mem[OPCOM_TOOL_MEM_WORDS];
     bool mem_known[OPCOM_TOOL_MEM_WORDS];
@@ -125,7 +129,8 @@ typedef struct
     /* Where the user is on each page. */
     int reg_level;    /**< Registers: the level row, 0 to 15 */
     int reg_col;      /**< Registers: the column, 0 to 7 in the order P X T A D L S B */
-    int internal_sel; /**< Internal: the row */
+    int int_read_sel;  /**< Int read: the examine code */
+    int int_write_sel; /**< Int write: the entry, 0 to OPCOM_TOOL_INT_WRITES - 1 */
     int mem_sel;      /**< Memory: the word, 0 to OPCOM_TOOL_MEM_WORDS - 1 */
     int code_sel;     /**< Code: the line */
     int debug_sel;    /**< Debug: 0 step count, 1 break at, 2 run from */

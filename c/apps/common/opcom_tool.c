@@ -31,9 +31,13 @@
 #define DOT     "."      /* a page the state does not allow (spec) */
 #define UNKNOWN "......" /* a value not known; dashes ran together into one line */
 #define F12       (RT_HOST_F1 + 11)
-#define STS_ROW   1 /* rows of the Internal page (k_internal) */
-#define PVL_ROW   4
-#define ALD_ROW   10
+/* Examine codes (ND-06.015.02 7.2.3.3.1), here and in OpcomTool.internal as numbers: the
+   manual's codes are octal, so ALD, code 12 octal, is 10. */
+#define STS_CODE      1
+#define PVL_CODE      4
+#define ALD_CODE      10 /* 12 octal */
+#define SPARE_CODE    14 /* 16 and 17 octal: "Spare. Do not use." */
+#define INT_PER_ROW   3  /* registers in a row of the Int read and Int write pages */
 #define ASK_INNER 52 /* columns inside the frame of a question box */
 
 /* What a queued command is for, in OpcomCommand.tag with an argument above bit 8. */
@@ -157,28 +161,29 @@ enum
     EDIT_NAME     /* the name a save is written as (Files page) */
 };
 
-/* The rows of the Internal page: the name, the slot read as I<n>/ (TRA side), the slot written
-   (TRR side), -1 for none. The TRA names and slots are RetroTerm's InternalRegisterDefs
-   (OpcomRegisters.cs:47-63, PGS as OpcomDebugWindow.axaml.cs:413); the TRR names and slots
-   are OpcomDebugWindow.axaml.cs:237-238. I3 is PSR, as the OPCOM manual (EXAMINE REGISTERS)
-   names it, where RetroTerm has PGS. The panel's ACT pseudo register is not read: "ACT/" got
-   no answer on the real ND-120 (Ronny, 20 December 2026). That a deposit into slot n writes
-   the TRR register of n is unverified on a real ND-100 by this program. */
+/* The Int read page: the names of the examine codes 0 to 17 octal, by code (ND-06.015.02 ND-100
+   Functional Description, 7.2.3.3.1). I3 is PSR there, where RetroTerm has PGS
+   (OpcomRegisters.cs). The panel's ACT pseudo register is not read: "ACT/" got no answer on the
+   real ND-120 (Ronny, 20 December 2026). */
+static const char *const k_int_read[OPCOM_INTERNALS] = {
+    "PANS", "STS", "OPR", "PSR", "PVL", "IIC", "PID", "PIE",
+    "CSR",  "ACTL", "ALD", "PES", "PCR", "PEA", "spare", "spare"};
+
+/* The Int write page: the deposit codes and their names (ND-06.015.02 7.2.3.3.2); the spares
+   4, 13, 14, 16 and 17 octal are left out. A deposit follows the examine of the same code, so
+   the value OPCOM shows on "I<code>/" is that of the read register, not of this one. */
 typedef struct
 {
+    int code; /* as a number: the manual's octal code */
     const char *name;
-    int read_slot;
-    int write_slot;
-} InternalRow;
+} IntWrite;
 
-static const InternalRow k_internal[OPCOM_TOOL_INTERNALS] = {
-    {"PANS", 0, -1}, {"STS", 1, 1},   {"OPR", 2, -1},  {"PSR", 3, -1},   {"PVL", 4, -1},
-    {"IIC", 5, -1},  {"PID", 6, 6},   {"PIE", 7, 7},   {"CSR", 8, -1},   {"ACTL", 9, -1},
-    {"ALD", 10, -1}, {"PES", 11, -1}, {"PCR", 12, 3},  {"PEA", 13, -1},  {"PANC", -1, 0},
-    {"IIE", -1, 5},  {"CCL", -1, 8},  {"LCIL", -1, 9}, {"UCIL", -1, 10}, {"LMP", -1, 2}};
+static const IntWrite k_int_write[OPCOM_TOOL_INT_WRITES] = {
+    {0, "PANC"}, {1, "STS"},   {2, "LMP"},    {3, "PCR"},     {5, "IIE"}, {6, "PID"},
+    {7, "PIE"},  {8, "CCLR"}, {9, "LCILR"}, {10, "UCILR"}, {13, "ECCR"}};
 
 static const char *const k_page_names[OPCOM_TOOL_PAGES] = {
-    "Debug", "Registers", "Scratch", "Internal", "Memory", "Code", "IOX", "Boot", "Files", "Console", "Log"};
+    "Debug", "Registers", "Scratch", "Int read", "Int write", "Memory", "Code", "IOX", "Boot", "Files", "Console", "Log"};
 
 /* The Registers page shows P X T A D L S B (the design, all3.py); the engine keeps
    S D P B L A T X (opcom.h). */
@@ -319,6 +324,7 @@ static void forget_all(OpcomTool *tool)
 {
     memset(tool->regs_known, 0, sizeof tool->regs_known);
     memset(tool->internal_known, 0, sizeof tool->internal_known);
+    memset(tool->int_write_known, 0, sizeof tool->int_write_known);
     memset(tool->mem_known, 0, sizeof tool->mem_known);
     tool->iox_known = false;
     memset(tool->code_known, 0, sizeof tool->code_known);
@@ -337,12 +343,12 @@ static void stamp(OpcomTool *tool, OpcomToolPage page)
 
 static bool sts_known(const OpcomTool *tool)
 {
-    return tool->internal_known[STS_ROW];
+    return tool->internal_known[STS_CODE];
 }
 
 static int pil(const OpcomTool *tool)
 {
-    return opcom_tool_pil(tool->internal[STS_ROW]);
+    return opcom_tool_pil(tool->internal[STS_CODE]);
 }
 
 static int queue(OpcomTool *tool, OpcomCommand c, int tag, int argument)
@@ -363,11 +369,12 @@ static int queue_kind(OpcomTool *tool, OpcomKind kind, int tag, int argument)
     return queue(tool, c, tag, argument);
 }
 
-static int queue_internal(OpcomTool *tool, int row, int tag)
+/* Read one examine code with "I<code>/". */
+static int queue_internal(OpcomTool *tool, int code, int tag)
 {
-    const OpcomCommand c = {.kind = OPCOM_READ_INTERNAL, .reg = k_internal[row].read_slot};
+    const OpcomCommand c = {.kind = OPCOM_READ_INTERNAL, .reg = code};
 
-    return (k_internal[row].read_slot < 0) ? 0 : queue(tool, c, tag, row);
+    return queue(tool, c, tag, code);
 }
 
 static int queue_dump(OpcomTool *tool, uint16_t address, int count, int tag)
@@ -471,15 +478,14 @@ static int read_now(const OpcomTool *tool)
 static void after_step(OpcomTool *tool)
 {
     memset(tool->regs_known, 0, sizeof tool->regs_known);
-    tool->internal_known[STS_ROW] = false;
-    tool->internal_known[PVL_ROW] = false;
+    tool->internal_known[STS_CODE] = false;
+    tool->internal_known[PVL_CODE] = false;
     tool->around_known = false; /* P moved; the words are read again only by Space */
     read_begin(tool, (OPCOM_REGS * OPCOM_LEVELS) + 2);
     (void)queue_regs(tool, 0, OPCOM_LEVELS - 1, TAG_STEP_REGS); /* 0<17RD */
-    /* Which OPCOM command reads STS and PVL is unverified (spec "Unverified"): I1 and I4 are
-       RetroTerm's slots (OpcomRegisters.cs:49, 52). */
-    (void)queue_internal(tool, STS_ROW, TAG_STEP_INTERNAL);
-    (void)queue_internal(tool, PVL_ROW, TAG_STEP_INTERNAL);
+    /* STS is examine code 1 and PVL code 4 (ND-06.015.02 7.2.3.3.1) */
+    (void)queue_internal(tool, STS_CODE, TAG_STEP_INTERNAL);
+    (void)queue_internal(tool, PVL_CODE, TAG_STEP_INTERNAL);
 }
 
 /* The Debug page's chain: STS gives the level, the level's P gives the words around P. */
@@ -494,10 +500,10 @@ static void debug_next(OpcomTool *tool, int tag)
     (void)queue_dump(tool, tool->around_base, OPCOM_TOOL_AROUND, TAG_AROUND);
 }
 
-static void on_internal(OpcomTool *tool, const Opcom *opcom, int tag, int row)
+static void on_internal(OpcomTool *tool, const Opcom *opcom, int tag, int code)
 {
-    tool->internal[row] = opcom->internal[k_internal[row].read_slot];
-    tool->internal_known[row] = true;
+    tool->internal[code] = opcom->internal[code];
+    tool->internal_known[code] = true;
     if (tag == TAG_DEBUG_STS)
     {
         debug_next(tool, tag);
@@ -505,7 +511,7 @@ static void on_internal(OpcomTool *tool, const Opcom *opcom, int tag, int row)
     else if (tag == TAG_STEP_INTERNAL)
     {
         tool->read[OPCOM_TOOL_DEBUG] = OPCOM_TOOL_READ_AFTER_STEP;
-        if ((row == PVL_ROW) && sts_known(tool) && tool->regs_known[pil(tool)][2])
+        if ((code == PVL_CODE) && sts_known(tool) && tool->regs_known[pil(tool)][2])
         {
             (void)snprintf(tool->detail, sizeof tool->detail, "stepped to %06o",
                            (unsigned)tool->regs[pil(tool)][2]);
@@ -513,21 +519,21 @@ static void on_internal(OpcomTool *tool, const Opcom *opcom, int tag, int row)
     }
     else
     {
-        stamp(tool, OPCOM_TOOL_INTERNAL);
+        stamp(tool, OPCOM_TOOL_INT_READ);
     }
 }
 
-static void on_ird(OpcomTool *tool, const Opcom *opcom)
+/* The values of an IRD that have come, in code order: all 16, or 15 when the machine prints
+   only those (opcom.h OPCOM_IRD_WORDS_OLD) and the last stays as it was. */
+static void take_ird(OpcomTool *tool, const Opcom *opcom)
 {
-    for (int row = 0; row < OPCOM_TOOL_INTERNALS; row++)
+    const int count = (opcom->reg_index < OPCOM_INTERNALS) ? opcom->reg_index : OPCOM_INTERNALS;
+
+    for (int code = 0; code < count; code++)
     {
-        if ((k_internal[row].read_slot >= 0) && (k_internal[row].read_slot < OPCOM_INTERNALS))
-        {
-            tool->internal[row] = opcom->internal[k_internal[row].read_slot];
-            tool->internal_known[row] = true;
-        }
+        tool->internal[code] = opcom->internal[code];
+        tool->internal_known[code] = true;
     }
-    stamp(tool, OPCOM_TOOL_INTERNAL);
 }
 
 /* A dump of a save has come: its words go into the BPUN being built. */
@@ -613,16 +619,14 @@ static void on_done(void *ctx, const Opcom *opcom, const OpcomCommand *command, 
         on_internal(tool, opcom, tag, argument);
         break;
     case TAG_TRR:
-        if (k_internal[argument].read_slot < 0)
-        {
-            /* a TRR register cannot be read back (OpcomDebugWindow.axaml.cs:263): the value
-               written is what is shown */
-            tool->internal[argument] = value;
-            tool->internal_known[argument] = true;
-        }
+        /* a deposit register is not read back: what OPCOM shows on "I<code>/" is the examine
+           register of that code (ND-06.015.02 7.2.3.3.2), so the page shows the value written */
+        tool->int_write[argument] = value;
+        tool->int_write_known[argument] = true;
         break;
     case TAG_IRD:
-        on_ird(tool, opcom);
+        take_ird(tool, opcom);
+        stamp(tool, OPCOM_TOOL_INT_READ);
         break;
     case TAG_SCRATCH:
         memcpy(tool->scratch, opcom->scratch, sizeof tool->scratch);
@@ -1529,16 +1533,14 @@ static void write_reg(OpcomTool *tool, uint16_t value)
     }
 }
 
+/* Int write: "I<code>/" then the value (ND-06.015.02 7.2.3.3.2); nothing is read back. */
 static void write_internal(OpcomTool *tool, uint16_t value)
 {
-    const int row = tool->internal_sel;
+    const int entry = tool->int_write_sel;
     const OpcomCommand w = {
-        .kind = OPCOM_WRITE_INTERNAL, .reg = k_internal[row].write_slot, .value = value};
+        .kind = OPCOM_WRITE_INTERNAL, .reg = k_int_write[entry].code, .value = value};
 
-    if (queue(tool, w, TAG_TRR, row) == 0)
-    {
-        (void)queue_internal(tool, row, TAG_INTERNAL);
-    }
+    (void)queue(tool, w, TAG_TRR, entry);
 }
 
 static void set_debug_field(OpcomTool *tool, uint16_t value)
@@ -1576,7 +1578,7 @@ static void edit_take(OpcomTool *tool)
     case OPCOM_TOOL_REGISTERS:
         write_reg(tool, value);
         break;
-    case OPCOM_TOOL_INTERNAL:
+    case OPCOM_TOOL_INT_WRITE:
         write_internal(tool, value);
         break;
     case OPCOM_TOOL_MEMORY:
@@ -1711,14 +1713,14 @@ static void refresh(OpcomTool *tool)
     case OPCOM_TOOL_DEBUG:
         /* STS gives the level, then its registers, then the words around its P */
         read_begin(tool, 2 + OPCOM_REGS + OPCOM_TOOL_AROUND);
-        (void)queue_internal(tool, STS_ROW, TAG_DEBUG_STS);
-        (void)queue_internal(tool, PVL_ROW, TAG_INTERNAL);
+        (void)queue_internal(tool, STS_CODE, TAG_DEBUG_STS);
+        (void)queue_internal(tool, PVL_CODE, TAG_INTERNAL);
         break;
     case OPCOM_TOOL_REGISTERS:
         read_begin(tool, OPCOM_REGS * OPCOM_LEVELS);
         (void)queue_regs(tool, 0, OPCOM_LEVELS - 1, TAG_REGS);
         break;
-    case OPCOM_TOOL_INTERNAL:
+    case OPCOM_TOOL_INT_READ:
         read_begin(tool, OPCOM_IRD_WORDS);
         (void)queue_kind(tool, OPCOM_DUMP_INTERNAL, TAG_IRD, 0);
         break;
@@ -1740,17 +1742,24 @@ static void refresh(OpcomTool *tool)
         (void)queue_dump(tool, tool->code_base, OPCOM_TOOL_CODE_WORDS, TAG_CODE);
         break;
     case OPCOM_TOOL_BOOT:
-        (void)queue_internal(tool, ALD_ROW, TAG_INTERNAL);
+        (void)queue_internal(tool, ALD_CODE, TAG_INTERNAL); /* "I12/" */
         break;
     default:
         break;
     }
 }
 
+/* Whether a page shows values of the machine that a read brings, with the time of the read on
+   the top line. Int write is not read: it shows what was written. */
+static bool page_has_reads(OpcomToolPage page)
+{
+    return (page <= OPCOM_TOOL_CODE) && (page != OPCOM_TOOL_INT_WRITE);
+}
+
 /* Whether Space reads something on the page. */
 static bool can_read(const OpcomTool *tool)
 {
-    return (tool->page <= OPCOM_TOOL_CODE) || (tool->page == OPCOM_TOOL_BOOT);
+    return page_has_reads(tool->page) || (tool->page == OPCOM_TOOL_BOOT);
 }
 
 /* Return without an edit line: read the one chosen value. */
@@ -1763,11 +1772,11 @@ static void read_one(OpcomTool *tool)
 
         (void)queue(tool, r, TAG_REG_ONE, 0);
     }
-    else if (tool->page == OPCOM_TOOL_INTERNAL)
+    else if (tool->page == OPCOM_TOOL_INT_READ)
     {
-        if (k_internal[tool->internal_sel].read_slot != -1)
+        if (tool->int_read_sel < SPARE_CODE) /* a spare: "Do not use" (7.2.3.3.1) */
         {
-            (void)queue_internal(tool, tool->internal_sel, TAG_INTERNAL);
+            (void)queue_internal(tool, tool->int_read_sel, TAG_INTERNAL);
         }
     }
     else if ((tool->page == OPCOM_TOOL_MEMORY) || (tool->page == OPCOM_TOOL_CODE))
@@ -1833,8 +1842,7 @@ static bool can_edit(const OpcomTool *tool)
     case OPCOM_TOOL_MEMORY:
     case OPCOM_TOOL_CODE:
         return true;
-    case OPCOM_TOOL_INTERNAL:
-        return k_internal[tool->internal_sel].write_slot >= 0;
+    case OPCOM_TOOL_INT_WRITE:
     case OPCOM_TOOL_IOX:
         return true;
     default:
@@ -1995,9 +2003,14 @@ static void move_key(OpcomTool *tool, int host)
         tool->scratch_level = clamp(tool->scratch_level + dy, 0, OPCOM_LEVELS - 1);
         tool->scratch_col = clamp(tool->scratch_col + dx, 0, OPCOM_REGS - 1);
         break;
-    case OPCOM_TOOL_INTERNAL:
-        /* four to a row, as drawn */
-        tool->internal_sel = clamp(tool->internal_sel + dx + (4 * dy), 0, OPCOM_TOOL_INTERNALS - 1);
+    case OPCOM_TOOL_INT_READ:
+        /* INT_PER_ROW to a row, as drawn */
+        tool->int_read_sel =
+            clamp(tool->int_read_sel + dx + (INT_PER_ROW * dy), 0, OPCOM_INTERNALS - 1);
+        break;
+    case OPCOM_TOOL_INT_WRITE:
+        tool->int_write_sel =
+            clamp(tool->int_write_sel + dx + (INT_PER_ROW * dy), 0, OPCOM_TOOL_INT_WRITES - 1);
         break;
     case OPCOM_TOOL_MEMORY:
         if ((dx == 0) && (dy == 0) && (dp == 0))
@@ -2392,8 +2405,10 @@ static bool at_left_edge(const OpcomTool *tool)
         return tool->reg_col == 0;
     case OPCOM_TOOL_SCRATCH:
         return tool->scratch_col == 0;
-    case OPCOM_TOOL_INTERNAL:
-        return (tool->internal_sel % 4) == 0;
+    case OPCOM_TOOL_INT_READ:
+        return (tool->int_read_sel % INT_PER_ROW) == 0;
+    case OPCOM_TOOL_INT_WRITE:
+        return (tool->int_write_sel % INT_PER_ROW) == 0;
     case OPCOM_TOOL_MEMORY:
         return (tool->mem_sel % OPCOM_TOOL_MEM_COLS) == 0;
     case OPCOM_TOOL_BOOT:
@@ -2562,7 +2577,8 @@ static int debug_page(const OpcomTool *tool, char lines[][LINE_MAX])
         (void)snprintf(pil_text, sizeof pil_text, "..");
     }
     /* how PVL holds the level is unverified (spec): the register is shown as it is */
-    value_text(tool->internal_known[PVL_ROW], tool->internal[PVL_ROW], pvl_text, sizeof pvl_text);
+    value_text(tool->internal_known[PVL_CODE], tool->internal[PVL_CODE], pvl_text,
+               sizeof pvl_text);
     (void)snprintf(lines[2], LINE_MAX, "  PIL %s   PVL %s", pil_text, pvl_text);
     debug_regs(tool, &lines[3]);
     lines[5][0] = '\0';
@@ -2639,46 +2655,76 @@ static int scratch_page(const OpcomTool *tool, char lines[][LINE_MAX])
     return 1 + OPCOM_LEVELS;
 }
 
-static int internal_page(const OpcomTool *tool, char lines[][LINE_MAX])
+/* One register of the Int read or Int write page: "12 ALD   020500", the code in octal. */
+static void add_int(const OpcomTool *tool, char *line, bool chosen, int code, const char *name,
+                    const char *value)
+{
+    char part[40];
+
+    (void)snprintf(part, sizeof part, "%s%2o %-5s %s" OFF "  ", mark(tool, chosen),
+                   (unsigned)code, name, value);
+    add(line, LINE_MAX, part);
+}
+
+/* "ALD 021540 = bootstrap from SMD disk 1540, load and run", or the value unknown. */
+static void ald_line(const OpcomTool *tool, const char *head, char *line)
+{
+    if (tool->internal_known[ALD_CODE])
+    {
+        char ald[64];
+
+        opcom_tool_ald_text(tool->internal[ALD_CODE], ald, sizeof ald);
+        (void)snprintf(line, LINE_MAX, "%s%06o = %s", head, (unsigned)tool->internal[ALD_CODE],
+                       ald);
+    }
+    else
+    {
+        (void)snprintf(line, LINE_MAX, "%s" UNKNOWN, head);
+    }
+}
+
+/* The 16 examine codes, read only (ND-06.015.02 7.2.3.3.1), and ALD in words. */
+static int int_read_page(const OpcomTool *tool, char lines[][LINE_MAX])
 {
     int row = 0;
 
-    for (int i = 0; i < OPCOM_TOOL_INTERNALS; i += 4)
+    for (int i = 0; i < OPCOM_INTERNALS; i += INT_PER_ROW)
     {
-        char *const line = lines[row];
-
-        line[0] = '\0';
-        for (int k = i; (k < (i + 4)) && (k < OPCOM_TOOL_INTERNALS); k++)
+        lines[row][0] = '\0';
+        for (int code = i; (code < (i + INT_PER_ROW)) && (code < OPCOM_INTERNALS); code++)
         {
-            char part[32];
             char v[8];
 
-            value_text(tool->internal_known[k], tool->internal[k], v, sizeof v);
-            if (k_internal[k].read_slot == -1)
-            {
-                (void)snprintf(v, sizeof v, "(set) "); /* it can be written, never read */
-            }
-            (void)snprintf(part, sizeof part, "%s%-5s %s" OFF "  ", mark(tool, k == tool->internal_sel),
-                           k_internal[k].name, v);
-            add(line, LINE_MAX, part);
+            value_text(tool->internal_known[code], tool->internal[code], v, sizeof v);
+            add_int(tool, lines[row], code == tool->int_read_sel, code, k_int_read[code], v);
         }
         row++;
     }
     lines[row][0] = '\0';
     row++;
-    if (tool->internal_known[ALD_ROW])
-    {
-        char ald[64];
-
-        opcom_tool_ald_text(tool->internal[ALD_ROW], ald, sizeof ald);
-        (void)snprintf(lines[row], LINE_MAX, " ALD %06o = %s", (unsigned)tool->internal[ALD_ROW],
-                       ald);
-    }
-    else
-    {
-        (void)snprintf(lines[row], LINE_MAX, " ALD " UNKNOWN);
-    }
+    ald_line(tool, " ALD ", lines[row]);
     return row + 1;
+}
+
+/* The deposit codes (ND-06.015.02 7.2.3.3.2): the last value the tool wrote, never read. */
+static int int_write_page(const OpcomTool *tool, char lines[][LINE_MAX])
+{
+    int row = 0;
+
+    for (int i = 0; i < OPCOM_TOOL_INT_WRITES; i += INT_PER_ROW)
+    {
+        lines[row][0] = '\0';
+        for (int k = i; (k < (i + INT_PER_ROW)) && (k < OPCOM_TOOL_INT_WRITES); k++)
+        {
+            char v[8];
+
+            value_text(tool->int_write_known[k], tool->int_write[k], v, sizeof v);
+            add_int(tool, lines[row], k == tool->int_write_sel, k_int_write[k].code,
+                    k_int_write[k].name, v);
+        }
+        row++;
+    }
+    return row;
 }
 
 static int memory_page(const OpcomTool *tool, char lines[][LINE_MAX])
@@ -2753,10 +2799,10 @@ static void edit_line(const OpcomTool *tool, char *line)
         value = tool->regs[tool->reg_level][reg];
         break;
     }
-    case OPCOM_TOOL_INTERNAL:
-        (void)snprintf(what, sizeof what, "%s", k_internal[tool->internal_sel].name);
-        known = tool->internal_known[tool->internal_sel];
-        value = tool->internal[tool->internal_sel];
+    case OPCOM_TOOL_INT_WRITE:
+        (void)snprintf(what, sizeof what, "%s", k_int_write[tool->int_write_sel].name);
+        known = tool->int_write_known[tool->int_write_sel]; /* "old": the last value written */
+        value = tool->int_write[tool->int_write_sel];
         break;
     case OPCOM_TOOL_MEMORY:
         (void)snprintf(what, sizeof what, "%06o",
@@ -2853,18 +2899,7 @@ static void box_over(char lines[][LINE_MAX], int row, const char *const *texts, 
 
 static int boot_page(const OpcomTool *tool, char lines[][LINE_MAX])
 {
-    if (tool->internal_known[ALD_ROW])
-    {
-        char ald[64];
-
-        opcom_tool_ald_text(tool->internal[ALD_ROW], ald, sizeof ald);
-        (void)snprintf(lines[0], LINE_MAX, " ALD now  : %06o = %s",
-                       (unsigned)tool->internal[ALD_ROW], ald);
-    }
-    else
-    {
-        (void)snprintf(lines[0], LINE_MAX, " ALD now  : " UNKNOWN);
-    }
+    ald_line(tool, " ALD now  : ", lines[0]);
     lines[1][0] = '\0';
     (void)snprintf(lines[2], LINE_MAX, " Boot from: < %s >",
                    k_boot[tool->boot_preset].name);
@@ -3088,8 +3123,10 @@ static int page_lines(const OpcomTool *tool, char lines[][LINE_MAX], int body)
         return registers_page(tool, lines);
     case OPCOM_TOOL_SCRATCH:
         return scratch_page(tool, lines);
-    case OPCOM_TOOL_INTERNAL:
-        return internal_page(tool, lines);
+    case OPCOM_TOOL_INT_READ:
+        return int_read_page(tool, lines);
+    case OPCOM_TOOL_INT_WRITE:
+        return int_write_page(tool, lines);
     case OPCOM_TOOL_MEMORY:
         return memory_page(tool, lines);
     case OPCOM_TOOL_CODE:
@@ -3134,9 +3171,11 @@ static const char *const k_bar_regs[][2] = {
     {"Left", "list"},     {"F12", "exit"}};
 static const char *const k_bar_scratch[][2] = {
     {"Space", "read all"}, {"arrows", "pick"}, {"Left", "list"}, {"F12", "exit"}};
-static const char *const k_bar_internal[][2] = {{"Space", "read all"},   {"arrows", "pick"},
-                                                {"Return", "read one"}, {"0-7 Ret", "set"},
-                                                {"Left", "list"},       {"F12", "exit"}};
+static const char *const k_bar_int_read[][2] = {{"Space", "read all"},   {"arrows", "pick"},
+                                                {"Return", "read one"}, {"Left", "list"},
+                                                {"F12", "exit"}};
+static const char *const k_bar_int_write[][2] = {
+    {"arrows", "pick"}, {"0-7 Ret", "write"}, {"Left", "list"}, {"F12", "exit"}};
 static const char *const k_bar_memory[][2] = {
     {"Space", "read all"}, {"arrows", "move"}, {"PgUp/Dn", "page"}, {"F", "address"},
     {"Return", "read one"}, {"0-7 Ret", "set"},   {"Left", "list"},   {"F12", "exit"}};
@@ -3168,7 +3207,8 @@ static KeyBar page_bar(const OpcomTool *tool)
         [OPCOM_TOOL_DEBUG] = KEY_BAR(k_bar_debug),
         [OPCOM_TOOL_REGISTERS] = KEY_BAR(k_bar_regs),
         [OPCOM_TOOL_SCRATCH] = KEY_BAR(k_bar_scratch),
-        [OPCOM_TOOL_INTERNAL] = KEY_BAR(k_bar_internal),
+        [OPCOM_TOOL_INT_READ] = KEY_BAR(k_bar_int_read),
+        [OPCOM_TOOL_INT_WRITE] = KEY_BAR(k_bar_int_write),
         [OPCOM_TOOL_MEMORY] = KEY_BAR(k_bar_memory),
         [OPCOM_TOOL_CODE] = KEY_BAR(k_bar_code),
         [OPCOM_TOOL_IOX] = KEY_BAR(k_bar_iox),
@@ -3252,7 +3292,7 @@ static void top_line(const OpcomTool *tool, int inside, char *line)
         (void)snprintf(right, sizeof right, "not read");
         break;
     }
-    if (tool->page > OPCOM_TOOL_CODE)
+    if (!page_has_reads(tool->page))
     {
         right[0] = '\0'; /* the other pages hold no values of the machine with a time */
     }

@@ -29,8 +29,12 @@
 #define OPCOM_DUMP_MAX   256 /**< words a memory dump keeps */
 #define OPCOM_LEVELS     16  /**< program levels, 0 to 17 octal (OpcomRegisters.cs:132) */
 #define OPCOM_REGS       8   /**< working registers of a level (OpcomRegisters.cs:15) */
-#define OPCOM_INTERNALS  14  /**< internal registers read as I0 to I15 octal (OpcomRegisters.cs:35) */
-#define OPCOM_IRD_WORDS  15  /**< values an IRD dump prints, measured (OpcomRegisters.cs:43) */
+#define OPCOM_INTERNALS  16  /**< internal register codes 0 to 17 octal (ND-06.015.02 7.2.3.3.1) */
+/** Values an IRD dump prints: "The 16 internal registers are printed out" (ND-06.015.02
+    ND-100 Functional Description, 7.2.3.3.3). RetroTerm measured 15 on an ND-120/CX
+    (OpcomRegisters.cs:43); a dump that brings only OPCOM_IRD_WORDS_OLD ends on quiet. */
+#define OPCOM_IRD_WORDS     16
+#define OPCOM_IRD_WORDS_OLD 15 /**< the older measurement (OpcomRegisters.cs:43) */
 #define OPCOM_LOG_LINES  32  /**< text lines kept for the menu */
 #define OPCOM_LOG_LEN    72  /**< longest line, with the NUL */
 #define OPCOM_TIMEOUT_MS 2000u /**< silence that fails a command (OpcomProtocol.cs:127) */
@@ -50,8 +54,10 @@ typedef enum
     OPCOM_STEP,         /**< count instructions (1 or more) */
     OPCOM_START,        /**< address */
     OPCOM_ESC,          /**< leave OPCOM */
-    OPCOM_READ_INTERNAL,  /**< reg: internal register 0..13, typed "I<reg octal>/" */
-    OPCOM_WRITE_INTERNAL, /**< reg, value: the write goes to the TRR register of that slot */
+    OPCOM_READ_INTERNAL,  /**< reg: examine code 0..17 octal, typed "I<reg octal>/" */
+    OPCOM_WRITE_INTERNAL, /**< reg, value: deposit code (ND-06.015.02 7.2.3.3.2), typed
+                               "I<reg octal>/" then the value; the value OPCOM shows first is
+                               that of the examine register of the same code */
     OPCOM_DUMP_INTERNAL,  /**< IRD: all internal registers into internal[] */
     OPCOM_BREAK,          /**< address: "addr." - this RUNS the CPU until address is reached */
     OPCOM_IOX,            /**< address = device: "devIO/" runs an IOX and reads its value */
@@ -143,7 +149,7 @@ typedef struct Opcom
     char last_error[OPCOM_LOG_LEN];
     uint16_t regs[OPCOM_LEVELS][OPCOM_REGS];
     uint16_t scratch[OPCOM_LEVELS][OPCOM_REGS]; /**< R0 to R7 of each level, from RDE */
-    uint16_t internal[OPCOM_INTERNALS]; /**< as read (TRA side), PANS STS OPR PGS PVL ...*/
+    uint16_t internal[OPCOM_INTERNALS]; /**< by examine code: PANS STS OPR PSR PVL ... */
     uint16_t dump[OPCOM_DUMP_MAX];
     uint16_t dump_start;
     int dump_count;

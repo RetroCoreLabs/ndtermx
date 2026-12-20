@@ -361,7 +361,8 @@ static void test_register_dump_two_levels(void)
     CHECK_STR(s_sent, "0<1RD\r");
 }
 
-/* InternalRegisterDumpCompletesAfterFifteenValues (replay tests), verbatim. */
+/* InternalRegisterDumpCompletesAfterFifteenValues (replay tests), verbatim. The manual says 16
+   values (ND-06.015.02 7.2.3.3.3); when only 15 come the dump ends on quiet, not failed. */
 static void test_internal_dump(void)
 {
     fake_reset();
@@ -370,7 +371,7 @@ static void test_internal_dump(void)
                    "000010 /000014 000001 020500 036000 051766 000000 000000 ");
     queue(OPCOM_DUMP_INTERNAL, 0u, 0u, 0, 0, 0);
     pump();
-    CHECK_INT(s_op.state, OPCOM_STATE_DRAIN); /* counted to fifteen */
+    CHECK_INT(s_op.state, OPCOM_STATE_DUMP_REGS); /* waits for the sixteenth */
     wait_ms(OPCOM_SETTLE_MS);
     CHECK_INT(s_op.done, 1);
     CHECK(s_op.last_ok);
@@ -379,6 +380,22 @@ static void test_internal_dump(void)
     CHECK_INT(s_op.internal[10], 0020500); /* ALD */
     CHECK_INT(s_op.internal[12], 0051766); /* PCR */
     CHECK_INT(s_op.state, OPCOM_STATE_IDLE);
+}
+
+/* An IRD of 16 values, as ND-06.015.02 7.2.3.3.3 says: counted to the end, the last kept. */
+static void test_internal_dump_sixteen(void)
+{
+    fake_reset();
+    reply("IRD\r", CRLF_HASH "\r"
+                   "000000 /140000 010051 000000 041361 153612 000000 000000 000000 \r\n"
+                   "000010 /000014 000001 020500 036000 051766 000000 000000 000017 ");
+    queue(OPCOM_DUMP_INTERNAL, 0u, 0u, 0, 0, 0);
+    pump();
+    CHECK_INT(s_op.state, OPCOM_STATE_DRAIN); /* counted to sixteen */
+    wait_ms(OPCOM_SETTLE_MS);
+    CHECK_INT(s_op.done, 1);
+    CHECK(s_op.last_ok);
+    CHECK_INT(s_op.internal[15], 017); /* code 17 octal */
 }
 
 /* One internal register: "I<octal>/" (OpcomRegisters.cs:69-80). The replies follow the shape
@@ -801,7 +818,7 @@ static void test_tool_scratch_and_internal(void)
     s_now += OPCOM_TIMEOUT_MS + 1u; /* the other levels do not come in this test */
     opcom_tick(&s_op, s_now);
     tool_reset();
-    tool_page(OPCOM_TOOL_INTERNAL);
+    tool_page(OPCOM_TOOL_INT_READ);
     reply("IRD\r", "\r\n000000 / 000000 000001 000002 000003 000004 000005 000006 000007\r\n"
                    "000010 / 000010 000011 000012 000013 000014 000015 000016\r\n#");
     (void)tool_text(" ");
@@ -810,6 +827,62 @@ static void test_tool_scratch_and_internal(void)
     pump();
     CHECK(strstr(s_sent, "ACT/") == NULL);
     CHECK_INT(s_op.queue_count, 0);
+}
+
+/* Int read names the 16 examine codes and reads one with "I<code>/"; Int write names the deposit
+   codes without the spares, writes "I<code>/" then the value with CR, reads nothing back and
+   shows the value written (ND-06.015.02 7.2.3.3.1, 7.2.3.3.2). */
+static void test_tool_int_pages(void)
+{
+    static char buf[16384];
+
+    tool_reset();
+    tool_page(OPCOM_TOOL_INT_READ);
+    CHECK(opcom_tool_draw(&s_tool, 24, 80, buf, sizeof buf) > 0u);
+    CHECK(strstr(buf, "Int read") != NULL);
+    CHECK(strstr(buf, " 0 PANS") != NULL);
+    CHECK(strstr(buf, " 3 PSR") != NULL);
+    CHECK(strstr(buf, "11 ACTL") != NULL);
+    CHECK(strstr(buf, "15 PEA") != NULL);
+    CHECK(strstr(buf, "17 spare") != NULL);
+    reply("I12/", "021540 ");
+    (void)tool_key(RT_HOST_DOWN);
+    (void)tool_key(RT_HOST_DOWN);
+    (void)tool_key(RT_HOST_DOWN);
+    (void)tool_key(RT_HOST_RIGHT); /* code 12 octal, ALD */
+    (void)tool_key(RT_HOST_RETURN);
+    pump();
+    CHECK_STR(s_sent, "I12/ ");
+    CHECK(s_tool.internal_known[10]);
+    CHECK_INT(s_tool.internal[10], 021540);
+    (void)tool_text("5"); /* read only: no edit line */
+    CHECK_INT(s_tool.edit, 0);
+
+    tool_reset();
+    tool_page(OPCOM_TOOL_INT_WRITE);
+    CHECK(opcom_tool_draw(&s_tool, 24, 80, buf, sizeof buf) > 0u);
+    CHECK(strstr(buf, " 0 PANC") != NULL);
+    CHECK(strstr(buf, " 2 LMP") != NULL);
+    CHECK(strstr(buf, "12 UCILR") != NULL);
+    CHECK(strstr(buf, "15 ECCR") != NULL);
+    CHECK(strstr(buf, "spare") == NULL);
+    reply("I12/", "021540 ");      /* the value of ALD, the examine register of code 12 */
+    reply("20044\r", CRLF_HASH);
+    (void)tool_key(RT_HOST_DOWN);
+    (void)tool_key(RT_HOST_DOWN);
+    (void)tool_key(RT_HOST_DOWN); /* the 10th entry: UCILR, code 12 octal */
+    (void)tool_text("20044");
+    (void)tool_key(RT_HOST_RETURN);
+    pump();
+    CHECK_STR(s_sent, "I12/20044\r"); /* ND-06.015.02 7.2.3.3.2's example, without DEP */
+    CHECK(s_tool.int_write_known[9]);
+    CHECK_INT(s_tool.int_write[9], 020044);
+    CHECK(!s_tool.internal_known[10]); /* 021540 is ALD's, not taken as UCILR */
+    CHECK(opcom_tool_draw(&s_tool, 24, 80, buf, sizeof buf) > 0u);
+    CHECK(strstr(buf, "UCILR 020044") != NULL);
+    (void)tool_text(" "); /* nothing to read on this page */
+    CHECK_INT(s_op.queue_count, 0);
+    CHECK_INT(s_op.busy, 0);
 }
 
 /* A read shows a bar above the key bar until every value has come, then the bar goes. */
@@ -1255,6 +1328,7 @@ int main(int argc, char **argv)
         {"register_dump", test_register_dump},
         {"register_dump_two_levels", test_register_dump_two_levels},
         {"internal_dump", test_internal_dump},
+        {"internal_dump_sixteen", test_internal_dump_sixteen},
         {"internal_read_write", test_internal_read_write},
         {"break", test_break},
         {"done_callback", test_done_callback},
@@ -1264,6 +1338,7 @@ int main(int argc, char **argv)
         {"tool_reads_nothing_by_itself", test_tool_reads_nothing_by_itself},
         {"tool_no_answer", test_tool_no_answer},
         {"tool_read_bar", test_tool_read_bar},
+        {"tool_int_pages", test_tool_int_pages},
         {"tool_scratch_and_internal", test_tool_scratch_and_internal},
         {"tool_code_instructions", test_tool_code_instructions},
         {"row_keeps_its_box", test_row_keeps_its_box},
