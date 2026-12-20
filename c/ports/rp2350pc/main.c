@@ -1383,6 +1383,33 @@ static void feed_chunk(void *context, const uint8_t *data, size_t length)
 /* "put NAME", "hex ..." lines, "end": a file sent from the PC onto the card or stick (c/tools/
    rp2350pc_log.py --put); each hex line is answered "put: N bytes" so the PC sends the next. */
 static long s_put_bytes = -1; /* -1: no put going on */
+static uint32_t s_put_last_ms; /* when the last line of the put came */
+
+/* A put that gets no line for this long is closed by itself: a PC program that stopped halfway
+   left the file open, and while it was open the board refused every other file (get, rm,
+   Kermit, the log to the card; seen 20 December 2026). */
+#define PUT_IDLE_MS 10000u
+
+/* Close the put's file, with why; nothing when no put is going on. */
+static void put_close(const char *why)
+{
+    if (s_put_bytes < 0)
+    {
+        return;
+    }
+    LOG(LOG_CAT_MAIN, LOG_INFO, "put: %s, %ld bytes, close %d", why, s_put_bytes,
+        usb_storage_close());
+    s_put_bytes = -1;
+}
+
+/* From the main loop: give up a put that has gone quiet. */
+static void put_poll(uint32_t now_ms)
+{
+    if ((s_put_bytes >= 0) && ((now_ms - s_put_last_ms) > PUT_IDLE_MS))
+    {
+        put_close("given up, no data for 10 s");
+    }
+}
 
 static void put_hex(const char *hex)
 {
@@ -1401,6 +1428,7 @@ static void put_hex(const char *hex)
         return;
     }
     s_put_bytes += (long)n;
+    s_put_last_ms = to_ms_since_boot(get_absolute_time());
     LOG(LOG_CAT_MAIN, LOG_INFO, "put: %ld bytes", s_put_bytes);
 }
 
@@ -2460,7 +2488,9 @@ static void do_command(char *line, const HdmiTiming *timing)
     }
     else if (strncmp(line, "put ", 4u) == 0)
     {
+        put_close("closed for a new put"); /* an earlier one that never got its end */
         s_put_bytes = (usb_storage_create(&line[4]) == 0) ? 0 : -1;
+        s_put_last_ms = to_ms_since_boot(get_absolute_time());
         LOG(LOG_CAT_MAIN, LOG_INFO, "put: %ld bytes", s_put_bytes);
     }
     else if (strncmp(line, "hex ", 4u) == 0)
@@ -2469,9 +2499,7 @@ static void do_command(char *line, const HdmiTiming *timing)
     }
     else if (strcmp(line, "end") == 0)
     {
-        LOG(LOG_CAT_MAIN, LOG_INFO, "put: end, %ld bytes, close %d", s_put_bytes,
-            usb_storage_close());
-        s_put_bytes = -1;
+        put_close("end");
     }
     else if (strncmp(line, "cat ", 4u) == 0)
     {
@@ -3080,6 +3108,7 @@ int main(void)
         {
             usb = run_log_device(now_ms);
             run_command(timing);
+            put_poll(now_ms);
             get_poll();
             stream_poll(now_ms);
         }
