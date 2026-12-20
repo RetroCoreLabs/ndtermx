@@ -935,6 +935,18 @@ static void test_tool_read_bar(void)
     CHECK(strstr(buf, "of 128") == NULL);   /* a failed read takes the bar away */
 }
 
+/* The Scratch read's bar moves as the values come: it stayed at 0 % and then jumped. */
+static void test_tool_scratch_bar(void)
+{
+    tool_reset();
+    tool_page(OPCOM_TOOL_SCRATCH);
+    (void)tool_text(" ");
+    CHECK_INT(opcom_tool_read_shown(&s_tool), 0);
+    reply("0<17RDE\r", "\r\n000000 / 000001 000002 000003 000004 000005 000006 000007 000010\r\n");
+    pump();
+    CHECK_INT(opcom_tool_read_shown(&s_tool), 8); /* one level of the 128 values */
+}
+
 /* A machine that does not reply, because it runs a program: the top line says so, and stops
    saying so when an answer comes. */
 static void test_tool_no_answer(void)
@@ -1368,6 +1380,7 @@ int main(int argc, char **argv)
         {"tool_reads_nothing_by_itself", test_tool_reads_nothing_by_itself},
         {"tool_no_answer", test_tool_no_answer},
         {"tool_read_bar", test_tool_read_bar},
+        {"tool_scratch_bar", test_tool_scratch_bar},
         {"tool_live_values", test_tool_live_values},
         {"tool_int_pages", test_tool_int_pages},
         {"tool_scratch_and_internal", test_tool_scratch_and_internal},

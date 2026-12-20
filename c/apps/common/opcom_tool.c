@@ -477,7 +477,9 @@ static int read_now(const OpcomTool *tool)
     {
         const OpcomKind k = o->current.kind;
 
-        if ((k == OPCOM_DUMP_REGS) || (k == OPCOM_DUMP_INTERNAL) || (k == OPCOM_DUMP_MEMORY))
+        /* the scratch dump too: without it the Scratch bar stayed at 0 % and then jumped */
+        if ((k == OPCOM_DUMP_REGS) || (k == OPCOM_DUMP_SCRATCH) || (k == OPCOM_DUMP_INTERNAL) ||
+            (k == OPCOM_DUMP_MEMORY))
         {
             now += values_of(&o->current) - ((o->dump_left > 0) ? o->dump_left : 0);
         }
