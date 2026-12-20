@@ -312,7 +312,10 @@ static void test_tcp(void)
     got[0] = '\0';
     post(client, "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":"
                  "\"terminal_waitfor\",\"arguments\":{\"pattern\":\"ENTER\",\"timeout\":60000}}}");
-    for (int i = 0; i < 20; i++)
+    /* Tick until the request has come over the loopback and the wait is held. A fixed 20 ticks
+       were too few on the slow NetBSD VM of CI (run 50682386799): the bytes had not arrived yet.
+       The limit is the one read_until uses. */
+    for (int i = 0; (i < 2000) && !app.mcp->clients[0].wait.active; i++)
     {
         now++;
         app_tick(&app, now);
