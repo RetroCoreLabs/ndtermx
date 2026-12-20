@@ -943,7 +943,17 @@ void app_tick(App *app, uint64_t now_ms)
         }
         if (app->opcom_tool.open)
         {
+            static int s_shown = -1;
+            const int shown = opcom_tool_read_shown(&app->opcom_tool);
             char clock[OPCOM_TOOL_CLOCK_MAX];
+
+            if (shown != s_shown)
+            {
+                /* a value of the read came: the bar under the box moves (it was drawn only
+                   when a whole command ended, so 0 % then 100 %) */
+                s_shown = shown;
+                app->menu_changed = true;
+            }
 
             app_host_clock(app, clock, sizeof clock);
             opcom_tool_act(app, opcom_tool_tick(&app->opcom_tool, now_ms, clock));

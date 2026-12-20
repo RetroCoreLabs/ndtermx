@@ -247,6 +247,13 @@ OpcomToolAction opcom_tool_tick(OpcomTool *tool, uint64_t now_ms, const char *cl
  * @return Number of bytes, the 0 not counted; 0 when closed, the box did not fit or for a NULL
  *         pointer.
  */
+/**
+ * @brief How many values of the running page read have come, for knowing when to draw again.
+ * @param tool The tool.
+ * @return The count, or -1 when no read runs.
+ */
+int opcom_tool_read_shown(const OpcomTool *tool);
+
 size_t opcom_tool_draw(const OpcomTool *tool, int rows, int cols, char *buf, size_t cap);
 
 /**

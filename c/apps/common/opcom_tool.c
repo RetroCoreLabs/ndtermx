@@ -3300,6 +3300,36 @@ static void body_row(const OpcomTool *tool, int i, const char *page_text, char *
     add(line, LINE_MAX, page_text);
 }
 
+/* The bar of a read on one screen row, as wide as the box: the done part black on white, the
+   rest dots on blue, then how many of how many. */
+static void read_bar(Writer *w, int row, int col, int width, int done, int total)
+{
+    char tail[40];
+    const int count = snprintf(tail, sizeof tail, " %3d %%  %d of %d ",
+                               (total > 0) ? ((done * 100) / total) : 0, done, total);
+    const int cells = width - ((count > 0) ? count : 0) - 2;
+    const int full = ((total > 0) && (cells > 0)) ? ((done * cells) / total) : 0;
+
+    writer_cursor(w, row, col);
+    writer_text(w, ESC_TEXT "[0;1;37;44m[");
+    writer_text(w, ESC_TEXT "[0;30;47m");
+    for (int i = 0; i < cells; i++)
+    {
+        if (i == full)
+        {
+            writer_text(w, ESC_TEXT "[0;1;37;44m");
+        }
+        writer_text(w, (i < full) ? " " : ".");
+    }
+    writer_text(w, ESC_TEXT "[0;1;37;44m]");
+    writer_text(w, tail);
+}
+
+int opcom_tool_read_shown(const OpcomTool *tool)
+{
+    return ((tool == NULL) || (tool->read_total <= 0)) ? -1 : read_now(tool);
+}
+
 size_t opcom_tool_draw(const OpcomTool *tool, int rows, int cols, char *buf, size_t cap)
 {
     if ((tool == NULL) || (buf == NULL) || (cap == 0u) || !tool->open || (rows < 12) || (cols < 40))
@@ -3346,10 +3376,9 @@ size_t opcom_tool_draw(const OpcomTool *tool, int rows, int cols, char *buf, siz
     {
         edit_line(tool, lines[body - 1]);
     }
-    else if (tool->read_total > 0)
+    else
     {
-        /* the row right above the key bar, while a read of the page runs */
-        progress_bar(read_now(tool), tool->read_total, lines[body - 1]);
+        /* the read's bar is drawn under the box, not in it (below) */
     }
     writer_text(&w, ESC_TEXT "[?25l");
     menu_box_edge(&w, top, col, width, "OPCOM");
@@ -3366,6 +3395,12 @@ size_t opcom_tool_draw(const OpcomTool *tool, int rows, int cols, char *buf, siz
     menu_box_row(&w, top + 2 + body, col, width, key_line, true);
     menu_box_row(&w, top + 3 + body, col, width, name_line, true);
     menu_box_edge(&w, top + 4 + body, col, width, NULL);
+    if ((tool->read_total > 0) && ((top + 5 + body) < rows))
+    {
+        /* while a page is read: a bar on the row under the box, between the OPCOM window and
+           the program's status bar (Ronny, 20 December 2026) */
+        read_bar(&w, top + 5 + body, col, width, read_now(tool), tool->read_total);
+    }
     writer_text(&w, ESC_TEXT "[0m");
     buf[w.used] = '\0';
     return w.full ? 0u : w.used;
