@@ -797,6 +797,14 @@ static void on_raw(void *ctx, const uint8_t *data, size_t length, bool received)
 {
     OpcomTool *const tool = ctx;
 
+    if (received)
+    {
+        tool->line_received += (uint32_t)length;
+    }
+    else
+    {
+        tool->line_sent += (uint32_t)length;
+    }
     for (size_t i = 0u; i < length; i++)
     {
         const int at = (tool->raw_first + tool->raw_count) % OPCOM_TOOL_RAW_MAX;
@@ -823,6 +831,14 @@ static void on_raw(void *ctx, const uint8_t *data, size_t length, bool received)
 
 /* ---- loading and saving ------------------------------------------------------------- */
 
+/* The Files page's line counts and last answer start again with a transfer. */
+static void line_reset(OpcomTool *tool)
+{
+    tool->line_sent = 0u;
+    tool->line_received = 0u;
+    tool->loader_last[0] = '\0';
+}
+
 static void job_start(OpcomTool *tool, int job, int total)
 {
     tool->job = job;
@@ -831,6 +847,7 @@ static void job_start(OpcomTool *tool, int job, int total)
     tool->job_done = 0;
     tool->job_total = total;
     tool->job_start_ms = tool->now_ms;
+    line_reset(tool);
 }
 
 /* The engine has nothing left of the transfer. */
@@ -1008,6 +1025,10 @@ static Answer loader_answer(OpcomTool *tool, uint16_t *w, int *count, uint32_t w
     }
     if (got > 0)
     {
+        /* the letter and the first word: the block number of a WRITE, lastok of a NAK, the
+           address of a READ or GO, the version of a PING (PROTOCOL.md 5) */
+        (void)snprintf(tool->loader_last, sizeof tool->loader_last, "%s %c %06o",
+                       nak ? "NAK" : "ACK", tool->lreq, (unsigned)w[0]);
         tool->lreq = 0;
         tool->fast_ms = tool->now_ms;
         return nak ? ANSWER_NAK : ANSWER_ACK;
@@ -1533,6 +1554,7 @@ static void stop_loader(OpcomTool *tool, bool then_leave)
     }
     tool->job = JOB_STOP;
     tool->job_cancel = false;
+    line_reset(tool);
     tool->leave_after_stop = then_leave;
     fast_phase(tool, SP_WRITE);
     if (loader_send(tool, 'W', payload, 4) != 0)
@@ -3747,7 +3769,15 @@ static int files_page(const OpcomTool *tool, char lines[][LINE_MAX])
     (void)snprintf(lines[10], LINE_MAX, "%sAs file      : %s" OFF,
                    mark(tool, tool->file_sel == FILE_SAVE_AS), tool->save_as);
     (void)snprintf(lines[11], LINE_MAX, "%s[ download ]" OFF, mark(tool, tool->file_sel == FILE_SAVE));
-    if (tool->machine == OPCOM_TOOL_SPEED_LOADER)
+    if ((tool->job == JOB_FAST) || (tool->job == JOB_STOP) || (tool->job == JOB_LOADER_SAVE))
+    {
+        /* the line both ways and the loader's last answer: a stuck transfer shows where it
+           stopped (Ronny, 21 December 2026) */
+        (void)snprintf(lines[12], LINE_MAX, " Line: sent %lu  received %lu   last %s",
+                       (unsigned long)tool->line_sent, (unsigned long)tool->line_received,
+                       (tool->loader_last[0] != '\0') ? tool->loader_last : "-");
+    }
+    else if (tool->machine == OPCOM_TOOL_SPEED_LOADER)
     {
         (void)snprintf(lines[12], LINE_MAX, " Speed loader at %06o..%06o",
                        (unsigned)tool->loader_base, (unsigned)(uint16_t)(tool->loader_top - 1u));

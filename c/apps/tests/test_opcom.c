@@ -1644,6 +1644,10 @@ static void test_tool_loader_download(void)
     opcom_feed(&s_op, bytes, loader_read_answer(0u, 128, 01000u, bytes));
     (void)opcom_tool_tick(&s_tool, s_now, "12:43:00");
     CHECK_INT(s_tool.job_done, 128);
+    /* the Files page shows the line both ways and the loader's last answer: two READ frames of
+       11 bytes out, one answer of 11 + 3 * 128 bytes in */
+    CHECK(opcom_tool_draw(&s_tool, 25, 80, s_draw, sizeof s_draw) > 0u);
+    CHECK(strstr(s_draw, "Line: sent 22  received 395   last ACK R 000000") != NULL);
     CHECK(sent_frame('R', k_second, 2));
     opcom_feed(&s_op, bytes, loader_read_answer(128u, 72, 01200u, bytes));
     CHECK_INT(opcom_tool_tick(&s_tool, s_now, "12:43:01"), OPCOM_TOOL_SAVE);

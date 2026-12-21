@@ -228,6 +228,11 @@ typedef struct
     int lop_tries;        /**< failed tries in a row */
     uint16_t loader_seq;  /**< the number of the last single WRITE */
     bool stop_wanted;     /**< F12 or S while a request runs: stop the loader when it ends */
+    /* For the Files page while a fast load or a download through the loader runs: where a stuck
+       transfer stopped (Ronny, 21 December 2026) */
+    uint32_t line_sent;     /**< bytes sent on the line since the transfer began */
+    uint32_t line_received; /**< bytes received on the line since the transfer began */
+    char loader_last[16];   /**< the last answer of the loader: "ACK W 000003"; "" none */
     /* Saving (OPCOM_TOOL_SAVE) */
     char save_name[OPCOM_TOOL_NAME_MAX];
     size_t save_length;
