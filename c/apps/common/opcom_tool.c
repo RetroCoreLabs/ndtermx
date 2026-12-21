@@ -3607,7 +3607,20 @@ size_t opcom_tool_draw(const OpcomTool *tool, int rows, int cols, char *buf, siz
         /* the read's bar is drawn under the box, not in it (below) */
     }
     writer_text(&w, ESC_TEXT "[?25l");
-    menu_box_edge(&w, top, col, width, "OPCOM");
+    char title[64];
+
+    /* the box's title says who answers on the line: OPCOM, or the speed loader that took over
+       from it (Ronny, 21 December 2026) */
+    if (tool->machine == OPCOM_TOOL_SPEED_LOADER)
+    {
+        (void)snprintf(title, sizeof title, "SPEED LOADER RUNNING - version %u at %06o",
+                       (unsigned)tool->loader_version, (unsigned)tool->loader_base);
+    }
+    else
+    {
+        (void)snprintf(title, sizeof title, "OPCOM");
+    }
+    menu_box_edge(&w, top, col, width, title);
     top_line(tool, width, line);
     menu_box_row(&w, top + 1, col, width, line, true);
     for (int i = 0; i < body; i++)
