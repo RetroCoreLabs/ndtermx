@@ -288,11 +288,19 @@ OpcomToolAction opcom_tool_tick(OpcomTool *tool, uint64_t now_ms, const char *cl
  *         pointer.
  */
 /**
- * @brief How many values of the running page read have come, for knowing when to draw again.
+ * @brief How many values of the running page read have come.
  * @param tool The tool.
  * @return The count, or -1 when no read runs.
  */
 int opcom_tool_read_shown(const OpcomTool *tool);
+
+/**
+ * @brief A number that changes whenever a running read, upload, download or speed loader
+ *        request moves on, for knowing when to draw again.
+ * @param tool The tool.
+ * @return The number; -1 for a NULL pointer.
+ */
+int opcom_tool_progress(const OpcomTool *tool);
 
 size_t opcom_tool_draw(const OpcomTool *tool, int rows, int cols, char *buf, size_t cap);
 

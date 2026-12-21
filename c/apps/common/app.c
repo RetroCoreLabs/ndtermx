@@ -957,13 +957,14 @@ void app_tick(App *app, uint64_t now_ms)
         if (app->opcom_tool.open)
         {
             static int s_shown = -1;
-            const int shown = opcom_tool_read_shown(&app->opcom_tool);
+            const int shown = opcom_tool_progress(&app->opcom_tool);
             char clock[OPCOM_TOOL_CLOCK_MAX];
 
             if (shown != s_shown)
             {
-                /* a value of the read came: the bar under the box moves (it was drawn only
-                   when a whole command ended, so 0 % then 100 %) */
+                /* a read, upload, download or speed loader request moved on: draw its bar and
+                   counts now (drawn only when a whole command ended, a bar went from 0 % to
+                   100 %; an upload's did not move at all) */
                 s_shown = shown;
                 app->menu_changed = true;
             }
