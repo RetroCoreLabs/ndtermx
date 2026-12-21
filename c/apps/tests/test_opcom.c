@@ -1268,7 +1268,6 @@ static void test_tool_files(void)
     reply("5\r", CRLF_HASH "000000 ");
     reply("11/", "000000 ");
     reply("6\r", CRLF_HASH "000000 ");
-    (void)tool_key(RT_HOST_DOWN);
     (void)tool_key(RT_HOST_DOWN); /* [ upload ] */
     (void)tool_key(RT_HOST_RETURN);
     CHECK_INT(s_tool.job, 1);
@@ -1347,10 +1346,7 @@ static void test_tool_fast(void)
     memcpy(opcom_tool_buffer(NULL), k_file, sizeof k_file);
     opcom_tool_file(&s_tool, "TEST.BPN", (long)sizeof k_file);
     tool_page(OPCOM_TOOL_FILES);
-    (void)tool_key(RT_HOST_DOWN); /* How */
-    (void)tool_key(RT_HOST_RIGHT);
-    CHECK(s_tool.fast);
-    (void)tool_key(RT_HOST_DOWN); /* [ upload ] */
+    (void)tool_key(RT_HOST_DOWN); /* [ upload ]: the loader runs, so it goes fast by itself */
     (void)tool_key(RT_HOST_RETURN);
     CHECK(sent_frame('P', NULL, 0));
     loader_says('P', k_ping, 3);
@@ -1363,7 +1359,7 @@ static void test_tool_fast(void)
     CHECK(sent_frame('R', k_read, 2));
     /* the read back step is drawn inside the 18 body rows (it was written one past them) */
     CHECK(opcom_tool_draw(&s_tool, 25, 80, s_draw, sizeof s_draw) > 0u);
-    CHECK(strstr(s_draw, "Checking what was sent") != NULL);
+    CHECK(strstr(s_draw, "Upload  step 3 of 3  check") != NULL);
     back[4] = ndboot_crc16(back, 4);
     loader_says('R', back, 5);
     (void)opcom_tool_tick(&s_tool, s_now, "12:41:10");
@@ -1377,7 +1373,27 @@ static void test_tool_fast(void)
     CHECK_INT(opcom_tool_tick(&s_tool, s_now, "12:41:11"), OPCOM_TOOL_LEAVE_CLEAR);
 }
 
-/* A fast load of the small test file from the Files page; the machine state as the test set. */
+static void sent_clear(void)
+{
+    s_sent_len = 0u;
+    s_sent[0] = '\0';
+}
+
+/* Up to the first field of the Files page, then Down to field n (0 [ choose file ],
+   1 [ upload ], 2 from, 3 to, 4 name, 5 [ download ], 6 the speed loader line). */
+static void files_field(int n)
+{
+    for (int i = 0; i < 8; i++)
+    {
+        (void)tool_key(RT_HOST_UP);
+    }
+    for (int i = 0; i < n; i++)
+    {
+        (void)tool_key(RT_HOST_DOWN);
+    }
+}
+
+/* An upload of the small test file from the Files page; the machine state as the test set. */
 static void fast_load_return(void)
 {
     static const uint8_t k_file[] = {'1',  '0',  '/',  '!',  0x00, 0x08, 0x00, 0x02,
@@ -1386,29 +1402,30 @@ static void fast_load_return(void)
     memcpy(opcom_tool_buffer(NULL), k_file, sizeof k_file);
     opcom_tool_file(&s_tool, "TEST.BPN", (long)sizeof k_file);
     tool_page(OPCOM_TOOL_FILES);
-    (void)tool_key(RT_HOST_DOWN); /* How */
-    (void)tool_key(RT_HOST_RIGHT);
-    (void)tool_key(RT_HOST_DOWN); /* [ upload ] */
+    files_field(1); /* [ upload ] */
     (void)tool_key(RT_HOST_RETURN);
 }
 
-/* The tool thinks the CPU is stopped but the loader runs: a PING goes first and is answered,
-   so nothing is dumped through OPCOM and step 1 is skipped (ND-120, 20 December 2026). */
+/* S on the Files page while the tool thinks the CPU is stopped but the loader runs: a PING goes
+   first and is answered, so nothing is dumped through OPCOM and step 1 is skipped (ND-120,
+   20 December 2026); nothing is sent after it. */
 static void test_tool_fast_probe(void)
 {
     static const uint16_t k_ping[] = {1u, 0xF000u, 0xF233u};
-    static const uint16_t k_block[] = {1u, 010u, 2u, 5u, 6u};
 
     tool_reset();
-    fast_load_return();
+    tool_page(OPCOM_TOOL_FILES);
+    (void)tool_text("s");
     CHECK(sent_frame('P', NULL, 0));
+    sent_clear();
     loader_says('P', k_ping, 3);
     (void)opcom_tool_tick(&s_tool, s_now, "12:41:10");
     (void)opcom_tool_tick(&s_tool, s_now, "12:41:10");
     CHECK_INT(s_tool.machine, OPCOM_TOOL_SPEED_LOADER);
     CHECK(s_tool.f1_skipped);
-    CHECK(strstr(s_sent, "170000<") == NULL); /* no dump through OPCOM */
-    CHECK(sent_frame('W', k_block, 5));
+    CHECK_INT(s_tool.job, 0);
+    CHECK_INT((int)s_sent_len, 0); /* no dump through OPCOM, no block */
+    CHECK_STR(s_tool.last_job, "speed loader running at 170000");
 }
 
 /* No loader answers the PING: the fingerprint is dumped through OPCOM; it is the loader, so it
@@ -1431,7 +1448,8 @@ static void test_tool_fast_ping_silent(void)
                    (unsigned)loader.words[6], (unsigned)loader.words[7],
                    (unsigned)loader.words[8], (unsigned)loader.words[9]);
     tool_reset();
-    fast_load_return();
+    tool_page(OPCOM_TOOL_FILES);
+    (void)tool_text("s"); /* start the speed loader */
     CHECK(sent_frame('P', NULL, 0));
     s_un_len = 0u; /* OPCOM answers no PING */
     s_typed_len = 0u;
@@ -1540,12 +1558,6 @@ static size_t loader_read_answer(uint16_t address, int count, uint16_t value, ui
     return 2u + (3u * ((size_t)count + 3u));
 }
 
-static void sent_clear(void)
-{
-    s_sent_len = 0u;
-    s_sent[0] = '\0';
-}
-
 /* While the speed loader runs the Memory page reads with READ (128 words, one frame) and the
    words come on the page as they come, with the bar; Return reads one word with READ 1; a value
    and Return writes it with WRITE and reads it back. */
@@ -1636,7 +1648,7 @@ static void test_tool_loader_download(void)
     s_tool.save_from = 0u;
     s_tool.save_to = 199u;
     (void)snprintf(s_tool.save_as, sizeof s_tool.save_as, "D.BPN");
-    s_tool.file_sel = 6; /* [ download ] */
+    files_field(5); /* [ download ]: the loader runs, so it reads with READ by itself */
     sent_clear();
     (void)tool_key(RT_HOST_RETURN);
     (void)opcom_tool_tick(&s_tool, s_now, "12:43:00");
@@ -1687,6 +1699,181 @@ static void test_tool_loader_go(void)
     loader_says('G', k_go, 1);
     CHECK_INT(opcom_tool_tick(&s_tool, s_now, "12:44:01"), OPCOM_TOOL_LEAVE);
     CHECK(!s_tool.mem_known[0]);
+}
+
+/* A BPUN of `words` words, word i being i, loaded and started at load, put in the tool as
+   the file to upload. */
+static void big_file(int words, uint16_t load)
+{
+    size_t cap = 0u;
+    uint8_t *const b = opcom_tool_buffer(&cap);
+    size_t at = opcom_file_bpun_head(b, cap, load, (uint16_t)words, load);
+    uint16_t sum = 0u;
+
+    for (int i = 0; i < words; i++)
+    {
+        at = opcom_file_put_word(b, cap, at, (uint16_t)i);
+        sum = (uint16_t)(sum + (unsigned)i);
+    }
+    at = opcom_file_bpun_tail(b, cap, at, sum);
+    opcom_tool_file(&s_tool, "BIG.BPN", (long)at);
+    CHECK(s_tool.file_ok);
+    CHECK_INT(s_tool.file.count, words);
+}
+
+/* The speed loader line of the Files page: off with [ start ]; Return starts it (PING) and it
+   then shows its version and address with [ stop ]; Return stops it (WAIT written and jumped
+   to) and the tool stays open. There is no How field, and Left and Right do not leave the
+   page (Ronny, 21 December 2026). */
+static void test_tool_loader_button(void)
+{
+    static const uint16_t k_ping[] = {1u, 0xF000u, 0xF233u};
+    static const uint16_t k_wait[] = {1u, 0171100u, 1u, 0151000u};
+    static const uint16_t k_go[] = {0171100u};
+    const uint16_t one[1] = {1u};
+
+    tool_reset();
+    tool_page(OPCOM_TOOL_FILES);
+    (void)tool_key(RT_HOST_LEFT);
+    (void)tool_key(RT_HOST_RIGHT);
+    CHECK(s_tool.in_page);
+    files_field(6);
+    CHECK(opcom_tool_draw(&s_tool, 25, 80, s_draw, sizeof s_draw) > 0u);
+    CHECK(strstr(s_draw, "Speed loader: off") != NULL);
+    CHECK(strstr(s_draw, "[ start ]") != NULL);
+    CHECK(strstr(s_draw, "How") == NULL);
+    CHECK(strstr(s_draw, "UPLOAD") != NULL);
+    CHECK(strstr(s_draw, "DOWNLOAD") != NULL);
+    (void)tool_key(RT_HOST_RETURN);
+    CHECK(sent_frame('P', NULL, 0));
+    CHECK(opcom_tool_draw(&s_tool, 25, 80, s_draw, sizeof s_draw) > 0u);
+    CHECK(strstr(s_draw, "Speed loader  start the speed loader") != NULL);
+    loader_says('P', k_ping, 3);
+    (void)opcom_tool_tick(&s_tool, s_now, "12:45:00");
+    CHECK_INT(s_tool.machine, OPCOM_TOOL_SPEED_LOADER);
+    CHECK_INT(s_tool.job, 0);
+    CHECK(opcom_tool_draw(&s_tool, 25, 80, s_draw, sizeof s_draw) > 0u);
+    CHECK(strstr(s_draw, "Speed loader: version 1 at 170000") != NULL);
+    CHECK(strstr(s_draw, "[ stop ]") != NULL);
+    CHECK(strstr(s_draw, "SPEED LOADER RUNNING") != NULL);
+    CHECK(strstr(s_draw, "Speed loader at") == NULL); /* not twice */
+    sent_clear();
+    (void)tool_key(RT_HOST_RETURN);
+    CHECK(sent_frame('W', k_wait, 4));
+    loader_says('W', one, 1);
+    (void)opcom_tool_tick(&s_tool, s_now, "12:45:01");
+    CHECK(sent_frame('G', k_go, 1));
+    loader_says('G', k_go, 1);
+    CHECK_INT(opcom_tool_tick(&s_tool, s_now, "12:45:01"), OPCOM_TOOL_STAY);
+    CHECK(s_tool.open);
+    CHECK_INT(s_tool.machine, OPCOM_TOOL_STOPPED);
+    CHECK_STR(s_tool.last_job, "speed loader stopped");
+    CHECK(opcom_tool_draw(&s_tool, 25, 80, s_draw, sizeof s_draw) > 0u);
+    CHECK(strstr(s_draw, "Speed loader: off") != NULL);
+}
+
+/* An upload of more than 512 words with the loader off: the page shows how long it would take
+   slow, [ upload ] asks "Slow: about 0:18. Start the speed loader first?" (600 words at the
+   30 ms estimate); Yes starts the loader and the upload then goes fast by itself. */
+static void test_tool_slow_ask_yes(void)
+{
+    static const uint16_t k_ping[] = {1u, 0xF000u, 0xF233u};
+    static uint16_t block[NDBOOT_BLOCK + 3];
+
+    tool_reset();
+    big_file(600, 01000u);
+    tool_page(OPCOM_TOOL_FILES);
+    files_field(1);
+    CHECK(opcom_tool_draw(&s_tool, 25, 80, s_draw, sizeof s_draw) > 0u);
+    CHECK(strstr(s_draw, "slow: about 0:18, speed loader is faster") != NULL);
+    (void)tool_key(RT_HOST_RETURN);
+    CHECK(s_tool.ask != 0);
+    CHECK_INT(s_tool.job, 0);
+    CHECK(opcom_tool_draw(&s_tool, 25, 80, s_draw, sizeof s_draw) > 0u);
+    CHECK(strstr(s_draw, "Slow: about 0:18. Start the speed loader first?") != NULL);
+    CHECK(s_tool.ask_yes);
+    (void)tool_key(RT_HOST_RETURN); /* Yes */
+    CHECK_INT(s_tool.ask, 0);
+    CHECK(sent_frame('P', NULL, 0));
+    loader_says('P', k_ping, 3);
+    (void)opcom_tool_tick(&s_tool, s_now, "12:46:00");
+    (void)opcom_tool_tick(&s_tool, s_now, "12:46:00");
+    CHECK_INT(s_tool.machine, OPCOM_TOOL_SPEED_LOADER);
+    block[0] = 1u;
+    block[1] = 01000u;
+    block[2] = NDBOOT_BLOCK;
+    for (int i = 0; i < NDBOOT_BLOCK; i++)
+    {
+        block[3 + i] = (uint16_t)i;
+    }
+    CHECK(sent_frame('W', block, NDBOOT_BLOCK + 3));
+    CHECK(strstr(s_sent, "1000/") == NULL); /* nothing deposited through OPCOM */
+    CHECK(opcom_tool_draw(&s_tool, 25, 80, s_draw, sizeof s_draw) > 0u);
+    CHECK(strstr(s_draw, "Upload  step 2 of 3  send") != NULL);
+}
+
+/* Cancel in the same box goes on slow, through OPCOM; a download of more than 512 words asks
+   too, and Cancel there reads with dumps through OPCOM, Yes starts the loader and then reads
+   with READ. */
+static void test_tool_slow_ask_cancel(void)
+{
+    static const uint16_t k_ping[] = {1u, 0xF000u, 0xF233u};
+    static const uint16_t k_first[] = {0u, 128u};
+
+    tool_reset();
+    big_file(600, 01000u);
+    tool_page(OPCOM_TOOL_FILES);
+    files_field(1);
+    (void)tool_key(RT_HOST_RETURN);
+    CHECK(s_tool.ask != 0);
+    (void)tool_key(RT_HOST_RIGHT); /* Cancel */
+    (void)tool_key(RT_HOST_RETURN);
+    CHECK_INT(s_tool.ask, 0);
+    CHECK_INT(s_tool.job, 1); /* JOB_SLOW */
+    (void)opcom_tool_tick(&s_tool, s_now, "12:47:00");
+    pump(); /* the fake echoes what is typed */
+    CHECK(strstr(s_sent, "1000/") != NULL);
+    CHECK(!sent_frame('P', NULL, 0));
+    (void)tool_key(RT_HOST_DELETE); /* the words queued fail one by one: no answers */
+    for (int i = 0; (i < 10) && (s_tool.job != 0); i++)
+    {
+        s_now += OPCOM_TIMEOUT_MS + 1u;
+        opcom_tick(&s_op, s_now);
+        (void)opcom_tool_tick(&s_tool, s_now, "12:47:01");
+    }
+    CHECK_INT(s_tool.job, 0);
+    CHECK(s_tool.last_job[0] != '\0');
+
+    /* a download of 1000 words: Cancel reads through OPCOM */
+    tool_reset();
+    tool_page(OPCOM_TOOL_FILES);
+    s_tool.save_from = 0u;
+    s_tool.save_to = 999u;
+    (void)snprintf(s_tool.save_as, sizeof s_tool.save_as, "D.BPN");
+    files_field(5);
+    CHECK(opcom_tool_draw(&s_tool, 25, 80, s_draw, sizeof s_draw) > 0u);
+    CHECK(strstr(s_draw, "slow: about 0:09, speed loader is faster") != NULL);
+    (void)tool_key(RT_HOST_RETURN);
+    CHECK(s_tool.ask != 0);
+    (void)tool_key(RT_HOST_LEFT); /* Cancel */
+    (void)tool_key(RT_HOST_RETURN);
+    CHECK_INT(s_tool.job, 2); /* JOB_SAVE */
+
+    /* the same with Yes: the loader is started, then the download reads with READ */
+    tool_reset();
+    tool_page(OPCOM_TOOL_FILES);
+    s_tool.save_from = 0u;
+    s_tool.save_to = 999u;
+    (void)snprintf(s_tool.save_as, sizeof s_tool.save_as, "D.BPN");
+    files_field(5);
+    (void)tool_key(RT_HOST_RETURN);
+    (void)tool_key(RT_HOST_RETURN); /* Yes */
+    CHECK(sent_frame('P', NULL, 0));
+    loader_says('P', k_ping, 3);
+    (void)opcom_tool_tick(&s_tool, s_now, "12:48:00");
+    (void)opcom_tool_tick(&s_tool, s_now, "12:48:00");
+    CHECK_INT(s_tool.job, 5); /* JOB_LOADER_SAVE */
+    CHECK(sent_frame('R', k_first, 2));
 }
 
 /* A command with no answer after a start: the top line says the CPU state is unknown. */
@@ -1812,6 +1999,9 @@ int main(int argc, char **argv)
         {"ndboot_reply", test_ndboot_reply},
         {"ndboot_image", test_ndboot_image},
         {"tool_fast", test_tool_fast},
+        {"tool_loader_button", test_tool_loader_button},
+        {"tool_slow_ask_yes", test_tool_slow_ask_yes},
+        {"tool_slow_ask_cancel", test_tool_slow_ask_cancel},
         {"tool_fast_probe", test_tool_fast_probe},
         {"tool_fast_ping_silent", test_tool_fast_ping_silent},
         {"tool_fast_del", test_tool_fast_del},

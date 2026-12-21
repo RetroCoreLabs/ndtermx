@@ -173,8 +173,16 @@ typedef struct
     char file_name[OPCOM_TOOL_NAME_MAX]; /**< the file picked; "" none */
     bool file_ok;                        /**< it parsed; file holds it */
     OpcomFile file;
-    int file_sel; /**< 0 file, 1 how, 2 load, 3 save from, 4 save to, 5 save as, 6 save */
-    bool fast;    /**< How: fast, through the speed loader; else slow, word by word */
+    int file_sel; /**< the field the keys go to (opcom_tool.c FILE_PICK ... FILE_LOADER) */
+    /* No slow/fast choice: while the speed loader runs every upload and download goes through
+       it, else through OPCOM (Ronny, 21 December 2026). */
+    int after_start;       /**< what follows a start of the speed loader (opcom_tool.c THEN_) */
+    uint32_t slow_up_us;   /**< microseconds a word of the last slow upload took; 0 none yet */
+    uint32_t slow_down_us; /**< the same for the last slow download */
+    char last_job[OPCOM_TOOL_DETAIL_MAX]; /**< how the last upload, download, start or stop of
+                                               the speed loader ended; "" none */
+    int job_seen; /**< the job at the end of the last tick: a job that ended since is noted in
+                       last_job */
     uint16_t save_from;
     uint16_t save_to;
     char save_as[OPCOM_TOOL_NAME_MAX];

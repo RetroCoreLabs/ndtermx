@@ -121,18 +121,42 @@ enum
     LOP_GO     /* GO: Run from on the Debug page */
 };
 
-/* The Files page fields (OpcomTool.file_sel). */
+/* The Files page fields (OpcomTool.file_sel), top to bottom: the UPLOAD block, the DOWNLOAD
+   block, the speed loader line (layout A of the Files page review, 21 December 2026). */
 enum
 {
-    FILE_PICK,
-    FILE_HOW,
-    FILE_LOAD,
-    FILE_SAVE_FROM,
-    FILE_SAVE_TO,
-    FILE_SAVE_AS,
-    FILE_SAVE,
+    FILE_PICK,      /* [ choose file ] */
+    FILE_LOAD,      /* [ upload ] */
+    FILE_SAVE_FROM, /* download from */
+    FILE_SAVE_TO,   /* download to */
+    FILE_SAVE_AS,   /* the name of the file the download is written as */
+    FILE_SAVE,      /* [ download ] */
+    FILE_LOADER,    /* the speed loader line: [ start ] or [ stop ] */
     FILE_FIELDS
 };
+
+/* What follows when the speed loader has been started and answers its PING
+   (OpcomTool.after_start): no slow/fast choice, the state decides (Ronny, 21 December 2026). */
+enum
+{
+    THEN_NOTHING,  /* [ start ] or S: only start it */
+    THEN_UPLOAD,   /* an upload, sent through the loader */
+    THEN_DOWNLOAD  /* a download, read through the loader */
+};
+
+/* Slow, through OPCOM, an upload or download of more than this many words gets the time it would
+   take on the page and a question before it starts (Ronny, 21 December 2026). */
+#define SLOW_WARN_WORDS 512
+/* The time a word takes slow, in microseconds, until a slow job of the same kind has run and
+   measured its own (OpcomTool.slow_up_us, slow_down_us). ESTIMATES, not measured on a machine:
+   at 9600 baud 7E1 a character is 1.04 ms (10 bits, PROTOCOL.md 8.1). An upload word is a
+   deposit, "170000/" typed and echoed, "000000 " back, "177777" CR typed and echoed, CR LF "#"
+   back: about 29 characters one after the other (the exchange of test_tool_files in
+   c/apps/tests/test_opcom.c), so 30 ms. A download word is "177777 " of a dump, 7 characters,
+   and a line head "170000 / " every 8 words: about 8.5 characters, so 9 ms. A faster line
+   makes these too long. */
+#define SLOW_UP_US   30000u
+#define SLOW_DOWN_US 9000u
 
 /* What the question box asks (OpcomTool.ask). */
 enum
@@ -141,6 +165,9 @@ enum
     ASK_BOOT,      /* "Boot from ...? Yes / Cancel" (spec, Boot page) */
     ASK_MACL_BOOT, /* the same, with master clear first */
     ASK_START,     /* "Start at <entry>? Yes / Cancel" after a fast load (spec) */
+    ASK_SLOW,      /* "Slow: about M:SS. Start the speed loader first?" before a long slow
+                      upload or download (Ronny, 21 December 2026); OpcomTool.after_start says
+                      which */
     ASK_WARN       /* the speed loader runs: the one sentence of the tool (spec), OK */
 };
 
@@ -842,6 +869,7 @@ static void line_reset(OpcomTool *tool)
 static void job_start(OpcomTool *tool, int job, int total)
 {
     tool->job = job;
+    tool->job_seen = job; /* a job that ends in the next tick is noted (opcom_tool_tick) */
     tool->job_cancel = false;
     tool->job_next = 0;
     tool->job_done = 0;
@@ -875,6 +903,22 @@ static void loader_save_tick(OpcomTool *tool);
    already on the top line stays. */
 static void job_end(OpcomTool *tool)
 {
+    if (((tool->job == JOB_SLOW) || (tool->job == JOB_SAVE)) && (tool->job_done > 0))
+    {
+        /* the job's own rate replaces the estimate for the next warning (SLOW_UP_US) */
+        const uint64_t spent_ms = tool->now_ms - tool->job_start_ms;
+        const uint64_t us = (spent_ms * 1000u) / (uint64_t)tool->job_done;
+        const uint32_t rate = (us > 0xFFFFFFFFu) ? 0xFFFFFFFFu : (uint32_t)us;
+
+        if (tool->job == JOB_SLOW)
+        {
+            tool->slow_up_us = rate;
+        }
+        else
+        {
+            tool->slow_down_us = rate;
+        }
+    }
     if (!tool->job_cancel && (tool->job_done >= tool->job_total))
     {
         if ((tool->job == JOB_SAVE) || (tool->job == JOB_LOADER_SAVE))
@@ -966,7 +1010,8 @@ static bool loader_words(void)
 
 static void fast_fail(OpcomTool *tool, const char *why)
 {
-    (void)snprintf(tool->detail, sizeof tool->detail, "fast load: %s", why);
+    (void)snprintf(tool->detail, sizeof tool->detail, "%s: %s",
+                   (tool->after_start == THEN_UPLOAD) ? "fast load" : "speed loader", why);
     tool->job = JOB_NONE;
 }
 
@@ -1097,24 +1142,29 @@ static void fast_check(OpcomTool *tool)
     }
 }
 
-/* Return on [load] with How fast: step 1 is skipped when the loader runs. When the tool
-   thinks the CPU is stopped, a PING goes first: the loader may run although the tool does not
-   know it, and a dump through OPCOM then failed with no response (Ronny, on the real ND-120,
-   20 December 2026). Only when the PING gets no answer is the fingerprint dumped. What OPCOM
-   does with the bytes of a PING frame is unverified on a real machine. */
-static void fast_start(OpcomTool *tool)
+/* Start the speed loader, and then do what `then` says (THEN_): [ start ] on the Files page,
+   an upload or download while it runs, or Yes to "Start the speed loader first?". Step 1 is
+   skipped when the loader runs. When the tool thinks the CPU is stopped, a PING goes first:
+   the loader may run although the tool does not know it, and a dump through OPCOM then failed
+   with no response (Ronny, on the real ND-120, 20 December 2026). Only when the PING gets no
+   answer is the fingerprint dumped. What OPCOM does with the bytes of a PING frame is
+   unverified on a real machine. */
+static void loader_start(OpcomTool *tool, int then)
 {
+    tool->after_start = then;
     if (!loader_words())
     {
-        (void)snprintf(tool->detail, sizeof tool->detail, "fast load: the loader image is bad");
+        (void)snprintf(tool->detail, sizeof tool->detail, "speed loader: its image is bad");
         return;
     }
-    job_start(tool, JOB_FAST, (int)tool->file.count);
+    job_start(tool, JOB_FAST, (then == THEN_UPLOAD) ? (int)tool->file.count : 0);
     tool->f1_done = 0;
     tool->f1_total = NDBOOT_IMAGE_WORDS;
     tool->f1_skipped = false;
     tool->f2_done = 0;
-    tool->f2_blocks = ((int)tool->file.count + NDBOOT_BLOCK - 1) / NDBOOT_BLOCK;
+    tool->f2_blocks = (then == THEN_UPLOAD)
+                          ? (((int)tool->file.count + NDBOOT_BLOCK - 1) / NDBOOT_BLOCK)
+                          : 0;
     tool->f2_acked = 0;
     tool->f2_sent = 0;
     tool->f2_silent = 0;
@@ -1141,8 +1191,11 @@ static void fast_checked(OpcomTool *tool, const Opcom *opcom)
     fast_phase(tool, tool->f1_skipped ? FP_START : FP_DEPOSIT);
 }
 
-/* The PING answer: version 1 only (NdBootVersions), and the file must not lie over the
-   loader (window.cs DoUploadBpunBinary). */
+static void save_begin(OpcomTool *tool);
+
+/* The PING answer: version 1 only (NdBootVersions). Then what the start was for: an upload,
+   whose file must not lie over the loader (window.cs DoUploadBpunBinary), a download, or
+   nothing more. */
 static void fast_pinged(OpcomTool *tool, const uint16_t *w)
 {
     const unsigned load = tool->file.load;
@@ -1156,6 +1209,19 @@ static void fast_pinged(OpcomTool *tool, const uint16_t *w)
     if (w[0] != 1u)
     {
         fast_fail(tool, "the loader speaks another version");
+        return;
+    }
+    if (tool->after_start == THEN_DOWNLOAD)
+    {
+        tool->job = JOB_NONE;
+        save_begin(tool); /* the machine state is the loader's now: read with READ */
+        return;
+    }
+    if (tool->after_start != THEN_UPLOAD)
+    {
+        tool->job = JOB_NONE;
+        (void)snprintf(tool->detail, sizeof tool->detail, "speed loader running at %06o",
+                       (unsigned)w[1]);
         return;
     }
     if ((load < w[2]) && (end > w[1]))
@@ -1553,7 +1619,9 @@ static void stop_loader(OpcomTool *tool, bool then_leave)
         return;
     }
     tool->job = JOB_STOP;
+    tool->job_seen = JOB_STOP;
     tool->job_cancel = false;
+    tool->after_start = THEN_NOTHING;
     line_reset(tool);
     tool->leave_after_stop = then_leave;
     fast_phase(tool, SP_WRITE);
@@ -1575,6 +1643,7 @@ static void start_loaded(OpcomTool *tool, bool yes)
         return;
     }
     tool->job = JOB_FAST;
+    tool->job_seen = JOB_FAST;
     tool->job_cancel = false;
     fast_phase(tool, FP_GO);
     if (loader_send(tool, 'G', entry, 1) != 0)
@@ -1872,28 +1941,44 @@ static void lop_tick(OpcomTool *tool)
     lop_send(tool);
 }
 
-/* Return on [load]: slow, word by word through OPCOM; the CPU stays stopped (spec). */
-static void load_start(OpcomTool *tool)
+/* The words of the download range From to To; 0 when To is below From. */
+static int save_words_total(const OpcomTool *tool)
 {
-    if (!loader_free(tool))
+    const int total = (int)tool->save_to - (int)tool->save_from + 1;
+
+    return (total > 0) ? total : 0;
+}
+
+/* How long `words` would take slow, in seconds: the rate a slow job of that kind measured last,
+   else the estimate (SLOW_UP_US, SLOW_DOWN_US). */
+static unsigned slow_seconds(const OpcomTool *tool, int words, bool upload)
+{
+    uint32_t us = upload ? tool->slow_up_us : tool->slow_down_us;
+
+    if (us == 0u)
     {
-        return; /* a page's request to the speed loader is out */
+        us = upload ? SLOW_UP_US : SLOW_DOWN_US;
     }
-    if (!tool->file_ok || (tool->file.count == 0u))
+    return (unsigned)(((uint64_t)us * (uint64_t)words) / 1000000u);
+}
+
+/* The words a job of `upload` or download would move slow, when that is more than
+   SLOW_WARN_WORDS and the speed loader does not run; else 0: no warning. */
+static int slow_warn_words(const OpcomTool *tool, bool upload)
+{
+    const int words = upload ? (tool->file_ok ? (int)tool->file.count : 0)
+                             : save_words_total(tool);
+
+    if ((tool->machine == OPCOM_TOOL_SPEED_LOADER) || (words <= SLOW_WARN_WORDS))
     {
-        (void)snprintf(tool->detail, sizeof tool->detail, "no file to load");
-        return;
+        return 0;
     }
-    if (tool->fast)
-    {
-        fast_start(tool);
-        return;
-    }
-    if (tool->machine == OPCOM_TOOL_SPEED_LOADER)
-    {
-        (void)snprintf(tool->detail, sizeof tool->detail, "the speed loader runs: load fast");
-        return;
-    }
+    return words;
+}
+
+/* An upload slow, word by word through OPCOM; the CPU stays stopped (spec). */
+static void upload_slow(OpcomTool *tool)
+{
     memset(tool->mem_known, 0, sizeof tool->mem_known); /* memory changes */
     memset(tool->code_known, 0, sizeof tool->code_known);
     tool->around_known = false;
@@ -1902,10 +1987,57 @@ static void load_start(OpcomTool *tool)
     job_start(tool, JOB_SLOW, (int)tool->file.count);
 }
 
-/* Return on [save]: memory from A to B as a BPUN file with entry A. */
+/* Return on [ upload ]: through the speed loader while it runs, else slow through OPCOM; a slow
+   upload of more than SLOW_WARN_WORDS asks first whether to start the loader (Ronny,
+   21 December 2026). */
+static void load_start(OpcomTool *tool)
+{
+    if (!loader_free(tool))
+    {
+        return; /* a page's request to the speed loader is out */
+    }
+    if (!tool->file_ok || (tool->file.count == 0u))
+    {
+        (void)snprintf(tool->detail, sizeof tool->detail, "upload: no file");
+        return;
+    }
+    if (tool->machine == OPCOM_TOOL_SPEED_LOADER)
+    {
+        loader_start(tool, THEN_UPLOAD);
+        return;
+    }
+    if (slow_warn_words(tool, true) > 0)
+    {
+        tool->after_start = THEN_UPLOAD;
+        tool->ask = ASK_SLOW;
+        tool->ask_yes = true;
+        return;
+    }
+    upload_slow(tool);
+}
+
+/* The download starts: the BPUN head, then the words, read with READ while the speed loader
+   runs (OPCOM does not answer then), else with dumps through OPCOM. save_start has checked the
+   range and the name. */
+static void save_begin(OpcomTool *tool)
+{
+    const int total = save_words_total(tool);
+
+    tool->job_at = opcom_file_bpun_head(s_file.bytes, sizeof s_file.bytes, tool->save_from,
+                                        (uint16_t)total, tool->save_from);
+    tool->job_sum = 0u;
+    tool->f2_silent = 0;
+    job_start(tool, (tool->machine == OPCOM_TOOL_SPEED_LOADER) ? JOB_LOADER_SAVE : JOB_SAVE,
+              total);
+}
+
+/* Return on [ download ]: memory from A to B as a BPUN file with entry A. Through the speed
+   loader while it runs, else slow; a slow download of more than SLOW_WARN_WORDS asks first. The
+   buffer is not touched before the download starts: it still holds the file to upload. */
 static void save_start(OpcomTool *tool)
 {
-    const int total = (int)tool->save_to - (int)tool->save_from + 1;
+    uint8_t head[32];
+    const int total = save_words_total(tool);
 
     if (!loader_free(tool))
     {
@@ -1913,21 +2045,26 @@ static void save_start(OpcomTool *tool)
     }
     if ((total < 1) || (tool->save_as[0] == '\0'))
     {
-        (void)snprintf(tool->detail, sizeof tool->detail, "save: from, to and a name");
+        (void)snprintf(tool->detail, sizeof tool->detail, "download: from, to and a name");
         return;
     }
-    tool->job_at = opcom_file_bpun_head(s_file.bytes, sizeof s_file.bytes, tool->save_from,
-                                        (uint16_t)total, tool->save_from);
-    if ((tool->job_at == 0u) || ((tool->job_at + ((size_t)total * 2u) + 4u) > sizeof s_file.bytes))
+    const size_t at = opcom_file_bpun_head(head, sizeof head, tool->save_from, (uint16_t)total,
+                                           tool->save_from);
+
+    if ((at == 0u) || ((at + ((size_t)total * 2u) + 4u) > sizeof s_file.bytes))
     {
-        (void)snprintf(tool->detail, sizeof tool->detail, "save: too many words for the buffer");
+        (void)snprintf(tool->detail, sizeof tool->detail,
+                       "download: too many words for the buffer");
         return;
     }
-    tool->job_sum = 0u;
-    tool->f2_silent = 0;
-    /* while the speed loader runs OPCOM does not answer: the words are read with READ */
-    job_start(tool, (tool->machine == OPCOM_TOOL_SPEED_LOADER) ? JOB_LOADER_SAVE : JOB_SAVE,
-              total);
+    if (slow_warn_words(tool, false) > 0)
+    {
+        tool->after_start = THEN_DOWNLOAD;
+        tool->ask = ASK_SLOW;
+        tool->ask_yes = true;
+        return;
+    }
+    save_begin(tool);
 }
 
 void opcom_tool_file(OpcomTool *tool, const char *name, long length)
@@ -2051,6 +2188,12 @@ OpcomToolAction opcom_tool_tick(OpcomTool *tool, uint64_t now_ms, const char *cl
     take_partial(tool);
     job_tick(tool);
     lop_tick(tool);
+    if ((tool->job_seen != JOB_NONE) && (tool->job == JOB_NONE))
+    {
+        /* a job ended since the last tick (here, or in on_done): how, on the Last row */
+        (void)snprintf(tool->last_job, sizeof tool->last_job, "%s", tool->detail);
+    }
+    tool->job_seen = tool->job;
     if (tool->want != OPCOM_TOOL_STAY)
     {
         const OpcomToolAction want = tool->want;
@@ -2549,6 +2692,18 @@ static void ask_event(OpcomTool *tool, const KeyEvent *event)
         {
             start_loaded(tool, tool->ask_yes);
         }
+        else if ((asked == ASK_SLOW) && tool->ask_yes)
+        {
+            loader_start(tool, tool->after_start); /* then the upload or download, fast */
+        }
+        else if ((asked == ASK_SLOW) && (tool->after_start == THEN_UPLOAD))
+        {
+            upload_slow(tool); /* Cancel: on slow */
+        }
+        else if (asked == ASK_SLOW)
+        {
+            save_begin(tool);
+        }
         else
         {
             /* Cancel, or OK of the warning */
@@ -2978,10 +3133,31 @@ void opcom_tool_saved(OpcomTool *tool, bool ok)
     /* the name cut to 40: the detail has room for an engine error, not a long name */
     (void)snprintf(tool->detail, sizeof tool->detail, "%.40s %s", tool->save_name,
                    ok ? "saved" : "could not be saved");
+    (void)snprintf(tool->last_job, sizeof tool->last_job, "download %.40s %s", tool->save_name,
+                   ok ? "saved" : "could not be saved");
 }
 
-/* The Files page (spec "The pages": Up/Down field, Left/Right change, Return do, Del cancel).
-   Returns false for a key the caller takes (Esc, Left back to the list). */
+/* S and Return on the speed loader line: start it, or stop it while it runs. */
+static void loader_button(OpcomTool *tool)
+{
+    if (tool->machine == OPCOM_TOOL_SPEED_LOADER)
+    {
+        stop_loader(tool, false);
+    }
+    else if (loader_free(tool))
+    {
+        loader_start(tool, THEN_NOTHING);
+    }
+    else
+    {
+        /* busy: loader_free has said so */
+    }
+}
+
+/* The Files page (spec "The pages"): Up/Down field, Return do, digits set From and To, S starts
+   or stops the speed loader, Del cancels a job. Left and Right change no value here and never
+   leave the page; Esc goes back to the list (Ronny, 21 December 2026). Returns false for a key
+   the caller takes (Esc). */
 static bool files_event(OpcomTool *tool, const KeyEvent *event)
 {
     if (tool->job != JOB_NONE)
@@ -2992,10 +3168,9 @@ static bool files_event(OpcomTool *tool, const KeyEvent *event)
         }
         return true; /* while a transfer runs only Del and F12 */
     }
-    if ((event->kind == KEY_EVENT_TEXT) && ((event->codepoint | 0x20u) == (uint32_t)'s') &&
-        (tool->machine == OPCOM_TOOL_SPEED_LOADER))
+    if ((event->kind == KEY_EVENT_TEXT) && ((event->codepoint | 0x20u) == (uint32_t)'s'))
     {
-        stop_loader(tool, false);
+        loader_button(tool);
         return true;
     }
     if (event->kind == KEY_EVENT_TEXT)
@@ -3016,12 +3191,7 @@ static bool files_event(OpcomTool *tool, const KeyEvent *event)
         return true;
     case RT_HOST_LEFT:
     case RT_HOST_RIGHT:
-        if (tool->file_sel != FILE_HOW)
-        {
-            return event->host == RT_HOST_RIGHT; /* Left: back to the list */
-        }
-        tool->fast = !tool->fast;
-        return true;
+        return true; /* no value on this page is changed with them */
     case RT_HOST_RETURN:
         if (tool->file_sel == FILE_PICK)
         {
@@ -3039,9 +3209,13 @@ static bool files_event(OpcomTool *tool, const KeyEvent *event)
         {
             save_start(tool);
         }
+        else if (tool->file_sel == FILE_LOADER)
+        {
+            loader_button(tool);
+        }
         else
         {
-            /* Return does nothing on the other fields */
+            /* Return does nothing on From and To: digits set them */
         }
         return true;
     default:
@@ -3674,114 +3848,164 @@ static void time_left(const OpcomTool *tool, int done, int total, char *out, siz
     (void)snprintf(out, cap, "%u:%02u left", seconds / 60u, seconds % 60u);
 }
 
-/* The three steps of a fast load, each with its bar while it runs (spec "Files and loading").
-   Five lines at most: the Files page gives rows 13 to 17 of the 18 body rows. Step 1's bar is
-   shown only while step 1 runs, so steps 2 and 3 move up into its row; before, step 3's bar
-   was written to row 18, one past the end of the static lines array of opcom_tool_draw. */
+/* "M:SS" of a number of seconds. */
+static void min_sec(unsigned seconds, char *out, size_t cap)
+{
+    (void)snprintf(out, cap, "%u:%02u", seconds / 60u, seconds % 60u);
+}
+
+/* The job rows of a start of the speed loader, a fast upload, or a stop: what runs, its bar,
+   its numbers; three rows (rows 13 to 15 of the Files page). An upload has three steps (spec
+   "Files and loading"): 1 put the loader in, 2 send, 3 check. */
 static void fast_lines(const OpcomTool *tool, char lines[][LINE_MAX])
 {
     const int phase = tool->fast_phase;
     const int count = (int)tool->file.count;
+    const bool upload = tool->after_start == THEN_UPLOAD;
     char left[24];
-    int row = 1;
 
     if (tool->job == JOB_STOP)
     {
-        (void)snprintf(lines[0], LINE_MAX, " Stopping the speed loader");
+        (void)snprintf(lines[0], LINE_MAX, " Speed loader  stopping");
         return;
     }
-    if (tool->machine == OPCOM_TOOL_SPEED_LOADER)
-    {
-        (void)snprintf(lines[0], LINE_MAX, " Speed loader running, version %u, at %06o",
-                       (unsigned)tool->loader_version, (unsigned)tool->loader_base);
-    }
-    else if (tool->f1_skipped || (phase > FP_DEPOSIT))
-    {
-        (void)snprintf(lines[0], LINE_MAX, " Starting the speed loader");
-    }
-    else
+    if ((phase == FP_DEPOSIT) && !tool->f1_skipped)
     {
         time_left(tool, tool->f1_done, tool->f1_total, left, sizeof left);
-        (void)snprintf(lines[0], LINE_MAX, " Putting the speed loader in   %d of %d words   %s",
-                       tool->f1_done, tool->f1_total, left);
+        (void)snprintf(lines[0], LINE_MAX, " %s  put in the speed loader",
+                       upload ? "Upload  step 1 of 3" : "Speed loader");
         progress_bar(tool->f1_done, tool->f1_total, lines[1]);
-        row = 2;
+        (void)snprintf(lines[2], LINE_MAX, " %d of %d words  %s", tool->f1_done, tool->f1_total,
+                       left);
     }
-    if ((phase >= FP_SEND) && (row <= 1))
+    else if (phase == FP_SEND)
     {
         time_left(tool, tool->f2_done, count, left, sizeof left);
-        (void)snprintf(lines[row], LINE_MAX,
-                       " Sending the file   %d of %d words   block %d of %d   %s   resent %d",
-                       tool->f2_done, count, tool->f2_acked, tool->f2_blocks, left,
-                       (tool->f2_sent > tool->f2_blocks) ? (tool->f2_sent - tool->f2_blocks) : 0);
-        progress_bar(tool->f2_done, count, lines[row + 1]);
+        (void)snprintf(lines[0], LINE_MAX, " Upload  step 2 of 3  send");
+        progress_bar(tool->f2_done, count, lines[1]);
+        (void)snprintf(lines[2], LINE_MAX, " %d of %d words  block %d/%d  resent %d  %s",
+                       tool->f2_done, count, tool->f2_acked, tool->f2_blocks,
+                       (tool->f2_sent > tool->f2_blocks) ? (tool->f2_sent - tool->f2_blocks) : 0,
+                       left);
     }
-    if ((phase >= FP_READ) && (row <= 1))
+    else if (phase == FP_READ)
     {
-        (void)snprintf(lines[row + 2], LINE_MAX, " Checking what was sent   %d of %d words",
-                       tool->f3_done, count);
-        progress_bar(tool->f3_done, count, lines[row + 3]);
+        (void)snprintf(lines[0], LINE_MAX, " Upload  step 3 of 3  check");
+        progress_bar(tool->f3_done, count, lines[1]);
+        (void)snprintf(lines[2], LINE_MAX, " %d of %d words", tool->f3_done, count);
     }
-}
-
-static void file_lines(const OpcomTool *tool, char lines[][LINE_MAX])
-{
-    const OpcomFile *const f = &tool->file;
-
-    (void)snprintf(lines[0], LINE_MAX, "%sFile    : %s   [ choose file ]" OFF,
-                   mark(tool, tool->file_sel == FILE_PICK),
-                   (tool->file_name[0] != '\0') ? tool->file_name : "-");
-    if (!tool->file_ok)
+    else if (phase == FP_GO)
     {
-        (void)snprintf(lines[1], LINE_MAX, " Format  : -");
-        (void)snprintf(lines[2], LINE_MAX, " Checksum: -");
-        return;
-    }
-    (void)snprintf(lines[1], LINE_MAX, " Format  : %s   %u words   load %06o   entry %06o",
-                   opcom_file_format_name(f->format), (unsigned)f->count, (unsigned)f->load,
-                   (unsigned)f->entry);
-    if (!f->has_checksum)
-    {
-        (void)snprintf(lines[2], LINE_MAX, " Checksum: -");
-    }
-    else if (f->checksum == f->sum)
-    {
-        (void)snprintf(lines[2], LINE_MAX, " Checksum: ok");
+        (void)snprintf(lines[0], LINE_MAX, " Start at %06o", (unsigned)tool->file.entry);
     }
     else
     {
-        (void)snprintf(lines[2], LINE_MAX, " Checksum: wrong (file %06o, words %06o)",
-                       (unsigned)f->checksum, (unsigned)f->sum);
+        /* PING, the check at 170000, 170000!, the banner */
+        (void)snprintf(lines[0], LINE_MAX, " %s  start the speed loader",
+                       upload ? "Upload  step 1 of 3" : "Speed loader");
     }
 }
 
+/* The UPLOAD block, rows 0 to 5: the file and what it holds, then [ upload ]. */
+static void upload_lines(const OpcomTool *tool, char lines[][LINE_MAX])
+{
+    const OpcomFile *const f = &tool->file;
+    const int warn = slow_warn_words(tool, true);
+
+    (void)snprintf(lines[0], LINE_MAX, " UPLOAD");
+    (void)snprintf(lines[1], LINE_MAX, " File      %-28.28s%s[ choose file ]" OFF,
+                   (tool->file_name[0] != '\0') ? tool->file_name : "-",
+                   mark(tool, tool->file_sel == FILE_PICK));
+    if (!tool->file_ok)
+    {
+        (void)snprintf(lines[2], LINE_MAX, " Format    -");
+        (void)snprintf(lines[3], LINE_MAX, " Load at   -");
+        (void)snprintf(lines[4], LINE_MAX, " Checksum  -");
+    }
+    else
+    {
+        (void)snprintf(lines[2], LINE_MAX, " Format    %-10s  Words     %u",
+                       opcom_file_format_name(f->format), (unsigned)f->count);
+        (void)snprintf(lines[3], LINE_MAX, " Load at   %06o      Start at  %06o", (unsigned)f->load,
+                       (unsigned)f->entry);
+        if (!f->has_checksum)
+        {
+            (void)snprintf(lines[4], LINE_MAX, " Checksum  -");
+        }
+        else if (f->checksum == f->sum)
+        {
+            (void)snprintf(lines[4], LINE_MAX, " Checksum  ok");
+        }
+        else
+        {
+            (void)snprintf(lines[4], LINE_MAX, " Checksum  wrong (file %06o, words %06o)",
+                           (unsigned)f->checksum, (unsigned)f->sum);
+        }
+    }
+    (void)snprintf(lines[5], LINE_MAX, "%s[ upload ]" OFF, mark(tool, tool->file_sel == FILE_LOAD));
+    if (warn > 0)
+    {
+        char part[64];
+        char time[16];
+
+        /* the one warning of this page: Ronny asked for it (21 December 2026) */
+        min_sec(slow_seconds(tool, warn, true), time, sizeof time);
+        (void)snprintf(part, sizeof part, "  slow: about %s, speed loader is faster", time);
+        add(lines[5], LINE_MAX, part);
+    }
+}
+
+/* The DOWNLOAD block, rows 7 to 11: from, to, the name, [ download ]. */
+static void download_lines(const OpcomTool *tool, char lines[][LINE_MAX])
+{
+    const int warn = slow_warn_words(tool, false);
+
+    (void)snprintf(lines[7], LINE_MAX, " DOWNLOAD");
+    (void)snprintf(lines[8], LINE_MAX, "%sFrom      %06o" OFF,
+                   mark(tool, tool->file_sel == FILE_SAVE_FROM), (unsigned)tool->save_from);
+    (void)snprintf(lines[9], LINE_MAX, "%sTo        %06o" OFF "    Words  %d",
+                   mark(tool, tool->file_sel == FILE_SAVE_TO), (unsigned)tool->save_to,
+                   save_words_total(tool));
+    (void)snprintf(lines[10], LINE_MAX, "%sName      %s" OFF,
+                   mark(tool, tool->file_sel == FILE_SAVE_AS),
+                   (tool->save_as[0] != '\0') ? tool->save_as : "-");
+    (void)snprintf(lines[11], LINE_MAX, "%s[ download ]" OFF,
+                   mark(tool, tool->file_sel == FILE_SAVE));
+    if (warn > 0)
+    {
+        char part[64];
+        char time[16];
+
+        min_sec(slow_seconds(tool, warn, false), time, sizeof time);
+        (void)snprintf(part, sizeof part, "  slow: about %s, speed loader is faster", time);
+        add(lines[11], LINE_MAX, part);
+    }
+}
+
+/* Row 12: the speed loader, off or running, and its one button (Ronny, 21 December 2026). */
+static void loader_line(const OpcomTool *tool, char *line)
+{
+    const char *const at = mark(tool, tool->file_sel == FILE_LOADER);
+
+    if (tool->machine == OPCOM_TOOL_SPEED_LOADER)
+    {
+        (void)snprintf(line, LINE_MAX, " Speed loader: version %u at %06o  %s[ stop ]" OFF,
+                       (unsigned)tool->loader_version, (unsigned)tool->loader_base, at);
+    }
+    else
+    {
+        (void)snprintf(line, LINE_MAX, " Speed loader: off  %s[ start ]" OFF, at);
+    }
+}
+
+/* The Files page, layout A of the review of 21 December 2026: the UPLOAD block, the DOWNLOAD
+   block, then fixed rows: 12 the speed loader, 13 to 15 the job that runs (what, bar, numbers),
+   16 the line both ways and the loader's last answer, 17 how the last job ended. */
 static int files_page(const OpcomTool *tool, char lines[][LINE_MAX])
 {
-    file_lines(tool, lines);
-    (void)snprintf(lines[4], LINE_MAX, "%sHow     : < %s >" OFF,
-                   mark(tool, tool->file_sel == FILE_HOW),
-                   tool->fast ? "fast (speed loader)" : "slow (OPCOM)");
-    (void)snprintf(lines[6], LINE_MAX, "%s[ upload ]" OFF, mark(tool, tool->file_sel == FILE_LOAD));
-    (void)snprintf(lines[8], LINE_MAX, "%sDownload from: %06o" OFF,
-                   mark(tool, tool->file_sel == FILE_SAVE_FROM), (unsigned)tool->save_from);
-    (void)snprintf(lines[9], LINE_MAX, "%sDownload to  : %06o" OFF,
-                   mark(tool, tool->file_sel == FILE_SAVE_TO), (unsigned)tool->save_to);
-    (void)snprintf(lines[10], LINE_MAX, "%sAs file      : %s" OFF,
-                   mark(tool, tool->file_sel == FILE_SAVE_AS), tool->save_as);
-    (void)snprintf(lines[11], LINE_MAX, "%s[ download ]" OFF, mark(tool, tool->file_sel == FILE_SAVE));
-    if ((tool->job == JOB_FAST) || (tool->job == JOB_STOP) || (tool->job == JOB_LOADER_SAVE))
-    {
-        /* the line both ways and the loader's last answer: a stuck transfer shows where it
-           stopped (Ronny, 21 December 2026) */
-        (void)snprintf(lines[12], LINE_MAX, " Line: sent %lu  received %lu   last %s",
-                       (unsigned long)tool->line_sent, (unsigned long)tool->line_received,
-                       (tool->loader_last[0] != '\0') ? tool->loader_last : "-");
-    }
-    else if (tool->machine == OPCOM_TOOL_SPEED_LOADER)
-    {
-        (void)snprintf(lines[12], LINE_MAX, " Speed loader at %06o..%06o",
-                       (unsigned)tool->loader_base, (unsigned)(uint16_t)(tool->loader_top - 1u));
-    }
+    upload_lines(tool, lines);
+    download_lines(tool, lines);
+    loader_line(tool, lines[12]);
     if ((tool->job == JOB_FAST) || (tool->job == JOB_STOP))
     {
         fast_lines(tool, &lines[13]);
@@ -3791,11 +4015,26 @@ static int files_page(const OpcomTool *tool, char lines[][LINE_MAX])
         const bool save = (tool->job == JOB_SAVE) || (tool->job == JOB_LOADER_SAVE);
         const uint16_t base = save ? tool->save_from : tool->file.load;
 
-        (void)snprintf(lines[13], LINE_MAX, " %s", save ? "Download" : "Slow upload");
+        (void)snprintf(lines[13], LINE_MAX, " %s  %s", save ? "Download" : "Upload",
+                       (tool->job == JOB_SLOW) || (tool->job == JOB_SAVE) ? "slow" : "fast");
         progress_bar(tool->job_done, tool->job_total, lines[14]);
         progress_text(tool, (uint16_t)(base + (unsigned)tool->job_done), lines[15]);
     }
-    return 16;
+    else
+    {
+        /* no job: rows 13 to 15 stay empty */
+    }
+    if ((tool->job == JOB_FAST) || (tool->job == JOB_STOP) || (tool->job == JOB_LOADER_SAVE))
+    {
+        /* the line both ways and the loader's last answer: a stuck transfer shows where it
+           stopped (Ronny, 21 December 2026) */
+        (void)snprintf(lines[16], LINE_MAX, " Line: sent %lu  received %lu   last %s",
+                       (unsigned long)tool->line_sent, (unsigned long)tool->line_received,
+                       (tool->loader_last[0] != '\0') ? tool->loader_last : "-");
+    }
+    (void)snprintf(lines[17], LINE_MAX, " Last  %.60s",
+                   (tool->last_job[0] != '\0') ? tool->last_job : "-");
+    return BODY_ROWS;
 }
 
 static int console_page(const OpcomTool *tool, char lines[][LINE_MAX], int body)
@@ -3922,13 +4161,16 @@ static const char *const k_bar_iox[][2] = {{"Up/Dn", "field"}, {"0-7 Ret", "set"
                                            {"W", "write"},     {"Left", "list"},   {"F12", "exit"}};
 static const char *const k_bar_boot[][2] = {
     {"Lt/Rt", "device"}, {"Up/Dn", "button"}, {"Return", "do"}, {"Space", "read ALD"}, {"Esc", "list"}, {"F12", "exit"}};
-static const char *const k_bar_files[][2] = {{"Up/Dn", "field"}, {"Lt/Rt", "change"},
-                                             {"Return", "do"},   {"0-7 Ret", "set"},
+static const char *const k_bar_files[][2] = {{"Up/Dn", "field"}, {"Return", "do"},
+                                             {"0-7 Ret", "set"}, {"S", "start loader"},
                                              {"Esc", "list"},    {"F12", "exit"}};
 static const char *const k_bar_job[][2] = {{"Del", "cancel"}, {"F12", "exit"}};
-static const char *const k_bar_loader[][2] = {{"Up/Dn", "field"}, {"Lt/Rt", "change"},
-                                              {"Return", "do"},   {"S", "stop loader"},
+static const char *const k_bar_loader[][2] = {{"Up/Dn", "field"}, {"Return", "do"},
+                                              {"0-7 Ret", "set"}, {"S", "stop loader"},
                                               {"Esc", "list"},    {"F12", "stop+exit"}};
+/* "Start the speed loader first?": Esc closes the box and does neither */
+static const char *const k_bar_ask_slow[][2] = {
+    {"Lt/Rt", "pick"}, {"Return", "do"}, {"Esc", "back"}, {"F12", "exit"}};
 static const char *const k_bar_warn[][2] = {{"Return", "ok"}, {"F12", "stop+exit"}};
 /* Memory and Code while the speed loader runs: the same keys, done with READ and WRITE; F12
    stops the loader first */
@@ -3975,6 +4217,12 @@ static KeyBar page_bar(const OpcomTool *tool)
     if (tool->ask == ASK_WARN)
     {
         return k_warn;
+    }
+    if (tool->ask == ASK_SLOW)
+    {
+        static const KeyBar k_ask_slow = KEY_BAR(k_bar_ask_slow);
+
+        return k_ask_slow;
     }
     if (tool->ask != ASK_NONE)
     {
@@ -4156,6 +4404,22 @@ size_t opcom_tool_draw(const OpcomTool *tool, int rows, int cols, char *buf, siz
         const char *const texts[1] = {question};
 
         (void)snprintf(question, sizeof question, "Start at %06o?", (unsigned)tool->file.entry);
+        box_over(lines, 3, texts, 1, k_yes_cancel, 2, tool->ask_yes ? 0 : 1);
+    }
+    else if (tool->ask == ASK_SLOW)
+    {
+        /* asked for by Ronny (21 December 2026): Yes starts the loader, then the job goes fast;
+           Cancel goes on slow */
+        static const char *const k_yes_cancel[] = {"Yes", "Cancel"};
+        const bool upload = tool->after_start == THEN_UPLOAD;
+        char question[64];
+        char time[16];
+        const char *const texts[1] = {question};
+
+        min_sec(slow_seconds(tool, upload ? (int)tool->file.count : save_words_total(tool), upload),
+                time, sizeof time);
+        (void)snprintf(question, sizeof question, "Slow: about %s. Start the speed loader first?",
+                       time);
         box_over(lines, 3, texts, 1, k_yes_cancel, 2, tool->ask_yes ? 0 : 1);
     }
     else if (tool->ask == ASK_WARN)
