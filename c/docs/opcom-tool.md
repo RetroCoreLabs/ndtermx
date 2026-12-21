@@ -14,7 +14,7 @@ is the screen.
 | State | Meaning | What the tool can do |
 |---|---|---|
 | Stopped | OPCOM answers | everything |
-| Speed loader | NDBoot runs at 170000 (loaded by fast load) | fast load, stop the speed loader; every other command shows a warning box |
+| Speed loader | NDBoot runs at 170000 (loaded by fast load) | through the loader's W, R and G: Memory and Code (read, read one, write), Debug Run from (GO), Files (fast load, download), stop the speed loader; Log. Every other page is marked `-` and shows a warning box |
 | Running | a program runs (run, breakpoint, boot) | nothing: the tool has closed |
 
 - The tool works only while the CPU is stopped. There is no Stop: once the CPU runs, OPCOM comes
@@ -32,6 +32,20 @@ is the screen.
   interrupt system off, WAIT stops the CPU and OPCOM answers again (nd100x `src/cpu/cpu_instr.c`,
   `do_wait`). Unverified on a real ND-100.
 - F12 leaves the tool on any page. While the speed loader runs, F12 stops it first.
+- While the speed loader runs (decided by Ronny, 21 December 2026):
+  - Memory and Code: Space reads the page with one READ (R) per up to 128 words; Return reads
+    one word with READ 1; a value and Return writes the word with WRITE (W), numbered 1, 2, 3 ...
+    (the loader only echoes the number and keeps it as lastok, PROTOCOL.md 5A.2), then reads it
+    back. The words come on the page and the bar under the box as they arrive; a READ whose echo
+    or CRC is wrong, or that gets no answer, leaves its words unknown.
+  - Debug: only Run from (R): GO (G) to the address; when the loader takes it the tool closes as
+    after a start. Step, break, master clear, ESC and Space need OPCOM and are not offered.
+  - Files: download from A to B reads with READ, 128 words a frame.
+  - One request to the loader at a time: send, wait for its answer, then the next (the loader lost
+    frames sent while it was busy, ND-120 at 115200, 21 December 2026). A NAK or an answer that
+    cannot be read sends the same frame again, five times in a row at most. Every request has a
+    timeout (3 s, a READ 10 ms a word more); then the top line says `no answer from the speed
+    loader` and the state stays Speed loader.
 
 ## The screen
 
@@ -100,7 +114,12 @@ The instruction text on the Code page comes from nd100-dis, copied into `c/apps/
   cancels; the CPU stays stopped.
 - Fast load: step 1 put the speed loader in through OPCOM (skipped when it is already there),
   step 2 send the file in checked blocks, step 3 read back and check; each step with a progress
-  bar (words, block, time left, blocks sent again). Then the question
+  bar (words, block, time left, blocks sent again). The blocks go one at a time; a NAK, an
+  unreadable answer or no answer sends the same block again (a block carries its address, so
+  twice does no harm, PROTOCOL.md 7.2), five times in a row at most.
+- While a fast load, a stop or a download through the loader runs, the Files page shows the bytes
+  sent and received on the line for it and the loader's last answer (`last ACK W 000003`: ACK or
+  NAK, the letter, the first word), so a stuck transfer shows where it stopped. Then the question
   "Start at <entry>? Yes / Cancel". Yes clears the screen, starts the program, closes the tool and
   hands the terminal back. Cancel stays in the tool with the speed loader running.
 
@@ -118,3 +137,5 @@ The instruction text on the Code page comes from nd100-dis, copied into `c/apps/
 - What OPCOM answers after a deposit typed with DEP while the CPU runs (taken to be as after CR).
 - Whether `IRD` prints 15 or 16 values on the real ND-120.
 - Stopping the speed loader with WAIT on a real ND-100.
+- Memory, Code, download and Run from through the speed loader: tested only against a fake
+  loader in `c/apps/tests/test_opcom.c`, not on a real ND-100 or ND-120.
