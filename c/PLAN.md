@@ -452,7 +452,8 @@ Order: bugs first, then cleanup, then new work.
        cell holding a space was drawn blank; fixed in `c/src/render.c`.
 9. [x] The web version had no pages at all; built 19 December 2026 (pages as font numbers 8 to
        10), and test/unit/fonts/tdv2200-pages.test.ts checks all 768 dot by dot against the ROM.
-       Seen, not changed: 9 web UI tests (canvas sizes, a 2115 key test) failed before this too.
+       The 9 web UI tests that failed before: fixed 21 December 2026 (a real key bug, PC F1 sent
+       ESC O P; and tests of an old canvas design). All 1611 UI tests pass.
 
 ## Open outside the phases
 
