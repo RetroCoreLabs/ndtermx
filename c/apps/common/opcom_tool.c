@@ -3220,7 +3220,7 @@ static int files_page(const OpcomTool *tool, char lines[][LINE_MAX])
     (void)snprintf(lines[4], LINE_MAX, "%sHow     : < %s >" OFF,
                    mark(tool, tool->file_sel == FILE_HOW),
                    tool->fast ? "fast (speed loader)" : "slow (OPCOM)");
-    (void)snprintf(lines[6], LINE_MAX, "%s[ load ]" OFF, mark(tool, tool->file_sel == FILE_LOAD));
+    (void)snprintf(lines[6], LINE_MAX, "%s[ upload ]" OFF, mark(tool, tool->file_sel == FILE_LOAD));
     (void)snprintf(lines[8], LINE_MAX, "%sSave from: %06o" OFF,
                    mark(tool, tool->file_sel == FILE_SAVE_FROM), (unsigned)tool->save_from);
     (void)snprintf(lines[9], LINE_MAX, "%sSave to  : %06o" OFF,
@@ -3242,7 +3242,7 @@ static int files_page(const OpcomTool *tool, char lines[][LINE_MAX])
         const bool save = tool->job == JOB_SAVE;
         const uint16_t base = save ? tool->save_from : tool->file.load;
 
-        (void)snprintf(lines[13], LINE_MAX, " %s", save ? "Save" : "Slow load");
+        (void)snprintf(lines[13], LINE_MAX, " %s", save ? "Save" : "Slow upload");
         progress_bar(tool->job_done, tool->job_total, lines[14]);
         progress_text(tool, (uint16_t)(base + (unsigned)tool->job_done), lines[15]);
     }

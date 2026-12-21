@@ -1269,7 +1269,7 @@ static void test_tool_files(void)
     reply("11/", "000000 ");
     reply("6\r", CRLF_HASH "000000 ");
     (void)tool_key(RT_HOST_DOWN);
-    (void)tool_key(RT_HOST_DOWN); /* [ load ] */
+    (void)tool_key(RT_HOST_DOWN); /* [ upload ] */
     (void)tool_key(RT_HOST_RETURN);
     CHECK_INT(s_tool.job, 1);
     (void)opcom_tool_tick(&s_tool, s_now, "12:41:08");
@@ -1348,7 +1348,7 @@ static void test_tool_fast(void)
     (void)tool_key(RT_HOST_DOWN); /* How */
     (void)tool_key(RT_HOST_RIGHT);
     CHECK(s_tool.fast);
-    (void)tool_key(RT_HOST_DOWN); /* [ load ] */
+    (void)tool_key(RT_HOST_DOWN); /* [ upload ] */
     (void)tool_key(RT_HOST_RETURN);
     CHECK(sent_frame('P', NULL, 0));
     loader_says('P', k_ping, 3);
@@ -1383,7 +1383,7 @@ static void fast_load_return(void)
     tool_page(OPCOM_TOOL_FILES);
     (void)tool_key(RT_HOST_DOWN); /* How */
     (void)tool_key(RT_HOST_RIGHT);
-    (void)tool_key(RT_HOST_DOWN); /* [ load ] */
+    (void)tool_key(RT_HOST_DOWN); /* [ upload ] */
     (void)tool_key(RT_HOST_RETURN);
 }
 
