@@ -98,7 +98,11 @@ enum
 #define REPLY_MS     3000u    /* a reply to a frame (NdBootProtocol.cs TimeoutMs) */
 #define BANNER_MS    3000u    /* the banner after the start (window.cs EnsureMonitorAsync) */
 #define PING_MS      2000u    /* PING after the start (window.cs EnsureMonitorAsync) */
-#define WINDOW       4        /* blocks sent before one is taken (window.cs SendImageAsync 4) */
+/* Blocks sent before one is taken. RetroTerm sends 4 (window.cs SendImageAsync); at 115200 on the
+   ND-120 the loader, which reads the console a character at a time and writes each block before
+   it reads on, lost the blocks after the first: answers W001 W002 W002 W005 (Ronny's screenshot,
+   21 December 2026). One at a time: send, wait for its answer, send the next. */
+#define WINDOW       1
 #define SILENT_MAX   5        /* waits with no answer before the send gives up (SendImageAsync) */
 #define STOP_ADDRESS 0171100u /* where WAIT is written to stop the loader (spec) */
 #define WAIT_WORD    0151000u /* WAIT (spec; nd100x src/cpu/cpu_instr.c do_wait) */
@@ -1070,8 +1074,10 @@ static void fast_send(OpcomTool *tool)
         }
         else if ((int)w[0] > (tool->f2_acked + 1))
         {
-            fast_fail(tool, "a block was taken out of turn");
-            return;
+            /* a block taken after one that was lost: send again from the first missing one (the
+               loader writes a block where it says, so one sent twice does no harm) */
+            tool->f2_next = tool->f2_acked + 1;
+            ndboot_rx_clear(&tool->rx);
         }
         else
         {
