@@ -14,7 +14,7 @@ is the screen.
 | State | Meaning | What the tool can do |
 |---|---|---|
 | Stopped | OPCOM answers | everything |
-| Speed loader | NDBoot runs at 170000 (loaded by fast load) | through the loader's W, R and G: Memory and Code (read, read one, write), Debug Run from (GO), Files (fast load, download), stop the speed loader; Log. Every other page is marked `-` and shows a warning box |
+| Speed loader | NDBoot runs at 170000 (started with [ start ] or S on the Files page, or before a fast upload or download) | through the loader's W, R and G: Memory and Code (read, read one, write), Debug Run from (GO), Files (fast load, download), stop the speed loader; Log. Every other page is marked `-` and shows a warning box |
 | Running | a program runs (run, breakpoint, boot) | nothing: the tool has closed |
 
 - The tool works only while the CPU is stopped. There is no Stop: once the CPU runs, OPCOM comes
@@ -40,7 +40,8 @@ is the screen.
     or CRC is wrong, or that gets no answer, leaves its words unknown.
   - Debug: only Run from (R): GO (G) to the address; when the loader takes it the tool closes as
     after a start. Step, break, master clear, ESC and Space need OPCOM and are not offered.
-  - Files: download from A to B reads with READ, 128 words a frame.
+  - Files: every upload and download goes through the loader by itself; a download reads with
+    READ, 128 words a frame.
   - One request to the loader at a time: send, wait for its answer, then the next (the loader lost
     frames sent while it was busy, ND-120 at 115200, 21 December 2026). A NAK or an answer that
     cannot be read sends the same frame again, five times in a row at most. Every request has a
@@ -60,7 +61,8 @@ is the screen.
   box shows how many of the values have come.
 - Bottom: the key bar, two inverted lines, the key on the first line and its word under it, for
   every key (F-keys, letters, Space, Return, arrows). Keys are named only there.
-- No help sentences on any page. The only sentence is the warning box of the speed loader state.
+- No help sentences on any page. The only sentences are the warning box of the speed loader state
+  and the slow warning of the Files page (both asked for by Ronny).
 
 ## The pages
 
@@ -75,7 +77,7 @@ is the screen.
 | Code | one word per line: address, octal value, instruction | Up/Down line, PgUp/PgDn screen, F address, Return read one, number Return set, Space read all |
 | IOX | device, read value, write value | R read, W write, number Return set |
 | Boot | ALD now, boot device (ALD presets), [boot], [master clear + boot]; both ask "Boot from ...? Yes / Cancel" | Left/Right device, Return do |
-| Files | file, format, word count, load and entry address, checksum, how (slow / fast), [upload]; download memory from A to B into a BPUN file, [download] | Up/Down field, Left/Right change, Return do, Del cancel |
+| Files | UPLOAD: file, [choose file], format, words, load and start address, checksum, [upload]; DOWNLOAD: from, to, name, [download]; then the speed loader line, the running job and how the last job ended (see "Files and loading") | Up/Down field, Return do, 0-7 Return set from/to, S start/stop the speed loader, Del cancel, Esc list |
 | Console | raw OPCOM: typed lines and answers, earlier lines | type, Up/Down earlier, Return send, Esc back |
 | Log | `To file: on/off`, then every exchange | H hex, A auto-scroll, Del clear, F save to file, L log to file on/off |
 
@@ -106,22 +108,48 @@ The instruction text on the Code page comes from nd100-dis, copied into `c/apps/
 
 ## Files and loading
 
+Decided by Ronny, 21 December 2026. There is no slow/fast choice: the state decides.
+While the speed loader runs every upload and download goes through it, fast; while it does not,
+through OPCOM, slow.
+
+The page (layout A of the Files page review):
+
+| Row | Shows |
+|---|---|
+| 0-5 | `UPLOAD`: File and [ choose file ], Format and Words, Load at and Start at, Checksum, [ upload ] |
+| 7-11 | `DOWNLOAD`: From, To and its word count, Name, [ download ] |
+| 12 | `Speed loader: off  [ start ]` or `Speed loader: version N at 170000  [ stop ]` |
+| 13-15 | the job that runs: what and its step, its bar, words, block, time left, blocks sent again |
+| 16 | while the speed loader is used: bytes sent and received on the line, and its last answer |
+| 17 | `Last`: how the last upload, download, start or stop ended |
+
+- Left and Right change no value on this page and never leave it; Esc goes back to the list.
 - "Choose file" opens the existing file list (the Files page of the F12 menu) as a window over the
   tool: F9 stick / SD card, Up/Down, Return pick, Esc back. It is the same code, in a pick mode.
   ndterm and ndtermx list a folder of the PC.
 - Formats: BPUN and a.out16 (RetroTerm `BpunFileParser.cs`, `Aout16FileParser.cs`).
-- Slow load: word by word through OPCOM, with a progress bar (words, address, time left), Del
-  cancels; the CPU stays stopped.
-- Fast load: step 1 put the speed loader in through OPCOM (skipped when it is already there),
-  step 2 send the file in checked blocks, step 3 read back and check; each step with a progress
-  bar (words, block, time left, blocks sent again). The blocks go one at a time; a NAK, an
-  unreadable answer or no answer sends the same block again (a block carries its address, so
-  twice does no harm, PROTOCOL.md 7.2), five times in a row at most.
-- While a fast load, a stop or a download through the loader runs, the Files page shows the bytes
-  sent and received on the line for it and the loader's last answer (`last ACK W 000003`: ACK or
-  NAK, the letter, the first word), so a stuck transfer shows where it stopped. Then the question
+- [ start ] (or S): put the speed loader in through OPCOM (skipped when its words are there
+  already), start it at 170000 and PING it, with the bar. [ stop ] (or S): WAIT written at 171100
+  and jumped to (see "The machine states"); the tool stays open.
+- Slow upload: word by word through OPCOM, with a bar (words, address, time left), Del cancels;
+  the CPU stays stopped. Slow download: dumps of 128 words through OPCOM.
+- Slow, more than 512 words: the [ upload ] or [ download ] row shows
+  `slow: about M:SS, speed loader is faster`, and the button asks
+  "Slow: about M:SS. Start the speed loader first?" Yes starts the loader, then the job goes
+  fast by itself; Cancel goes on slow; Esc closes the box and does neither. The time is the
+  words times the time a word took in the last slow job of the same kind; before one has run,
+  an estimate from the characters on the line at 9600 baud: 30 ms a word for an upload, 9 ms
+  a word for a download (`SLOW_UP_US`, `SLOW_DOWN_US` in `opcom_tool.c`; not measured).
+- Fast upload: step 1 put the speed loader in (skipped when it runs), step 2 send the file in
+  checked blocks, step 3 read back and check. The blocks go one at a time; a NAK, an unreadable
+  answer or no answer sends the same block again (a block carries its address, so twice does no
+  harm, PROTOCOL.md 7.2), five times in a row at most. Then the question
   "Start at <entry>? Yes / Cancel". Yes clears the screen, starts the program, closes the tool and
   hands the terminal back. Cancel stays in the tool with the speed loader running.
+- Fast download: READ, 128 words a frame (see "The machine states").
+- While the speed loader is used (start, upload, download, stop) row 16 shows the bytes sent and
+  received on the line for it and the loader's last answer (`last ACK W 000003`: ACK or NAK, the
+  letter, the first word), so a stuck transfer shows where it stopped.
 
 ## Not on the screen
 
@@ -137,5 +165,9 @@ The instruction text on the Code page comes from nd100-dis, copied into `c/apps/
 - What OPCOM answers after a deposit typed with DEP while the CPU runs (taken to be as after CR).
 - Whether `IRD` prints 15 or 16 values on the real ND-120.
 - Stopping the speed loader with WAIT on a real ND-100.
+- The slow times per word (30 ms upload, 9 ms download): estimates from the characters on the
+  line at 9600 baud, not measured; a faster line makes the warning too long.
+- The Files page with the speed loader button and the question before a long slow job: tested
+  only against the fake loader in `c/apps/tests/test_opcom.c`.
 - Memory, Code, download and Run from through the speed loader: tested only against a fake
   loader in `c/apps/tests/test_opcom.c`, not on a real ND-100 or ND-120.
