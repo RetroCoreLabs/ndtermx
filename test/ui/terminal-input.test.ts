@@ -138,12 +138,27 @@ describe('Terminal input', () => {
   });
 
   it('should send simple codes on a TDV2200 in 2115 mode', () => {
+    // PC PageUp is D47 (spec/tdv2200/pc-keymap.json): 1B 5B 32 38 5F in state B, 06 in
+    // state A (keys.json, D47, plain)
     const keys: string[] = [];
     term.setEmulatorType('tdv2200');
+    term.onKey((ev) => { keys.push(ev.key); });
+    fireKeyDown('PageUp');
     term.write('\x1b[?40h');
+    fireKeyDown('PageUp');
+    expect(keys).toEqual(['\x1b[28_', '\x06']);
+  });
+
+  it('should send nothing for PC F1 (P1, no string) on a TDV2200, in both states', () => {
+    // spec/tdv2200/pc-keymap.json: PC F1 is P1 (G1); keys.json G1: nothing, states A and B.
+    // Before, the empty PUSH key fell through to the VT100 code ESC O P.
+    const keys: string[] = [];
+    term.setEmulatorType('tdv2200');
     term.onKey((ev) => { keys.push(ev.key); });
     fireKeyDown('F1');
-    expect(keys).toEqual(['\x1e']);
+    term.write('\x1b[?40h');
+    fireKeyDown('F1');
+    expect(keys).toEqual([]);
   });
 
   it('should fire onKey for Tab', () => {

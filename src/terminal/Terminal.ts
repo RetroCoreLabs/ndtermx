@@ -24,6 +24,7 @@ import { BellHandler } from '../features/BellHandler';
 import { SelectionManager } from '../features/SelectionManager';
 import { ClipboardManager } from '../features/ClipboardManager';
 import { ScrollbackSearch } from '../features/ScrollbackSearch';
+import { TDV2200KeyRegistry } from '../keyboard/TDV2200KeyRegistry';
 import { TDVKeyboardMapper } from '../keyboard/TDVKeyboardMapper';
 import { parseAltKeys } from '../keyboard/AltKeymap';
 import {
@@ -647,7 +648,10 @@ export class Terminal {
       const seq = this._tdvKeyboardMapper.mapKey(vk, modifiers, modes);
       if (seq !== null) return seq;
       if (modifiers & KeyModifiers.Alt) return null; // a PUSH key without a string
-      // Fall through to VT100 mapping for unmapped keys
+      // A PC key that is a 4580 key (spec/tdv2200/pc-keymap.json) and sends nothing there sends
+      // nothing here either: PC F1 is P1, which sends nothing when it holds no string
+      // (spec/tdv2200/keys.json, G1, states A and B). Only keys with no 4580 key go on to VT100.
+      if (TDV2200KeyRegistry.getGridForVK(vk) !== null) return null;
     }
 
     // Ctrl+key combinations

@@ -141,10 +141,8 @@ describe('Keyboard mapper switching', () => {
     fireKeyDown(canvas, 'F5');
     fireKeyDown(canvas, 'F12');
 
-    // F-keys should produce sequences (TDV CSI nn _ or VT100 fallback)
-    expect(keys.length).toBe(3);
-    for (let i = 0; i < keys.length; i++) {
-      expect(keys[i].length).toBeGreaterThan(0);
-    }
+    // As measured (spec/tdv2200/pc-keymap.json and keys.json, state B): PC F1 and F5 are P1 and
+    // P5, which send nothing while they hold no string; PC F12 is SLUTT, 1B 5B 34 38 5F.
+    expect(keys).toEqual(['\x1b[48_']);
   });
 });
