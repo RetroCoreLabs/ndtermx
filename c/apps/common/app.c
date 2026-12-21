@@ -18,6 +18,8 @@
 
 #define KEY_MENU  (RT_HOST_F1 + 11) /* F12 */
 #define LAMP_MS   250u              /* the tx and rx lamps stay lit this long after the last byte */
+#define KEY_NAME_MS 1000u           /* the name of the key sent stays after tx this long (Ronny,
+                                       20 December 2026: "for a second") */
 
 static void set_error(char *error, size_t cap, const char *text)
 {
@@ -46,6 +48,15 @@ static uint32_t typed_char(const KeyEvent *event)
 static bool lamp_lit(const App *app, uint64_t last_ms)
 {
     return (last_ms != 0u) && ((app->now_ms - last_ms) < (uint64_t)LAMP_MS);
+}
+
+/* Whether the status line shows the name of the key last sent: for KEY_NAME_MS after it. */
+static bool key_name_shown(const App *app)
+{
+    const uint64_t at = app->session.key_ms;
+
+    return (at != 0u) && ((app->now_ms - at) < (uint64_t)KEY_NAME_MS) &&
+           (rt_keys_info(app->session.last_key) != NULL);
 }
 
 /* Write the data log's text away: at once when forced, else when half full or a second old,
@@ -1010,7 +1021,8 @@ void app_tick(App *app, uint64_t now_ms)
 
 bool app_lamps_lit(const App *app)
 {
-    return (app != NULL) && (lamp_lit(app, app->sent_ms) || lamp_lit(app, app->received_ms));
+    return (app != NULL) && (lamp_lit(app, app->sent_ms) || lamp_lit(app, app->received_ms) ||
+                             key_name_shown(app));
 }
 
 /* One part of the status line, put together before it is known whether it fits. */
@@ -1161,11 +1173,17 @@ void app_status(const App *app, const RtLampState lamps[RT_LAMPS], AppLeds *leds
     {
         /* tx and rx in one part, " tx* rx*": 8 cells (was 12 with a bar between) */
         part_lamp(&part, true, "tx", sent ? RT_LAMP_ON : RT_LAMP_OFF);
+        if (key_name_shown(app))
+        {
+            part_lamp(&part, false, rt_keys_info(app->session.last_key)->name, RT_LAMP_OFF);
+        }
         part_lamp(&part, true, "rx", received ? RT_LAMP_ON : RT_LAMP_OFF);
     }
     else
     {
-        (void)snprintf(part.text, sizeof part.text, " tx (%c) rx (%c)", sent ? 'x' : ' ',
+        (void)snprintf(part.text, sizeof part.text, " tx (%c)%s%s rx (%c)", sent ? 'x' : ' ',
+                       key_name_shown(app) ? " " : "",
+                       key_name_shown(app) ? rt_keys_info(app->session.last_key)->name : "",
                        received ? 'x' : ' ');
     }
     add_part(right, width, rl, &part);

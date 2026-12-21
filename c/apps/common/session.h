@@ -68,6 +68,11 @@ typedef struct
     uint8_t typed[64];
     size_t typed_count;
     uint64_t now_ms;   /**< the program's clock, set by app_tick */
+    /** The 4580 key (rt_keys_info) that last sent something, for the status line's "tx FUNK"
+        (Ronny, 20 December 2026: to see on the board which key a PC key gave), and when;
+        key_ms 0: none yet. Typed characters set neither. */
+    int last_key;
+    uint64_t key_ms;
     uint64_t cross_ms; /**< when the graphics board's cross-hair last got a key */
 } Session;
 

@@ -285,6 +285,12 @@ static void carry_out(Session *session, const RtKeyPress *press, const uint8_t *
         cross_key(session, cross_code(press->key, bytes, press->bytes));
         return;
     }
+    if ((press->bytes > 0) || (press->push > 0))
+    {
+        /* the key's name goes on the status line (app_status) */
+        session->last_key = press->key;
+        session->key_ms = (session->now_ms != 0u) ? session->now_ms : 1u;
+    }
     if (press->bytes > 0)
     {
         send_typed(session, bytes, (size_t)press->bytes);
@@ -372,7 +378,7 @@ static bool plain_key(Session *session, int host, unsigned mods)
 bool session_key(Session *session, int host, unsigned mods)
 {
     uint8_t bytes[RT_KEYS_MAX];
-    RtKeyPress press = {.bytes = RT_KEYS_E_UNKNOWN};
+    RtKeyPress press = {.bytes = RT_KEYS_E_UNKNOWN, .key = RT_KEYS_E_UNKNOWN}; /* no 4580 key yet */
 
     if ((session == NULL) || (session->term == NULL) || alt_key(session, host, mods) ||
         plain_key(session, host, mods))

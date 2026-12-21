@@ -948,6 +948,24 @@ static void test_status(void)
         app_status(&app, none, &leds, width, text, sizeof text);
         CHECK((int)strlen(text) <= width);
     }
+    /* The name of the key sent stays after tx for a second (Ronny, 20 December 2026), so the
+       board shows that the left Windows key gave FUNK (pc-keymap.json windowsKeyRule). */
+    rt_keys_set_windows_key(true);
+    app_tick(&app, 10000u);
+    (void)session_key(&app.session, RT_HOST_LWIN, 0u);
+    app_status(&app, none, NULL, 200, text, sizeof text);
+    CHECK(strstr(text, "| tx ( ) FUNK rx ( )") != NULL);
+    app_status(&app, none, &leds, 200, text, sizeof text);
+    CHECK(strstr(text, " tx  FUNK rx ") != NULL);
+    CHECK(text[leds.col[1] - 1] == 'x'); /* the rx lamp still right after "rx" */
+    CHECK(app_lamps_lit(&app));          /* so the line is drawn again when the name goes */
+    app_tick(&app, 10999u);
+    app_status(&app, none, NULL, 200, text, sizeof text);
+    CHECK(strstr(text, "FUNK") != NULL);
+    app_tick(&app, 11000u);
+    app_status(&app, none, NULL, 200, text, sizeof text);
+    CHECK(strstr(text, "FUNK") == NULL);
+    rt_keys_set_windows_key(false);
     app_stop(&app);
 }
 
