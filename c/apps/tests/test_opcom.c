@@ -1479,6 +1479,45 @@ static void test_tool_fast_del(void)
     CHECK_INT(s_op.queue_count, 0);
 }
 
+/* The fake speed loader refuses: NAK, the command, lastok (PROTOCOL.md 5A.5). */
+static void loader_naks(char command, uint16_t lastok)
+{
+    uint8_t bytes[5];
+
+    bytes[0] = NDBOOT_NAK;
+    bytes[1] = (uint8_t)command;
+    ndboot_encode(lastok, &bytes[2]);
+    opcom_feed(&s_op, bytes, sizeof bytes);
+}
+
+/* One block at a time: a NAK sends the same block again, not the one after lastok; a block
+   that gets no answer is sent again, and after five tries in a row the load ends with "no
+   answer from the speed loader", the state still the speed loader's. */
+static void test_tool_fast_resend_and_silent(void)
+{
+    static const uint16_t k_ping[] = {1u, 0xF000u, 0xF233u};
+
+    tool_reset();
+    s_tool.machine = OPCOM_TOOL_SPEED_LOADER;
+    fast_load_return();
+    loader_says('P', k_ping, 3);
+    (void)opcom_tool_tick(&s_tool, s_now, "12:41:10");
+    (void)opcom_tool_tick(&s_tool, s_now, "12:41:10");
+    CHECK_INT(s_tool.f2_sent, 1);
+    loader_naks('W', 7u); /* a lastok of an earlier transfer */
+    (void)opcom_tool_tick(&s_tool, s_now, "12:41:10");
+    CHECK_INT(s_tool.f2_sent, 2);
+    CHECK_INT(s_tool.f2_acked, 0);
+    for (int i = 0; i < 5; i++)
+    {
+        s_now += 3001u;
+        (void)opcom_tool_tick(&s_tool, s_now, "12:41:11");
+    }
+    CHECK_INT(s_tool.job, 0);
+    CHECK_INT(s_tool.machine, OPCOM_TOOL_SPEED_LOADER);
+    CHECK_STR(s_tool.detail, "no answer from the speed loader");
+}
+
 /* A command with no answer after a start: the top line says the CPU state is unknown. */
 static void test_tool_state_unknown(void)
 {
@@ -1604,6 +1643,7 @@ int main(int argc, char **argv)
         {"tool_fast_probe", test_tool_fast_probe},
         {"tool_fast_ping_silent", test_tool_fast_ping_silent},
         {"tool_fast_del", test_tool_fast_del},
+        {"tool_fast_resend_and_silent", test_tool_fast_resend_and_silent},
         {"tool_state_unknown", test_tool_state_unknown},
         {"tool_stop_loader", test_tool_stop_loader},
         {"tool_loader_warns", test_tool_loader_warns},

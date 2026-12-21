@@ -98,12 +98,13 @@ enum
 #define REPLY_MS     3000u    /* a reply to a frame (NdBootProtocol.cs TimeoutMs) */
 #define BANNER_MS    3000u    /* the banner after the start (window.cs EnsureMonitorAsync) */
 #define PING_MS      2000u    /* PING after the start (window.cs EnsureMonitorAsync) */
-/* Blocks sent before one is taken. RetroTerm sends 4 (window.cs SendImageAsync); at 115200 on the
-   ND-120 the loader, which reads the console a character at a time and writes each block before
-   it reads on, lost the blocks after the first: answers W001 W002 W002 W005 (Ronny's screenshot,
-   21 December 2026). One at a time: send, wait for its answer, send the next. */
-#define WINDOW       1
-#define SILENT_MAX   5        /* waits with no answer before the send gives up (SendImageAsync) */
+/* One request to the loader at a time (loader_send). RetroTerm sends 4 blocks before one is
+   taken (window.cs SendImageAsync); at 115200 on the ND-120 the loader, which reads the console a
+   character at a time and writes each block before it reads on, lost the blocks after the first:
+   answers W001 W002 W002 W005 (Ronny's screenshot, 21 December 2026). So: send, wait for its
+   answer, send the next. */
+#define SILENT_MAX   5        /* failed tries of a block in a row before the send gives up
+                                 (SendImageAsync) */
 #define STOP_ADDRESS 0171100u /* where WAIT is written to stop the loader (spec) */
 #define WAIT_WORD    0151000u /* WAIT (spec; nd100x src/cpu/cpu_instr.c do_wait) */
 
@@ -796,7 +797,7 @@ static void on_raw(void *ctx, const uint8_t *data, size_t length, bool received)
             con_byte(tool, data[i]);
         }
     }
-    if (received && ((tool->job == JOB_FAST) || (tool->job == JOB_STOP)))
+    if (received && ((tool->job == JOB_FAST) || (tool->job == JOB_STOP) || (tool->lreq != 0)))
     {
         ndboot_rx_feed(&tool->rx, data, length); /* the speed loader's answers */
     }
@@ -922,18 +923,99 @@ static void fast_fail(OpcomTool *tool, const char *why)
     tool->job = JOB_NONE;
 }
 
-/* Send a frame to the loader; the engine is idle while the loader runs. */
-static void send_frame(OpcomTool *tool, char command, const uint16_t *words, int count)
+/* ---- the speed loader: one request at a time --------------------------------------------- */
+
+/* What came for the request in flight (loader_answer). */
+typedef enum
+{
+    ANSWER_WAIT,  /* nothing yet, and its time is not up */
+    ANSWER_ACK,   /* ACK and the words the command answers with (PROTOCOL.md 5) */
+    ANSWER_NAK,   /* NAK and lastok (PROTOCOL.md 5A.5) */
+    ANSWER_BAD,   /* a reply that could not be read: a character outside the alphabet */
+    ANSWER_SILENT /* no answer in its time */
+} Answer;
+
+/* The top line when a request to the loader gets no answer in its time; the machine state
+   stays SPEED_LOADER: the tool does not know that the loader has gone (Ronny, 21 December
+   2026). */
+static const char k_loader_silent[] = "no answer from the speed loader";
+
+/* Send a request to the loader. It is the one in flight (OpcomTool.lreq) until loader_answer
+   gives its answer, and nothing else is sent until then: at 115200 on the ND-120 the loader
+   lost frames sent while it was busy (Ronny's screenshot of 21 December 2026), and
+   PROTOCOL.md 5 says the host must not send while a PING, READ or GO reply comes. What came
+   before is dropped: the answer to this request can only come after it. The engine is idle
+   while the loader runs, so the bytes go out raw. Returns 0, or -1 when it could not be sent. */
+static int loader_send(OpcomTool *tool, char command, const uint16_t *words, int count)
 {
     uint8_t frame[NDBOOT_FRAME_MAX];
     const size_t length = ndboot_frame(command, words, count, frame, sizeof frame);
 
+    ndboot_rx_clear(&tool->rx);
+    tool->lreq = 0;
     if ((length == 0u) || (opcom_send_raw(tool->opcom, frame, length) != 0))
     {
-        fast_fail(tool, "the frame could not be sent");
-        return;
+        return -1;
     }
+    tool->lreq = command;
     tool->fast_ms = tool->now_ms;
+    return 0;
+}
+
+/* The answer to the request in flight, if it has come, or its time is up. Any answer but WAIT
+   ends the request (lreq 0). count gets the words of an ACK or NAK. */
+static Answer loader_answer(OpcomTool *tool, uint16_t *w, int *count, uint32_t wait_ms)
+{
+    bool nak = false;
+    const int got = (tool->lreq != 0)
+                        ? ndboot_rx_reply(&tool->rx, tool->lreq, w, NDBOOT_REPLY_MAX, &nak)
+                        : -1;
+
+    *count = (got > 0) ? got : 0;
+    if (tool->lreq == 0)
+    {
+        return ANSWER_WAIT; /* nothing in flight: the callers send first */
+    }
+    if (got > 0)
+    {
+        tool->lreq = 0;
+        tool->fast_ms = tool->now_ms;
+        return nak ? ANSWER_NAK : ANSWER_ACK;
+    }
+    if (got == -2)
+    {
+        tool->lreq = 0;
+        return ANSWER_BAD;
+    }
+    if ((tool->now_ms - tool->fast_ms) >= wait_ms)
+    {
+        tool->lreq = 0;
+        return ANSWER_SILENT;
+    }
+    return ANSWER_WAIT;
+}
+
+/* The time a READ of count words may take: REPLY_MS and 10 ms a word. A word is 3 characters,
+   3.1 ms at 9600 baud 7E1 (PROTOCOL.md 8.1: 10 bits a character), so this is more than three
+   times the line time. */
+static uint32_t read_wait_ms(int count)
+{
+    return REPLY_MS + ((uint32_t)count * 10u);
+}
+
+/* A READ answer is right: its echo of address and count, all its words, and its CRC
+   (PROTOCOL.md 5A.3: the CRC of addr, n, data and crc is 0). */
+static bool read_ok(const uint16_t *w, int got, uint16_t address, int count)
+{
+    return (got == (count + 3)) && (w[0] == address) && ((int)w[1] == count) &&
+           (ndboot_crc16(w, got) == 0u);
+}
+
+/* A fast load or stop whose request got no answer: it ends, the state stays SPEED_LOADER. */
+static void fast_silent(OpcomTool *tool)
+{
+    (void)snprintf(tool->detail, sizeof tool->detail, "%s", k_loader_silent);
+    tool->job = JOB_NONE;
 }
 
 static void fast_phase(OpcomTool *tool, int phase)
@@ -944,9 +1026,11 @@ static void fast_phase(OpcomTool *tool, int phase)
 
 static void send_ping(OpcomTool *tool)
 {
-    ndboot_rx_clear(&tool->rx);
     fast_phase(tool, FP_PING);
-    send_frame(tool, 'P', NULL, 0);
+    if (loader_send(tool, 'P', NULL, 0) != 0)
+    {
+        fast_fail(tool, "the frame could not be sent");
+    }
 }
 
 /* The fingerprint through OPCOM: the first words at 170000 (fast_checked). */
@@ -981,7 +1065,6 @@ static void fast_start(OpcomTool *tool)
     tool->f2_done = 0;
     tool->f2_blocks = ((int)tool->file.count + NDBOOT_BLOCK - 1) / NDBOOT_BLOCK;
     tool->f2_acked = 0;
-    tool->f2_next = 1;
     tool->f2_sent = 0;
     tool->f2_silent = 0;
     tool->f3_done = 0;
@@ -1033,92 +1116,76 @@ static void fast_pinged(OpcomTool *tool, const uint16_t *w)
     fast_phase(tool, FP_SEND);
 }
 
-/* Step 2: WRITE blocks, a window of them ahead of the last taken; a NAK or silence sends again
-   from the block after the last taken (NdBootProtocol.cs SendImageAsync). */
+/* Send block f2_acked + 1 (blocks count from 1, NdBootProtocol.cs SendImageAsync). */
+static void send_block(OpcomTool *tool)
+{
+    uint16_t payload[NDBOOT_BLOCK + 3];
+    const int count = (int)tool->file.count;
+    const int block = tool->f2_acked + 1;
+    const int off = (block - 1) * NDBOOT_BLOCK;
+    const int n = ((count - off) < NDBOOT_BLOCK) ? (count - off) : NDBOOT_BLOCK;
+
+    payload[0] = (uint16_t)block;
+    payload[1] = (uint16_t)(tool->file.load + (unsigned)off);
+    payload[2] = (uint16_t)n;
+    memcpy(&payload[3], &s_file.words[off], (size_t)n * sizeof payload[0]);
+    if (loader_send(tool, 'W', payload, n + 3) != 0)
+    {
+        fast_fail(tool, "the frame could not be sent");
+        return;
+    }
+    tool->f2_sent++;
+}
+
+/* Step 2: the WRITE blocks one at a time, each sent when the one before is taken (loader_send).
+   An ACK with the block's number takes it. A NAK, an answer that cannot be read, an ACK of
+   another block or no answer sends the same block again: the loader writes a block where its
+   address says, so a block written twice does no harm (PROTOCOL.md 7.2). SILENT_MAX of those
+   in a row end the load. */
 static void fast_send(OpcomTool *tool)
 {
     uint16_t w[NDBOOT_REPLY_MAX];
-    bool nak = false;
+    int got = 0;
     const int count = (int)tool->file.count;
 
-    while ((tool->job == JOB_FAST) && (tool->f2_next <= tool->f2_blocks) &&
-           ((tool->f2_next - tool->f2_acked) <= WINDOW))
+    if (tool->lreq == 0)
     {
-        uint16_t payload[NDBOOT_BLOCK + 3];
-        const int off = (tool->f2_next - 1) * NDBOOT_BLOCK;
-        const int n = ((count - off) < NDBOOT_BLOCK) ? (count - off) : NDBOOT_BLOCK;
-
-        payload[0] = (uint16_t)tool->f2_next;
-        payload[1] = (uint16_t)(tool->file.load + (unsigned)off);
-        payload[2] = (uint16_t)n;
-        memcpy(&payload[3], &s_file.words[off], (size_t)n * sizeof payload[0]);
-        send_frame(tool, 'W', payload, n + 3);
-        tool->f2_sent++;
-        tool->f2_next++;
+        send_block(tool);
+        return;
     }
-    const int got = ndboot_rx_reply(&tool->rx, 'W', w, NDBOOT_REPLY_MAX, &nak);
+    const Answer answer = loader_answer(tool, w, &got, REPLY_MS);
 
-    if (got > 0)
+    if (answer == ANSWER_WAIT)
     {
+        return;
+    }
+    if ((answer == ANSWER_ACK) && ((int)w[0] == (tool->f2_acked + 1)))
+    {
+        tool->f2_acked++;
         tool->f2_silent = 0;
-        tool->fast_ms = tool->now_ms;
-        if (nak)
-        {
-            tool->f2_acked = w[0];
-            tool->f2_next = tool->f2_acked + 1;
-            ndboot_rx_clear(&tool->rx);
-        }
-        else if ((int)w[0] == (tool->f2_acked + 1))
-        {
-            tool->f2_acked = w[0];
-        }
-        else if ((int)w[0] > (tool->f2_acked + 1))
-        {
-            /* a block taken after one that was lost: send again from the first missing one (the
-               loader writes a block where it says, so one sent twice does no harm) */
-            tool->f2_next = tool->f2_acked + 1;
-            ndboot_rx_clear(&tool->rx);
-        }
-        else
-        {
-            /* an old answer: dropped */
-        }
-        tool->f2_done =
-            ((tool->f2_acked * NDBOOT_BLOCK) < count) ? (tool->f2_acked * NDBOOT_BLOCK) : count;
-    }
-    else if ((tool->now_ms - tool->fast_ms) >= REPLY_MS)
-    {
-        tool->f2_silent++;
-        tool->f2_next = tool->f2_acked + 1;
-        tool->fast_ms = tool->now_ms;
-        ndboot_rx_clear(&tool->rx);
-        if (tool->f2_silent >= SILENT_MAX)
-        {
-            fast_fail(tool, "the loader stopped answering");
-            return;
-        }
     }
     else
     {
-        /* waiting */
+        tool->f2_silent++;
+        if ((tool->f2_silent >= SILENT_MAX) && (answer == ANSWER_SILENT))
+        {
+            fast_silent(tool);
+            return;
+        }
+        if (tool->f2_silent >= SILENT_MAX)
+        {
+            fast_fail(tool, "the loader did not take a block");
+            return;
+        }
     }
+    tool->f2_done =
+        ((tool->f2_acked * NDBOOT_BLOCK) < count) ? (tool->f2_acked * NDBOOT_BLOCK) : count;
     if (tool->f2_acked >= tool->f2_blocks)
     {
         fast_phase(tool, FP_READ);
-        tool->f2_next = 0; /* now the block being read back */
+        return;
     }
-}
-
-static void read_block(OpcomTool *tool)
-{
-    const int off = tool->f3_done;
-    const int left = (int)tool->file.count - off;
-    const uint16_t ask[2] = {(uint16_t)(tool->file.load + (unsigned)off),
-                             (uint16_t)((left < NDBOOT_BLOCK) ? left : NDBOOT_BLOCK)};
-
-    ndboot_rx_clear(&tool->rx);
-    send_frame(tool, 'R', ask, 2);
-    tool->f2_next = 1; /* a read is out */
+    send_block(tool);
 }
 
 /* Step 3: READ each block back; the echo, the CRC and every word must be right
@@ -1126,10 +1193,13 @@ static void read_block(OpcomTool *tool)
 static void fast_read(OpcomTool *tool)
 {
     uint16_t w[NDBOOT_REPLY_MAX];
-    bool nak = false;
+    int got = 0;
     const int off = tool->f3_done;
+    const int left = (int)tool->file.count - off;
+    const int n = (left < NDBOOT_BLOCK) ? left : NDBOOT_BLOCK;
+    const uint16_t address = (uint16_t)(tool->file.load + (unsigned)off);
 
-    if (off >= (int)tool->file.count)
+    if (left <= 0)
     {
         tool->job = JOB_NONE;
         tool->ask = ASK_START;
@@ -1138,29 +1208,33 @@ static void fast_read(OpcomTool *tool)
                        (unsigned)tool->file.count);
         return;
     }
-    if (tool->f2_next == 0)
+    if (tool->lreq == 0)
     {
-        read_block(tool);
-        return;
-    }
-    const int got = ndboot_rx_reply(&tool->rx, 'R', w, NDBOOT_REPLY_MAX, &nak);
+        const uint16_t ask[2] = {address, (uint16_t)n};
 
-    if ((got == -1) && ((tool->now_ms - tool->fast_ms) >= (REPLY_MS + (NDBOOT_BLOCK * 10u))))
-    {
-        fast_fail(tool, "no answer to a read");
+        if (loader_send(tool, 'R', ask, 2) != 0)
+        {
+            fast_fail(tool, "the frame could not be sent");
+        }
         return;
     }
-    if (got == -1)
+    const Answer answer = loader_answer(tool, w, &got, read_wait_ms(n));
+
+    if (answer == ANSWER_WAIT)
     {
         return;
     }
-    if ((got < 3) || nak || (w[0] != (uint16_t)(tool->file.load + (unsigned)off)) ||
-        (ndboot_crc16(w, got) != 0u))
+    if (answer == ANSWER_SILENT)
+    {
+        fast_silent(tool);
+        return;
+    }
+    if ((answer != ANSWER_ACK) || !read_ok(w, got, address, n))
     {
         fast_fail(tool, "a read came back wrong");
         return;
     }
-    for (int i = 0; i < (int)w[1]; i++)
+    for (int i = 0; i < n; i++)
     {
         if (w[2 + i] != s_file.words[off + i])
         {
@@ -1168,25 +1242,7 @@ static void fast_read(OpcomTool *tool)
             return;
         }
     }
-    tool->f3_done += w[1];
-    tool->f2_next = 0;
-}
-
-/* A reply that ends a phase of one frame (PING, GO, the stop's WRITE and GO), or its time. */
-static int one_reply(OpcomTool *tool, char command, uint16_t *w, uint32_t wait_ms)
-{
-    bool nak = false;
-    const int got = ndboot_rx_reply(&tool->rx, command, w, NDBOOT_REPLY_MAX, &nak);
-
-    if ((got > 0) && !nak)
-    {
-        return got;
-    }
-    if ((got > 0) || (got == -2) || ((tool->now_ms - tool->fast_ms) >= wait_ms))
-    {
-        return 0; /* NAK, unreadable or silent: failed */
-    }
-    return -1;
+    tool->f3_done += n;
 }
 
 /* The stop's last answer: OPCOM is back (spec "The machine states"; unverified on a real
@@ -1207,25 +1263,30 @@ static void stopped(OpcomTool *tool)
 static void stop_tick(OpcomTool *tool)
 {
     uint16_t w[NDBOOT_REPLY_MAX];
+    int got = 0;
     const uint16_t go[1] = {STOP_ADDRESS};
-    const int got = one_reply(tool, (tool->fast_phase == SP_WRITE) ? 'W' : 'G', w, REPLY_MS);
+    const Answer answer = loader_answer(tool, w, &got, REPLY_MS);
 
-    if (got < 0)
+    if (answer == ANSWER_WAIT)
     {
         return;
     }
-    if (got == 0)
+    if (answer != ANSWER_ACK)
     {
-        (void)snprintf(tool->detail, sizeof tool->detail, "the speed loader did not answer");
+        (void)snprintf(tool->detail, sizeof tool->detail, "%s",
+                       (answer == ANSWER_SILENT) ? k_loader_silent
+                                                 : "the speed loader did not take the stop");
         tool->job = JOB_NONE;
         tool->want = tool->leave_after_stop ? OPCOM_TOOL_LEAVE : OPCOM_TOOL_STAY;
         return;
     }
     if (tool->fast_phase == SP_WRITE)
     {
-        ndboot_rx_clear(&tool->rx);
         fast_phase(tool, SP_GO);
-        send_frame(tool, 'G', go, 1);
+        if (loader_send(tool, 'G', go, 1) != 0)
+        {
+            fast_fail(tool, "the frame could not be sent");
+        }
         return;
     }
     stopped(tool);
@@ -1235,6 +1296,7 @@ static void stop_tick(OpcomTool *tool)
 static void fast_tick(OpcomTool *tool)
 {
     uint16_t w[NDBOOT_REPLY_MAX];
+    int got = 0;
     const OpcomCommand start = {.kind = OPCOM_START, .address = NDBOOT_IMAGE_LOAD};
 
     if ((tool->job == JOB_FAST) && tool->job_cancel)
@@ -1242,6 +1304,7 @@ static void fast_tick(OpcomTool *tool)
         /* Del ends it at once: in a silent phase nothing would ever drain the engine. The
            machine state stays as it is (Ronny, 20 December 2026). */
         opcom_reset(tool->opcom);
+        tool->lreq = 0;
         fast_fail(tool, "cancelled");
         return;
     }
@@ -1282,17 +1345,17 @@ static void fast_tick(OpcomTool *tool)
         break;
     case FP_PROBE:
     {
-        const int got = one_reply(tool, 'P', w, PING_MS);
+        const Answer answer = loader_answer(tool, w, &got, PING_MS);
 
-        if (got == 0)
+        if (answer == ANSWER_ACK)
+        {
+            fast_pinged(tool, w);
+        }
+        else if (answer != ANSWER_WAIT)
         {
             tool->f1_skipped = false; /* no loader runs: OPCOM answers, step 1 as before */
             ndboot_rx_clear(&tool->rx);
             fast_check(tool);
-        }
-        else if (got > 0)
-        {
-            fast_pinged(tool, w);
         }
         else
         {
@@ -1302,9 +1365,13 @@ static void fast_tick(OpcomTool *tool)
     }
     case FP_PING:
     {
-        const int got = one_reply(tool, 'P', w, PING_MS);
+        const Answer answer = loader_answer(tool, w, &got, PING_MS);
 
-        if (got == 0)
+        if (answer == ANSWER_ACK)
+        {
+            fast_pinged(tool, w);
+        }
+        else if (answer != ANSWER_WAIT)
         {
             /* the loader was started, so the state stays SPEED_LOADER: OPCOM does not answer
                now; S on the Files page stops it, load stays possible */
@@ -1312,10 +1379,6 @@ static void fast_tick(OpcomTool *tool)
             fast_fail(tool, "");
             (void)snprintf(tool->detail, sizeof tool->detail,
                            "speed loader started, no answer to PING");
-        }
-        else if (got > 0)
-        {
-            fast_pinged(tool, w);
         }
         else
         {
@@ -1331,13 +1394,17 @@ static void fast_tick(OpcomTool *tool)
         break;
     case FP_GO:
     {
-        const int got = one_reply(tool, 'G', w, REPLY_MS);
+        const Answer answer = loader_answer(tool, w, &got, REPLY_MS);
 
-        if (got == 0)
+        if (answer == ANSWER_SILENT)
         {
-            fast_fail(tool, "the loader did not answer GO");
+            fast_silent(tool);
         }
-        else if (got > 0)
+        else if ((answer == ANSWER_NAK) || (answer == ANSWER_BAD))
+        {
+            fast_fail(tool, "the loader did not take GO");
+        }
+        else if (answer == ANSWER_ACK)
         {
             /* the program runs: every value unknown, the screen cleared, the tool closes */
             tool->job = JOB_NONE;
@@ -1363,9 +1430,8 @@ static void fast_tick(OpcomTool *tool)
 
 /* S on the Files page, or F12, in the speed loader state: WAIT written at 171100 and jumped to;
    with the interrupt system off WAIT stops the CPU and OPCOM answers again (spec; nd100x
-   src/cpu/cpu_instr.c do_wait; unverified on a real ND-100). The block number 1 is that of a
-   first WRITE (NdBootProtocol.cs SendImageAsync starts at 1); whether the loader takes 1 again
-   after a load is unverified. */
+   src/cpu/cpu_instr.c do_wait; unverified on a real ND-100). The block number 1: the loader
+   only echoes it and keeps it as lastok (PROTOCOL.md 5A.2), so any number from 1 does. */
 static void stop_loader(OpcomTool *tool, bool then_leave)
 {
     const uint16_t payload[4] = {1u, STOP_ADDRESS, 1u, WAIT_WORD};
@@ -1373,9 +1439,11 @@ static void stop_loader(OpcomTool *tool, bool then_leave)
     tool->job = JOB_STOP;
     tool->job_cancel = false;
     tool->leave_after_stop = then_leave;
-    ndboot_rx_clear(&tool->rx);
     fast_phase(tool, SP_WRITE);
-    send_frame(tool, 'W', payload, 4);
+    if (loader_send(tool, 'W', payload, 4) != 0)
+    {
+        fast_fail(tool, "the frame could not be sent");
+    }
 }
 
 /* The answer to "Start at <entry>?": Yes sends GO and the tool closes when it is taken;
@@ -1391,9 +1459,11 @@ static void start_loaded(OpcomTool *tool, bool yes)
     }
     tool->job = JOB_FAST;
     tool->job_cancel = false;
-    ndboot_rx_clear(&tool->rx);
     fast_phase(tool, FP_GO);
-    send_frame(tool, 'G', entry, 1);
+    if (loader_send(tool, 'G', entry, 1) != 0)
+    {
+        fast_fail(tool, "the frame could not be sent");
+    }
 }
 
 /* Return on [load]: slow, word by word through OPCOM; the CPU stays stopped (spec). */

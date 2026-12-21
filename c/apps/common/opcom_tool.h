@@ -205,14 +205,15 @@ typedef struct
     int f2_done;     /**< step 2: words sent and taken */
     int f2_blocks;
     int f2_acked;          /**< blocks taken */
-    int f2_next;           /**< the next block to send, from 1 */
     int f2_sent;           /**< frames sent, resends counted */
-    int f2_silent;         /**< waits in a row with no answer */
+    int f2_silent;         /**< failed tries of the block being sent, in a row */
     int f3_done;           /**< step 3: words read back and the same */
     bool leave_after_stop; /**< F12 in the speed loader state: leave once it is stopped */
     uint16_t loader_base;  /**< from the loader's PING: what it keeps for itself */
     uint16_t loader_top;
     NdbootRx rx; /**< what the speed loader sent */
+    char lreq;   /**< the command letter of the one request to the speed loader that waits for
+                      its answer; 0 none (opcom_tool.c loader_send) */
     /* Saving (OPCOM_TOOL_SAVE) */
     char save_name[OPCOM_TOOL_NAME_MAX];
     size_t save_length;
