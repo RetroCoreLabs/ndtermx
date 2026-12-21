@@ -14,7 +14,7 @@ is the screen.
 | State | Meaning | What the tool can do |
 |---|---|---|
 | Stopped | OPCOM answers | everything |
-| Speed loader | NDBoot runs at 170000 (started with [ start ] or S on the Files page, or before a fast upload or download) | through the loader's W, R and G: Memory and Code (read, read one, write), Debug Run from (GO), Files (fast load, download), stop the speed loader; Log. Every other page is marked `-` and shows a warning box |
+| Speed loader | NDBoot runs at 170000 (started with [ start ] or S on the Files page, or before a fast upload or download) | through the loader's W, R and G: Memory and Code (read, read one, write), Debug Run from (GO), Files (fast load, download), stop the speed loader; Log. Every other page shows a warning box when opened |
 | Running | a program runs (run, breakpoint, boot) | nothing: the tool has closed |
 
 - The tool works only while the CPU is stopped. There is no Stop: once the CPU runs, OPCOM comes
@@ -55,7 +55,7 @@ is the screen.
   `stepped to 170005`), `Speed loader` while it runs, and on the right when the page was read
   (`read 12:41:05`, `read after step`, `not read since start`).
 - The chosen item is drawn black on white, in the list or in the page, whichever the keys go to.
-- Left: the list of pages; Space there reads the page beside it. Right: the chosen page. A page the state does not allow is marked `-` in the first column; the names never move.
+- Left: the list of pages; Space there reads the page beside it. Right: the chosen page. A page the state does not allow has no mark in the list (Ronny, 21 December 2026); it shows a warning box when opened. The names never move.
 - While a page is read, it fills as the values come: Registers and Scratch a level when its 8
   values are in, Int read register by register, Memory and Code word by word. A bar under the
   box shows how many of the values have come.

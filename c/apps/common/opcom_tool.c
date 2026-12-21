@@ -4328,13 +4328,12 @@ static void body_row(const OpcomTool *tool, int i, const char *page_text, char *
 
     if (i < OPCOM_TOOL_PAGES)
     {
-        const bool allowed = opcom_tool_page_allowed(tool->machine, (OpcomToolPage)i);
         const int pad = (LIST_COLS - 1) - (int)strlen(k_page_names[i]);
         /* the first column marks the row: chosen, opened, or not usable now; the name never
            moves (a mark in front of it pushed it right and skewed the list, 21 December 2026) */
-        const char *const lead = (i == (int)tool->page) ? (tool->in_page ? ">" : MARK)
-                                 : allowed              ? " "
-                                                        : "-";
+        /* no mark for a page that can not be used now: it says so in its own box when it is
+           opened, and the box title says SPEED LOADER RUNNING (Ronny, 21 December 2026) */
+        const char *const lead = (i == (int)tool->page) ? (tool->in_page ? ">" : MARK) : " ";
 
         (void)snprintf(left, sizeof left, "%s%s" OFF "%*s", lead, k_page_names[i],
                        (pad > 0) ? pad : 0, "");
@@ -4375,6 +4374,22 @@ static void read_bar(Writer *w, int row, int col, int width, int done, int total
 int opcom_tool_read_shown(const OpcomTool *tool)
 {
     return ((tool == NULL) || (tool->read_total <= 0)) ? -1 : read_now(tool);
+}
+
+int opcom_tool_progress(const OpcomTool *tool)
+{
+    if (tool == NULL)
+    {
+        return -1;
+    }
+    /* every count a page shows while something runs: the read's values, the words of a slow
+       upload or download, the steps of a fast one, a speed loader request. The board draws only
+       when this changes; with only the read counted, an upload's bar stood still to the end
+       (Ronny, ND-120, 21 December 2026) */
+    const int read = (tool->read_total > 0) ? read_now(tool) : 0;
+
+    return read + tool->job_done + tool->f1_done + tool->f2_done + tool->f2_sent +
+           tool->f3_done + tool->fast_phase + tool->lop_shown + tool->lop_left;
 }
 
 size_t opcom_tool_draw(const OpcomTool *tool, int rows, int cols, char *buf, size_t cap)
