@@ -1621,6 +1621,42 @@ static void test_tool_loader_read_silent(void)
     CHECK_INT(s_tool.machine, OPCOM_TOOL_SPEED_LOADER);
 }
 
+/* A download while the speed loader runs reads with READ, 128 words a frame, and gives the
+   BPUN to write; nothing goes through OPCOM. */
+static void test_tool_loader_download(void)
+{
+    static uint8_t bytes[2 + (NDBOOT_REPLY_MAX * 3)];
+    static const uint16_t k_first[] = {0u, 128u};
+    static const uint16_t k_second[] = {128u, 72u};
+    OpcomFile back;
+
+    tool_reset();
+    s_tool.machine = OPCOM_TOOL_SPEED_LOADER;
+    tool_page(OPCOM_TOOL_FILES);
+    s_tool.save_from = 0u;
+    s_tool.save_to = 199u;
+    (void)snprintf(s_tool.save_as, sizeof s_tool.save_as, "D.BPN");
+    s_tool.file_sel = 6; /* [ download ] */
+    sent_clear();
+    (void)tool_key(RT_HOST_RETURN);
+    (void)opcom_tool_tick(&s_tool, s_now, "12:43:00");
+    CHECK(sent_frame('R', k_first, 2));
+    opcom_feed(&s_op, bytes, loader_read_answer(0u, 128, 01000u, bytes));
+    (void)opcom_tool_tick(&s_tool, s_now, "12:43:00");
+    CHECK_INT(s_tool.job_done, 128);
+    CHECK(sent_frame('R', k_second, 2));
+    opcom_feed(&s_op, bytes, loader_read_answer(128u, 72, 01200u, bytes));
+    CHECK_INT(opcom_tool_tick(&s_tool, s_now, "12:43:01"), OPCOM_TOOL_SAVE);
+    CHECK_STR(s_tool.save_name, "D.BPN");
+    CHECK(strchr(s_sent, '\r') == NULL); /* no OPCOM command: those end with CR */
+    CHECK_INT(opcom_file_parse(opcom_tool_buffer(NULL), s_tool.save_length, &back), 0);
+    CHECK_INT(back.count, 200);
+    CHECK_INT(back.words[0], 01000);
+    CHECK_INT(back.words[199], 01307);
+    CHECK(back.checksum == back.sum);
+    CHECK_INT(s_tool.machine, OPCOM_TOOL_SPEED_LOADER);
+}
+
 /* A command with no answer after a start: the top line says the CPU state is unknown. */
 static void test_tool_state_unknown(void)
 {
@@ -1749,6 +1785,7 @@ int main(int argc, char **argv)
         {"tool_fast_resend_and_silent", test_tool_fast_resend_and_silent},
         {"tool_loader_memory", test_tool_loader_memory},
         {"tool_loader_read_silent", test_tool_loader_read_silent},
+        {"tool_loader_download", test_tool_loader_download},
         {"tool_state_unknown", test_tool_state_unknown},
         {"tool_stop_loader", test_tool_stop_loader},
         {"tool_loader_warns", test_tool_loader_warns},

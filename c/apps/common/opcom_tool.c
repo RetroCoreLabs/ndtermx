@@ -75,7 +75,8 @@ enum
     JOB_SLOW, /* slow load: word by word through OPCOM (spec "Files and loading") */
     JOB_SAVE, /* memory from A to B read and written as BPUN */
     JOB_FAST, /* fast load through the speed loader (fast_phase) */
-    JOB_STOP  /* stopping the speed loader with WAIT */
+    JOB_STOP, /* stopping the speed loader with WAIT */
+    JOB_LOADER_SAVE /* as JOB_SAVE, read with READ while the speed loader runs */
 };
 
 /* The phases of a fast load and of a stop (OpcomTool.fast_phase). */
@@ -570,16 +571,17 @@ static void take_ird(OpcomTool *tool, const Opcom *opcom)
     }
 }
 
-/* A dump of a save has come: its words go into the BPUN being built. */
-static void save_words(OpcomTool *tool, const Opcom *opcom)
+/* Words of a save have come (an OPCOM dump or a READ of the speed loader): they go into the
+   BPUN being built. */
+static void save_words(OpcomTool *tool, const uint16_t *words, int count)
 {
-    for (int i = 0; i < opcom->dump_count; i++)
+    for (int i = 0; i < count; i++)
     {
         tool->job_at =
-            opcom_file_put_word(s_file.bytes, sizeof s_file.bytes, tool->job_at, opcom->dump[i]);
-        tool->job_sum = (uint16_t)(tool->job_sum + opcom->dump[i]);
+            opcom_file_put_word(s_file.bytes, sizeof s_file.bytes, tool->job_at, words[i]);
+        tool->job_sum = (uint16_t)(tool->job_sum + words[i]);
     }
-    tool->job_done += opcom->dump_count;
+    tool->job_done += count;
 }
 
 /* size exemption: one case per tag */
@@ -723,7 +725,7 @@ static void on_done(void *ctx, const Opcom *opcom, const OpcomCommand *command, 
         tool->fast_ms = tool->now_ms;
         break;
     case TAG_SAVE:
-        save_words(tool, opcom);
+        save_words(tool, opcom->dump, opcom->dump_count);
         break;
     case TAG_IOX:
         tool->iox_read = value;
@@ -849,6 +851,34 @@ static void save_end(OpcomTool *tool)
 }
 
 static void fast_tick(OpcomTool *tool);
+static void loader_save_tick(OpcomTool *tool);
+
+/* The end of a transfer: the file is saved, or the top line says how far it came; a failure
+   already on the top line stays. */
+static void job_end(OpcomTool *tool)
+{
+    if (!tool->job_cancel && (tool->job_done >= tool->job_total))
+    {
+        if ((tool->job == JOB_SAVE) || (tool->job == JOB_LOADER_SAVE))
+        {
+            save_end(tool);
+        }
+        else
+        {
+            (void)snprintf(tool->detail, sizeof tool->detail, "loaded %d words", tool->job_done);
+        }
+    }
+    else if (strncmp(tool->detail, "failed", 6u) != 0)
+    {
+        (void)snprintf(tool->detail, sizeof tool->detail, "cancelled at %d of %d words",
+                       tool->job_done, tool->job_total);
+    }
+    else
+    {
+        /* the failure stays on the top line */
+    }
+    tool->job = JOB_NONE;
+}
 
 /* One pass of a running transfer: keep a few commands waiting, see if it is done. */
 static void job_tick(OpcomTool *tool)
@@ -860,6 +890,11 @@ static void job_tick(OpcomTool *tool)
     if ((tool->job == JOB_FAST) || (tool->job == JOB_STOP))
     {
         fast_tick(tool);
+        return;
+    }
+    if (tool->job == JOB_LOADER_SAVE)
+    {
+        loader_save_tick(tool);
         return;
     }
     while (!tool->job_cancel && (tool->job_next < tool->job_total) &&
@@ -884,31 +919,10 @@ static void job_tick(OpcomTool *tool)
             tool->job_next += (queue(tool, c, TAG_SAVE, 0) == 0) ? n : left;
         }
     }
-    if (!job_drained(tool))
+    if (job_drained(tool))
     {
-        return;
+        job_end(tool);
     }
-    if (!tool->job_cancel && (tool->job_done >= tool->job_total))
-    {
-        if (tool->job == JOB_SAVE)
-        {
-            save_end(tool);
-        }
-        else
-        {
-            (void)snprintf(tool->detail, sizeof tool->detail, "loaded %d words", tool->job_done);
-        }
-    }
-    else if (strncmp(tool->detail, "failed", 6u) != 0)
-    {
-        (void)snprintf(tool->detail, sizeof tool->detail, "cancelled at %d of %d words",
-                       tool->job_done, tool->job_total);
-    }
-    else
-    {
-        /* the failure stays on the top line */
-    }
-    tool->job = JOB_NONE;
 }
 
 /* The speed loader's words, parsed once from its BPUN image (ndboot_image.c). */
@@ -1258,6 +1272,65 @@ static void fast_read(OpcomTool *tool)
         }
     }
     tool->f3_done += n;
+}
+
+/* A download while the speed loader runs: READ blocks of up to NDBOOT_BLOCK words, one at a
+   time (loader_send), each checked (read_ok) and added to the BPUN. A NAK or a wrong answer
+   reads the same block again, SILENT_MAX times in a row at most; no answer ends it with "no
+   answer from the speed loader". Del ends it once the READ out has its answer. */
+static void loader_save_tick(OpcomTool *tool)
+{
+    uint16_t w[NDBOOT_REPLY_MAX];
+    int got = 0;
+    const int left = tool->job_total - tool->job_done;
+    const int n = (left < NDBOOT_BLOCK) ? left : NDBOOT_BLOCK;
+    const uint16_t address = (uint16_t)(tool->save_from + (unsigned)tool->job_done);
+
+    if (tool->lreq != 0)
+    {
+        const Answer answer = loader_answer(tool, w, &got, read_wait_ms(n));
+
+        if (answer == ANSWER_WAIT)
+        {
+            return;
+        }
+        if (answer == ANSWER_SILENT)
+        {
+            (void)snprintf(tool->detail, sizeof tool->detail, "%s", k_loader_silent);
+            tool->job = JOB_NONE;
+            return;
+        }
+        if ((answer == ANSWER_ACK) && read_ok(w, got, address, n))
+        {
+            save_words(tool, &w[2], n);
+            tool->f2_silent = 0;
+        }
+        else if (++tool->f2_silent >= SILENT_MAX)
+        {
+            (void)snprintf(tool->detail, sizeof tool->detail,
+                           "failed: the speed loader did not take a read");
+            tool->job = JOB_NONE;
+            return;
+        }
+        else
+        {
+            /* the same block is read again below */
+        }
+    }
+    if (tool->job_cancel || (tool->job_done >= tool->job_total))
+    {
+        job_end(tool);
+        return;
+    }
+    const int next = tool->job_total - tool->job_done;
+    const uint16_t ask[2] = {(uint16_t)(tool->save_from + (unsigned)tool->job_done),
+                             (uint16_t)((next < NDBOOT_BLOCK) ? next : NDBOOT_BLOCK)};
+
+    if (loader_send(tool, 'R', ask, 2) != 0)
+    {
+        (void)snprintf(tool->detail, sizeof tool->detail, "failed: the frame could not be sent");
+        tool->job = JOB_NONE;
+    }
 }
 
 /* The stop's last answer: OPCOM is back (spec "The machine states"; unverified on a real
@@ -1795,6 +1868,10 @@ static void save_start(OpcomTool *tool)
 {
     const int total = (int)tool->save_to - (int)tool->save_from + 1;
 
+    if (!loader_free(tool))
+    {
+        return; /* a page's request to the speed loader is out */
+    }
     if ((total < 1) || (tool->save_as[0] == '\0'))
     {
         (void)snprintf(tool->detail, sizeof tool->detail, "save: from, to and a name");
@@ -1808,7 +1885,10 @@ static void save_start(OpcomTool *tool)
         return;
     }
     tool->job_sum = 0u;
-    job_start(tool, JOB_SAVE, total);
+    tool->f2_silent = 0;
+    /* while the speed loader runs OPCOM does not answer: the words are read with READ */
+    job_start(tool, (tool->machine == OPCOM_TOOL_SPEED_LOADER) ? JOB_LOADER_SAVE : JOB_SAVE,
+              total);
 }
 
 void opcom_tool_file(OpcomTool *tool, const char *name, long length)
@@ -3652,7 +3732,7 @@ static int files_page(const OpcomTool *tool, char lines[][LINE_MAX])
     }
     else if (tool->job != JOB_NONE)
     {
-        const bool save = tool->job == JOB_SAVE;
+        const bool save = (tool->job == JOB_SAVE) || (tool->job == JOB_LOADER_SAVE);
         const uint16_t base = save ? tool->save_from : tool->file.load;
 
         (void)snprintf(lines[13], LINE_MAX, " %s", save ? "Download" : "Slow upload");
