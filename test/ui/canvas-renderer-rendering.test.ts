@@ -194,8 +194,10 @@ describe('CanvasRenderer Integration', () => {
 
       renderer.resize(40, 12);
 
-      expect(renderer.canvas.width).toBe(cw * 40);
-      expect(renderer.canvas.height).toBe(ch * 12);
+      // The canvas is the native size times a whole-number scale (900069c): 40x12 VT100 cells
+      // are 320x120, fitted into 800x400 at 2.5, drawn at 3 -> 960x360.
+      expect(renderer.canvas.width).toBe(cw * 40 * 3);
+      expect(renderer.canvas.height).toBe(ch * 12 * 3);
 
       term.dispose();
     });

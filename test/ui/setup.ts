@@ -138,3 +138,22 @@ HTMLCanvasElement.prototype.getContext = function (
   }
   return originalGetContext.call(this, contextId, options as any);
 };
+
+/*
+ * happy-dom does no layout: clientWidth and clientHeight are always 0, so
+ * CanvasRenderer._fitCanvasToContainer returns before it sizes the canvas and the
+ * canvas keeps the system-font size of the constructor. Give an element with an
+ * inline width/height in px that size, as a browser would, so the tests run the
+ * real sizing code. Elements without one stay 0, as before.
+ */
+function inlinePx(value: string): number {
+  return value.endsWith('px') ? Math.floor(parseFloat(value)) : 0;
+}
+Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
+  configurable: true,
+  get(this: HTMLElement): number { return inlinePx(this.style.width); },
+});
+Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
+  configurable: true,
+  get(this: HTMLElement): number { return inlinePx(this.style.height); },
+});

@@ -29,11 +29,14 @@ describe('CanvasRenderer', () => {
     renderer.dispose();
   });
 
-  it('should set canvas CSS to fill container', () => {
+  it('should size the canvas CSS to the container, keeping the aspect', () => {
+    // Since 80732f5 the CSS size is not 100%: _fitCanvasToContainer fits the native size
+    // (VT100 8x10 cells: 640x240) into the 800x400 container at one scale, 1.25 -> 800x300.
     const renderer = new CanvasRenderer(container, 80, 24, Themes.green);
+    renderer.setUseBitmapFont(true, 'vt100');
     const canvas = renderer.canvas;
-    expect(canvas.style.width).toBe('100%');
-    expect(canvas.style.height).toBe('100%');
+    expect(canvas.style.width).toBe('800px');
+    expect(canvas.style.height).toBe('300px');
     renderer.dispose();
   });
 

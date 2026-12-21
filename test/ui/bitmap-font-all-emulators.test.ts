@@ -69,11 +69,13 @@ describe('Bitmap font rendering — all emulators', () => {
       term.dispose();
     });
 
-    it('canvas should have pixelated image rendering', () => {
+    it('canvas should not be resampled by CSS', () => {
+      // Since 900069c the canvas is drawn at a whole-number multiple of the font, sized to the
+      // display pixels, so the browser scales nothing and needs no 'pixelated'.
       const term = new Terminal({ rows: 24, cols: 80, emulatorType: 'vt100' });
       term.open(container);
       const canvas = container.querySelector('canvas')!;
-      expect(canvas.style.imageRendering).toBe('pixelated');
+      expect(canvas.style.imageRendering).toBe('auto');
       term.dispose();
     });
 

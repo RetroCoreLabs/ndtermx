@@ -36,9 +36,14 @@ describe('Terminal resize', () => {
 
     term.resize(40, 12);
 
-    // Canvas should be smaller after resize to fewer cols/rows
-    expect(canvas.width).toBeLessThan(origWidth);
-    expect(canvas.height).toBeLessThan(origHeight);
+    // Fewer cells are drawn bigger (900069c): the canvas is the native size of 40x12 cells
+    // times a whole-number scale, here more than the 80x24 canvas was.
+    const renderer = (term as any)._renderer;
+    const scale = canvas.width / (renderer.charWidth * 40);
+    expect(Number.isInteger(scale) && scale >= 1).toBe(true);
+    expect(canvas.height).toBe(renderer.charHeight * 12 * scale);
+    expect(canvas.width).toBeGreaterThan(origWidth);
+    expect(origHeight).toBeGreaterThan(0);
   });
 
   it('should preserve buffer content after resize', () => {
