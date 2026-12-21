@@ -328,8 +328,9 @@ bool opcom_tool_page_allowed(OpcomToolMachine machine, OpcomToolPage page)
     if (machine == OPCOM_TOOL_SPEED_LOADER)
     {
         /* the loader answers only W R G P (spec): memory is read and written with R and W,
-           files are loaded and saved with them; the log is the tool's own */
-        return (page == OPCOM_TOOL_MEMORY) || (page == OPCOM_TOOL_CODE) ||
+           files are loaded and saved with them, Run from on the Debug page is a GO; the log is
+           the tool's own */
+        return (page == OPCOM_TOOL_DEBUG) || (page == OPCOM_TOOL_MEMORY) || (page == OPCOM_TOOL_CODE) ||
                (page == OPCOM_TOOL_FILES) || (page == OPCOM_TOOL_LOG);
     }
     return (unsigned)page < (unsigned)OPCOM_TOOL_PAGES;
@@ -1710,6 +1711,22 @@ static void loader_write(OpcomTool *tool, OpcomToolPage page, uint16_t address, 
     lop_send(tool);
 }
 
+/* Run from on the Debug page: GO to the address; when the loader takes it the program runs
+   and the tool closes, as after a start through OPCOM (spec "The machine states"). */
+static void loader_go(OpcomTool *tool, uint16_t address)
+{
+    if (!loader_free(tool))
+    {
+        return;
+    }
+    tool->lop = LOP_GO;
+    tool->lop_page = OPCOM_TOOL_DEBUG;
+    tool->lop_address = address;
+    tool->lop_whole = false;
+    tool->lop_tries = 0;
+    lop_send(tool);
+}
+
 /* The words of the READ out that have come go on the page as they come, before the CRC is
    checked; lop_fail makes them unknown again if the answer turns out wrong. */
 static void lop_show(OpcomTool *tool)
@@ -2384,6 +2401,15 @@ static void read_one(OpcomTool *tool)
 
 static void debug_letter(OpcomTool *tool, uint32_t c)
 {
+    if (tool->machine == OPCOM_TOOL_SPEED_LOADER)
+    {
+        /* the loader can only GO: step, break, master clear and ESC need OPCOM */
+        if (c == (uint32_t)'r')
+        {
+            loader_go(tool, tool->run_from);
+        }
+        return;
+    }
     if (c == (uint32_t)'z')
     {
         const OpcomCommand s = {.kind = OPCOM_STEP, .count = tool->step_count};
@@ -3879,6 +3905,9 @@ static const char *const k_bar_warn[][2] = {{"Return", "ok"}, {"F12", "stop+exit
 static const char *const k_bar_memory_loader[][2] = {
     {"Space", "read all"}, {"arrows", "move"}, {"PgUp/Dn", "page"}, {"F", "address"},
     {"Return", "read one"}, {"0-7 Ret", "set"},   {"Left", "list"},   {"F12", "stop+exit"}};
+static const char *const k_bar_debug_loader[][2] = {
+    {"R", "run from"}, {"Up/Dn", "field"}, {"0-7 Ret", "set"}, {"Left", "list"},
+    {"F12", "stop+exit"}};
 static const char *const k_bar_code_loader[][2] = {
     {"Space", "read all"}, {"Up/Dn", "line"}, {"PgUp/Dn", "page"}, {"F", "address"},
     {"Return", "read one"}, {"0-7 Ret", "set"},   {"Left", "list"},  {"F12", "stop+exit"}};
@@ -3946,6 +3975,7 @@ static KeyBar page_bar(const OpcomTool *tool)
     {
         static const KeyBar k_memory_loader = KEY_BAR(k_bar_memory_loader);
         static const KeyBar k_code_loader = KEY_BAR(k_bar_code_loader);
+        static const KeyBar k_debug_loader = KEY_BAR(k_bar_debug_loader);
 
         if (tool->page == OPCOM_TOOL_MEMORY)
         {
@@ -3954,6 +3984,10 @@ static KeyBar page_bar(const OpcomTool *tool)
         if (tool->page == OPCOM_TOOL_CODE)
         {
             return k_code_loader;
+        }
+        if (tool->page == OPCOM_TOOL_DEBUG)
+        {
+            return k_debug_loader;
         }
     }
     return (tool->edit != EDIT_NONE) ? k_edit : k_pages[tool->page];

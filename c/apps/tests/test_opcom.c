@@ -1454,7 +1454,7 @@ static void test_tool_fast_ping_silent(void)
     CHECK_INT(s_tool.machine, OPCOM_TOOL_SPEED_LOADER);
     CHECK_STR(s_tool.detail, "speed loader started, no answer to PING");
     (void)tool_key(RT_HOST_ESCAPE);
-    while (s_tool.page != OPCOM_TOOL_DEBUG)
+    while (s_tool.page != OPCOM_TOOL_REGISTERS)
     {
         (void)tool_key(RT_HOST_UP);
     }
@@ -1657,6 +1657,34 @@ static void test_tool_loader_download(void)
     CHECK_INT(s_tool.machine, OPCOM_TOOL_SPEED_LOADER);
 }
 
+/* Run from on the Debug page while the speed loader runs: GO to the address, and when the
+   loader takes it the tool closes as after a start; Z sends nothing. A GO with no answer keeps
+   the tool open and the state the speed loader's. */
+static void test_tool_loader_go(void)
+{
+    static const uint16_t k_go[] = {04000u};
+
+    tool_reset();
+    s_tool.machine = OPCOM_TOOL_SPEED_LOADER;
+    s_tool.run_from = 04000u;
+    tool_page(OPCOM_TOOL_DEBUG);
+    sent_clear();
+    (void)tool_text("z");
+    CHECK_INT((int)s_sent_len, 0);
+    (void)tool_text("r");
+    CHECK(sent_frame('G', k_go, 1));
+    s_now += 3001u;
+    CHECK_INT(opcom_tool_tick(&s_tool, s_now, "12:44:00"), OPCOM_TOOL_STAY);
+    CHECK_STR(s_tool.detail, "no answer from the speed loader");
+    CHECK_INT(s_tool.machine, OPCOM_TOOL_SPEED_LOADER);
+    sent_clear();
+    (void)tool_text("r");
+    CHECK(sent_frame('G', k_go, 1));
+    loader_says('G', k_go, 1);
+    CHECK_INT(opcom_tool_tick(&s_tool, s_now, "12:44:01"), OPCOM_TOOL_LEAVE);
+    CHECK(!s_tool.mem_known[0]);
+}
+
 /* A command with no answer after a start: the top line says the CPU state is unknown. */
 static void test_tool_state_unknown(void)
 {
@@ -1695,7 +1723,8 @@ static void test_tool_loader_warns(void)
 {
     tool_reset();
     s_tool.machine = OPCOM_TOOL_SPEED_LOADER;
-    (void)tool_key(RT_HOST_RIGHT); /* Debug */
+    (void)tool_key(RT_HOST_DOWN); /* Registers */
+    (void)tool_key(RT_HOST_RIGHT);
     CHECK(!s_tool.in_page);
     CHECK(s_tool.ask != 0);
     (void)tool_key(RT_HOST_RETURN);
@@ -1786,6 +1815,7 @@ int main(int argc, char **argv)
         {"tool_loader_memory", test_tool_loader_memory},
         {"tool_loader_read_silent", test_tool_loader_read_silent},
         {"tool_loader_download", test_tool_loader_download},
+        {"tool_loader_go", test_tool_loader_go},
         {"tool_state_unknown", test_tool_state_unknown},
         {"tool_stop_loader", test_tool_stop_loader},
         {"tool_loader_warns", test_tool_loader_warns},
