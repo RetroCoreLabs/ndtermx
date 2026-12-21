@@ -214,6 +214,20 @@ typedef struct
     NdbootRx rx; /**< what the speed loader sent */
     char lreq;   /**< the command letter of the one request to the speed loader that waits for
                       its answer; 0 none (opcom_tool.c loader_send) */
+    /* A request of a page to the speed loader: a READ of words, a WRITE of one word, a GO
+       (opcom_tool.c, "pages through the speed loader") */
+    int lop;              /**< 0 none, else what runs (opcom_tool.c) */
+    OpcomToolPage lop_page;  /**< the page it is for: Memory, Code or Debug */
+    uint16_t lop_address; /**< the first word of the READ out, the word written, or where GO goes */
+    int lop_left;         /**< words still to read, those of the READ out included */
+    int lop_asked;        /**< words of the READ out */
+    int lop_shown;        /**< words of it on the page so far */
+    bool lop_whole;       /**< a read of the whole page (Space): its bar, and the time stamped */
+    uint16_t lop_value;   /**< the word written */
+    uint16_t lop_seq;     /**< the number of the WRITE out */
+    int lop_tries;        /**< failed tries in a row */
+    uint16_t loader_seq;  /**< the number of the last single WRITE */
+    bool stop_wanted;     /**< F12 or S while a request runs: stop the loader when it ends */
     /* Saving (OPCOM_TOOL_SAVE) */
     char save_name[OPCOM_TOOL_NAME_MAX];
     size_t save_length;

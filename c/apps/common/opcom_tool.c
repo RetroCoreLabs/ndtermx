@@ -111,6 +111,15 @@ enum
 #define JOB_QUEUE  4   /* commands of a transfer waiting in the engine at most */
 #define SAVE_CHUNK 128 /* words a save reads with one dump */
 
+/* A request of a page to the speed loader (OpcomTool.lop). */
+enum
+{
+    LOP_NONE,
+    LOP_READ,  /* READ of the Memory or Code page, up to NDBOOT_BLOCK words a frame */
+    LOP_WRITE, /* WRITE of one word, then a READ of it */
+    LOP_GO     /* GO: Run from on the Debug page */
+};
+
 /* The Files page fields (OpcomTool.file_sel). */
 enum
 {
@@ -317,8 +326,10 @@ bool opcom_tool_page_allowed(OpcomToolMachine machine, OpcomToolPage page)
 {
     if (machine == OPCOM_TOOL_SPEED_LOADER)
     {
-        /* the loader answers only W R G P (spec): only loading and the log make sense */
-        return (page == OPCOM_TOOL_FILES) || (page == OPCOM_TOOL_LOG);
+        /* the loader answers only W R G P (spec): memory is read and written with R and W,
+           files are loaded and saved with them; the log is the tool's own */
+        return (page == OPCOM_TOOL_MEMORY) || (page == OPCOM_TOOL_CODE) ||
+               (page == OPCOM_TOOL_FILES) || (page == OPCOM_TOOL_LOG);
     }
     return (unsigned)page < (unsigned)OPCOM_TOOL_PAGES;
 }
@@ -489,6 +500,10 @@ static int read_now(const OpcomTool *tool)
         {
             now += values_of(&o->current) - ((o->dump_left > 0) ? o->dump_left : 0);
         }
+    }
+    if (tool->lop_whole && (tool->lop == LOP_READ))
+    {
+        now += tool->lop_shown; /* the words of the READ out that have come */
     }
     return (now < tool->read_total) ? now : tool->read_total;
 }
@@ -1436,6 +1451,12 @@ static void stop_loader(OpcomTool *tool, bool then_leave)
 {
     const uint16_t payload[4] = {1u, STOP_ADDRESS, 1u, WAIT_WORD};
 
+    tool->leave_after_stop = then_leave;
+    if (tool->lop != LOP_NONE)
+    {
+        tool->stop_wanted = true; /* one request at a time: the stop goes when this one ends */
+        return;
+    }
     tool->job = JOB_STOP;
     tool->job_cancel = false;
     tool->leave_after_stop = then_leave;
@@ -1466,9 +1487,286 @@ static void start_loaded(OpcomTool *tool, bool yes)
     }
 }
 
+/* ---- pages through the speed loader ------------------------------------------------------ */
+
+/* While the speed loader runs OPCOM does not answer, so the Memory and Code pages read with
+   READ and write with WRITE, and Run from on the Debug page is a GO (Ronny, 21 December 2026).
+   One request at a time (loader_send); a page request waits while a load or another request
+   runs. */
+
+/* The words of the page a request is for. */
+typedef struct
+{
+    uint16_t base;
+    uint16_t *words;
+    bool *known;
+    int size;
+} Window;
+
+static Window lop_window(OpcomTool *tool)
+{
+    if (tool->lop_page == OPCOM_TOOL_CODE)
+    {
+        return (Window){tool->code_base, tool->code, tool->code_known, OPCOM_TOOL_CODE_WORDS};
+    }
+    return (Window){tool->mem_base, tool->mem, tool->mem_known, OPCOM_TOOL_MEM_WORDS};
+}
+
+/* The loader takes a request from a page now: no load or stop runs and nothing is in flight. */
+static bool loader_free(OpcomTool *tool)
+{
+    if ((tool->job == JOB_NONE) && (tool->lreq == 0) && (tool->lop == LOP_NONE))
+    {
+        return true;
+    }
+    (void)snprintf(tool->detail, sizeof tool->detail, "the speed loader is busy");
+    return false;
+}
+
+static void lop_end(OpcomTool *tool)
+{
+    tool->lop = LOP_NONE;
+    if (tool->lop_whole)
+    {
+        tool->read_total = 0; /* the bar goes */
+        tool->lop_whole = false;
+    }
+    if (tool->stop_wanted)
+    {
+        tool->stop_wanted = false;
+        stop_loader(tool, tool->leave_after_stop);
+    }
+}
+
+/* The request failed: why on the top line. Words of a READ shown before its CRC was checked are
+   unknown again. */
+static void lop_fail(OpcomTool *tool, const char *why)
+{
+    if (tool->lop == LOP_READ)
+    {
+        const Window win = lop_window(tool);
+
+        for (int i = 0; i < tool->lop_shown; i++)
+        {
+            const int at = (int)(uint16_t)((unsigned)tool->lop_address + (unsigned)i - win.base);
+
+            if (at < win.size)
+            {
+                win.known[at] = false;
+            }
+        }
+    }
+    (void)snprintf(tool->detail, sizeof tool->detail, "%s", why);
+    lop_end(tool);
+}
+
+/* Send the request of tool->lop, the first time or again. */
+static void lop_send(OpcomTool *tool)
+{
+    int sent = -1;
+
+    if (tool->lop == LOP_READ)
+    {
+        const int n = (tool->lop_left < NDBOOT_BLOCK) ? tool->lop_left : NDBOOT_BLOCK;
+        const uint16_t ask[2] = {tool->lop_address, (uint16_t)n};
+
+        tool->lop_asked = n;
+        tool->lop_shown = 0;
+        sent = loader_send(tool, 'R', ask, 2);
+    }
+    else if (tool->lop == LOP_WRITE)
+    {
+        const uint16_t payload[4] = {tool->lop_seq, tool->lop_address, 1u, tool->lop_value};
+
+        sent = loader_send(tool, 'W', payload, 4);
+    }
+    else
+    {
+        const uint16_t go[1] = {tool->lop_address};
+
+        sent = loader_send(tool, 'G', go, 1);
+    }
+    if (sent != 0)
+    {
+        lop_fail(tool, "the frame could not be sent");
+    }
+}
+
+/* Read count words from address for page with READ frames; whole: Space, the whole page. */
+static void loader_read(OpcomTool *tool, OpcomToolPage page, uint16_t address, int count,
+                        bool whole)
+{
+    if (!loader_free(tool))
+    {
+        return;
+    }
+    tool->lop = LOP_READ;
+    tool->lop_page = page;
+    tool->lop_address = address;
+    tool->lop_left = count;
+    tool->lop_whole = whole;
+    tool->lop_tries = 0;
+    if (whole)
+    {
+        read_begin(tool, count);
+    }
+    lop_send(tool);
+}
+
+/* Write one word with WRITE, then read it back (spec: "Return writes and reads back"). Each
+   write has the next number from 1; the loader only echoes it and keeps it as lastok
+   (PROTOCOL.md 5A.2: seq 1..65535, 0 reserved). */
+static void loader_write(OpcomTool *tool, OpcomToolPage page, uint16_t address, uint16_t value)
+{
+    if (!loader_free(tool))
+    {
+        return;
+    }
+    tool->loader_seq = (uint16_t)(tool->loader_seq + 1u);
+    if (tool->loader_seq == 0u)
+    {
+        tool->loader_seq = 1u;
+    }
+    tool->lop = LOP_WRITE;
+    tool->lop_page = page;
+    tool->lop_address = address;
+    tool->lop_value = value;
+    tool->lop_seq = tool->loader_seq;
+    tool->lop_whole = false;
+    tool->lop_tries = 0;
+    lop_send(tool);
+}
+
+/* The words of the READ out that have come go on the page as they come, before the CRC is
+   checked; lop_fail makes them unknown again if the answer turns out wrong. */
+static void lop_show(OpcomTool *tool)
+{
+    uint16_t w[NDBOOT_REPLY_MAX];
+    const int got = ndboot_rx_peek(&tool->rx, 'R', w, NDBOOT_REPLY_MAX);
+    const int data = (got > 2) ? (got - 2) : 0; /* address and count first */
+    const int have = (data < tool->lop_asked) ? data : tool->lop_asked;
+    const Window win = lop_window(tool);
+
+    for (int i = tool->lop_shown; i < have; i++)
+    {
+        take_word((uint16_t)(tool->lop_address + (unsigned)i), w[2 + i], win.base, win.words,
+                  win.known, win.size);
+    }
+    if (have > tool->lop_shown)
+    {
+        tool->lop_shown = have;
+    }
+}
+
+/* An ACK that is the right answer to the request: its words are taken and the next request
+   goes. Returns false for an ACK that does not fit (it is sent again). */
+static bool lop_took(OpcomTool *tool, const uint16_t *w, int got)
+{
+    if (tool->lop == LOP_WRITE)
+    {
+        if (w[0] != tool->lop_seq)
+        {
+            return false;
+        }
+        tool->lop = LOP_READ; /* the word is read back */
+        tool->lop_left = 1;
+        tool->lop_tries = 0;
+        lop_send(tool);
+        return true;
+    }
+    if (tool->lop == LOP_GO)
+    {
+        if (w[0] != tool->lop_address)
+        {
+            return false;
+        }
+        tool->lop = LOP_NONE;
+        tool->machine = OPCOM_TOOL_STOPPED; /* the program runs; the tool closes */
+        forget_all(tool);
+        tool->want = OPCOM_TOOL_LEAVE;
+        return true;
+    }
+    if (!read_ok(w, got, tool->lop_address, tool->lop_asked))
+    {
+        return false;
+    }
+    const Window win = lop_window(tool);
+
+    for (int i = 0; i < tool->lop_asked; i++)
+    {
+        take_word((uint16_t)(tool->lop_address + (unsigned)i), w[2 + i], win.base, win.words,
+                  win.known, win.size);
+    }
+    if (tool->lop_whole)
+    {
+        tool->read_done += tool->lop_asked;
+    }
+    tool->lop_address = (uint16_t)(tool->lop_address + (unsigned)tool->lop_asked);
+    tool->lop_left -= tool->lop_asked;
+    tool->lop_shown = 0;
+    tool->lop_tries = 0;
+    if (tool->lop_left > 0)
+    {
+        lop_send(tool);
+        return true;
+    }
+    if (tool->lop_whole)
+    {
+        stamp(tool, tool->lop_page);
+    }
+    lop_end(tool);
+    return true;
+}
+
+/* One pass of a page request: the words that came, then its answer. A NAK, an answer that
+   cannot be read or one that does not fit sends the same frame again (PROTOCOL.md 5A.5: "for
+   PING, READ and GO, simply repeat the frame"; a WRITE carries its address, so twice does no
+   harm), SILENT_MAX times in a row at most. */
+static void lop_tick(OpcomTool *tool)
+{
+    uint16_t w[NDBOOT_REPLY_MAX];
+    int got = 0;
+
+    if (tool->lop == LOP_NONE)
+    {
+        return;
+    }
+    if (tool->lop == LOP_READ)
+    {
+        lop_show(tool);
+    }
+    const uint32_t wait_ms = (tool->lop == LOP_READ) ? read_wait_ms(tool->lop_asked) : REPLY_MS;
+    const Answer answer = loader_answer(tool, w, &got, wait_ms);
+
+    if (answer == ANSWER_WAIT)
+    {
+        return;
+    }
+    if (answer == ANSWER_SILENT)
+    {
+        lop_fail(tool, k_loader_silent);
+        return;
+    }
+    if ((answer == ANSWER_ACK) && lop_took(tool, w, got))
+    {
+        return;
+    }
+    tool->lop_tries++;
+    if (tool->lop_tries >= SILENT_MAX)
+    {
+        lop_fail(tool, "the speed loader did not take it");
+        return;
+    }
+    lop_send(tool);
+}
+
 /* Return on [load]: slow, word by word through OPCOM; the CPU stays stopped (spec). */
 static void load_start(OpcomTool *tool)
 {
+    if (!loader_free(tool))
+    {
+        return; /* a page's request to the speed loader is out */
+    }
     if (!tool->file_ok || (tool->file.count == 0u))
     {
         (void)snprintf(tool->detail, sizeof tool->detail, "no file to load");
@@ -1633,6 +1931,7 @@ OpcomToolAction opcom_tool_tick(OpcomTool *tool, uint64_t now_ms, const char *cl
     }
     take_partial(tool);
     job_tick(tool);
+    lop_tick(tool);
     if (tool->want != OPCOM_TOOL_STAY)
     {
         const OpcomToolAction want = tool->want;
@@ -1684,12 +1983,18 @@ static void edit_add(OpcomTool *tool, uint32_t c)
     }
 }
 
-/* Write the chosen word and read it back (spec: "Return writes and reads back"). */
+/* Write the chosen word and read it back (spec: "Return writes and reads back"); through the
+   speed loader while it runs. */
 static void write_word(OpcomTool *tool, uint16_t address, uint16_t value, int read_tag)
 {
     const OpcomCommand w = {.kind = OPCOM_WRITE_MEMORY, .address = address, .value = value};
     const OpcomCommand r = {.kind = OPCOM_READ_MEMORY, .address = address};
 
+    if (tool->machine == OPCOM_TOOL_SPEED_LOADER)
+    {
+        loader_write(tool, tool->page, address, value);
+        return;
+    }
     if (queue(tool, w, TAG_NONE, 0) == 0)
     {
         (void)queue(tool, r, read_tag, 0);
@@ -1881,9 +2186,26 @@ static void edit_event(OpcomTool *tool, const KeyEvent *event)
     }
 }
 
-/* Space: read the page again (spec: there is no automatic refresh). */
+/* Space: read the page again (spec: there is no automatic refresh). While the speed loader
+   runs only Memory and Code can be read, with READ. */
 static void refresh(OpcomTool *tool)
 {
+    if (tool->machine == OPCOM_TOOL_SPEED_LOADER)
+    {
+        if (tool->page == OPCOM_TOOL_MEMORY)
+        {
+            loader_read(tool, OPCOM_TOOL_MEMORY, tool->mem_base, OPCOM_TOOL_MEM_WORDS, true);
+        }
+        else if (tool->page == OPCOM_TOOL_CODE)
+        {
+            loader_read(tool, OPCOM_TOOL_CODE, tool->code_base, OPCOM_TOOL_CODE_WORDS, true);
+        }
+        else
+        {
+            /* nothing else can be read through the loader */
+        }
+        return;
+    }
     switch (tool->page)
     {
     case OPCOM_TOOL_DEBUG:
@@ -1932,9 +2254,13 @@ static bool page_has_reads(OpcomToolPage page)
     return (page <= OPCOM_TOOL_CODE) && (page != OPCOM_TOOL_INT_WRITE);
 }
 
-/* Whether Space reads something on the page. */
+/* Whether Space reads something on the page; through the speed loader only memory. */
 static bool can_read(const OpcomTool *tool)
 {
+    if (tool->machine == OPCOM_TOOL_SPEED_LOADER)
+    {
+        return (tool->page == OPCOM_TOOL_MEMORY) || (tool->page == OPCOM_TOOL_CODE);
+    }
     return page_has_reads(tool->page) || (tool->page == OPCOM_TOOL_BOOT);
 }
 
@@ -1963,6 +2289,11 @@ static void read_one(OpcomTool *tool)
             .address = (uint16_t)(mem ? (tool->mem_base + (unsigned)tool->mem_sel)
                                       : (tool->code_base + (unsigned)tool->code_sel))};
 
+        if (tool->machine == OPCOM_TOOL_SPEED_LOADER)
+        {
+            loader_read(tool, tool->page, r.address, 1, false); /* READ with count 1 */
+            return;
+        }
         (void)queue(tool, r, mem ? TAG_MEM_ONE : TAG_CODE_ONE, 0);
     }
     else
@@ -3463,6 +3794,14 @@ static const char *const k_bar_loader[][2] = {{"Up/Dn", "field"}, {"Lt/Rt", "cha
                                               {"Return", "do"},   {"S", "stop loader"},
                                               {"Esc", "list"},    {"F12", "stop+exit"}};
 static const char *const k_bar_warn[][2] = {{"Return", "ok"}, {"F12", "stop+exit"}};
+/* Memory and Code while the speed loader runs: the same keys, done with READ and WRITE; F12
+   stops the loader first */
+static const char *const k_bar_memory_loader[][2] = {
+    {"Space", "read all"}, {"arrows", "move"}, {"PgUp/Dn", "page"}, {"F", "address"},
+    {"Return", "read one"}, {"0-7 Ret", "set"},   {"Left", "list"},   {"F12", "stop+exit"}};
+static const char *const k_bar_code_loader[][2] = {
+    {"Space", "read all"}, {"Up/Dn", "line"}, {"PgUp/Dn", "page"}, {"F", "address"},
+    {"Return", "read one"}, {"0-7 Ret", "set"},   {"Left", "list"},  {"F12", "stop+exit"}};
 static const char *const k_bar_name[][2] = {{"type", "name"}, {"Return", "done"}, {"F12", "exit"}};
 static const char *const k_bar_console[][2] = {
     {"type", "line"}, {"Up/Dn", "earlier"}, {"Return", "send"}, {"F2", "hex"}, {"Esc", "back"},
@@ -3522,6 +3861,20 @@ static KeyBar page_bar(const OpcomTool *tool)
         (tool->edit == EDIT_NONE))
     {
         return k_loader;
+    }
+    if ((tool->machine == OPCOM_TOOL_SPEED_LOADER) && (tool->edit == EDIT_NONE))
+    {
+        static const KeyBar k_memory_loader = KEY_BAR(k_bar_memory_loader);
+        static const KeyBar k_code_loader = KEY_BAR(k_bar_code_loader);
+
+        if (tool->page == OPCOM_TOOL_MEMORY)
+        {
+            return k_memory_loader;
+        }
+        if (tool->page == OPCOM_TOOL_CODE)
+        {
+            return k_code_loader;
+        }
     }
     return (tool->edit != EDIT_NONE) ? k_edit : k_pages[tool->page];
 }

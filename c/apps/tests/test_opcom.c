@@ -1518,6 +1518,109 @@ static void test_tool_fast_resend_and_silent(void)
     CHECK_STR(s_tool.detail, "no answer from the speed loader");
 }
 
+/* The fake speed loader's answer to a READ of count words from address, memory word i being
+   value + i: ACK R, address, count, the words, the CRC (PROTOCOL.md 5A.3). Gives the bytes. */
+static size_t loader_read_answer(uint16_t address, int count, uint16_t value, uint8_t *bytes)
+{
+    uint16_t w[NDBOOT_REPLY_MAX];
+
+    w[0] = address;
+    w[1] = (uint16_t)count;
+    for (int i = 0; i < count; i++)
+    {
+        w[2 + i] = (uint16_t)(value + (unsigned)i);
+    }
+    w[2 + count] = ndboot_crc16(w, 2 + count);
+    bytes[0] = NDBOOT_ACK;
+    bytes[1] = (uint8_t)'R';
+    for (int i = 0; i < (count + 3); i++)
+    {
+        ndboot_encode(w[i], &bytes[2 + (3 * i)]);
+    }
+    return 2u + (3u * ((size_t)count + 3u));
+}
+
+static void sent_clear(void)
+{
+    s_sent_len = 0u;
+    s_sent[0] = '\0';
+}
+
+/* While the speed loader runs the Memory page reads with READ (128 words, one frame) and the
+   words come on the page as they come, with the bar; Return reads one word with READ 1; a value
+   and Return writes it with WRITE and reads it back. */
+static void test_tool_loader_memory(void)
+{
+    static uint8_t bytes[2 + (NDBOOT_REPLY_MAX * 3)];
+    static const uint16_t k_all[] = {0100u, 128u};
+    static const uint16_t k_one[] = {0100u, 1u};
+    static const uint16_t k_write[] = {1u, 0100u, 1u, 7u};
+    const uint16_t one[1] = {1u};
+
+    tool_reset();
+    s_tool.machine = OPCOM_TOOL_SPEED_LOADER;
+    s_tool.mem_base = 0100u;
+    tool_page(OPCOM_TOOL_MEMORY);
+    sent_clear();
+    (void)tool_text(" ");
+    CHECK(sent_frame('R', k_all, 2));
+    CHECK(strstr(s_sent, "0100<") == NULL); /* nothing through OPCOM */
+    const size_t length = loader_read_answer(0100u, 128, 01000u, bytes);
+
+    opcom_feed(&s_op, bytes, 2u + (3u * 12u)); /* address, count and 10 words */
+    (void)opcom_tool_tick(&s_tool, s_now, "12:42:00");
+    CHECK(s_tool.mem_known[9]);
+    CHECK(!s_tool.mem_known[10]);
+    CHECK_INT(s_tool.mem[9], 01011);
+    CHECK_INT(opcom_tool_read_shown(&s_tool), 10);
+    opcom_feed(&s_op, &bytes[38], length - 38u);
+    (void)opcom_tool_tick(&s_tool, s_now, "12:42:00");
+    CHECK(s_tool.mem_known[127]);
+    CHECK_INT(s_tool.mem[127], 01177);
+    CHECK_INT(opcom_tool_read_shown(&s_tool), -1);
+    CHECK_INT(s_tool.read[OPCOM_TOOL_MEMORY], OPCOM_TOOL_READ_AT);
+    sent_clear();
+    (void)tool_key(RT_HOST_RETURN);
+    CHECK(sent_frame('R', k_one, 2));
+    opcom_feed(&s_op, bytes, loader_read_answer(0100u, 1, 042u, bytes));
+    (void)opcom_tool_tick(&s_tool, s_now, "12:42:01");
+    CHECK_INT(s_tool.mem[0], 042);
+    sent_clear();
+    (void)tool_text("7");
+    (void)tool_key(RT_HOST_RETURN);
+    CHECK(sent_frame('W', k_write, 4));
+    loader_says('W', one, 1);
+    (void)opcom_tool_tick(&s_tool, s_now, "12:42:02");
+    CHECK(sent_frame('R', k_one, 2));
+    opcom_feed(&s_op, bytes, loader_read_answer(0100u, 1, 7u, bytes));
+    (void)opcom_tool_tick(&s_tool, s_now, "12:42:02");
+    CHECK_INT(s_tool.mem[0], 7);
+    CHECK_INT(s_tool.lop, 0);
+    CHECK_INT(s_tool.machine, OPCOM_TOOL_SPEED_LOADER);
+}
+
+/* A READ of the Code page that gets no answer: "no answer from the speed loader", the words
+   unknown, the bar gone, the state still the speed loader's. */
+static void test_tool_loader_read_silent(void)
+{
+    static const uint16_t k_code[] = {0200u, 15u};
+
+    tool_reset();
+    s_tool.machine = OPCOM_TOOL_SPEED_LOADER;
+    s_tool.code_base = 0200u;
+    tool_page(OPCOM_TOOL_CODE);
+    sent_clear();
+    (void)tool_text(" ");
+    CHECK(sent_frame('R', k_code, 2));
+    s_now += 10000u;
+    (void)opcom_tool_tick(&s_tool, s_now, "12:42:10");
+    CHECK_STR(s_tool.detail, "no answer from the speed loader");
+    CHECK(!s_tool.code_known[0]);
+    CHECK_INT(opcom_tool_read_shown(&s_tool), -1);
+    CHECK_INT(s_tool.lop, 0);
+    CHECK_INT(s_tool.machine, OPCOM_TOOL_SPEED_LOADER);
+}
+
 /* A command with no answer after a start: the top line says the CPU state is unknown. */
 static void test_tool_state_unknown(void)
 {
@@ -1644,6 +1747,8 @@ int main(int argc, char **argv)
         {"tool_fast_ping_silent", test_tool_fast_ping_silent},
         {"tool_fast_del", test_tool_fast_del},
         {"tool_fast_resend_and_silent", test_tool_fast_resend_and_silent},
+        {"tool_loader_memory", test_tool_loader_memory},
+        {"tool_loader_read_silent", test_tool_loader_read_silent},
         {"tool_state_unknown", test_tool_state_unknown},
         {"tool_stop_loader", test_tool_stop_loader},
         {"tool_loader_warns", test_tool_loader_warns},

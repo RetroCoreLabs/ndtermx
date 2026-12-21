@@ -105,4 +105,16 @@ bool ndboot_rx_text(NdbootRx *rx, const char *text);
  */
 int ndboot_rx_reply(NdbootRx *rx, char command, uint16_t *words, int cap, bool *nak);
 
+/**
+ * @brief The words of an ACK reply to a command that have come so far, the reply left in rx:
+ *        for showing a READ word by word while it comes.
+ * @param rx      The bytes kept.
+ * @param command The command letter.
+ * @param words   Gets the words: every complete group of three characters up to the first that
+ *                cannot be read.
+ * @param cap     Room in words.
+ * @return Words read, 0 or more; -1 when no ACK of that command is there (a NAK included).
+ */
+int ndboot_rx_peek(const NdbootRx *rx, char command, uint16_t *words, int cap);
+
 #endif

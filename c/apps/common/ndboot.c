@@ -152,26 +152,49 @@ static int reply_words(char command, const uint16_t *words, int have)
     }
 }
 
-int ndboot_rx_reply(NdbootRx *rx, char command, uint16_t *words, int cap, bool *nak)
+/* Where the first ACK or NAK followed by the command letter is; the bytes before it are text
+   (the banner, OPCOM's echo) that the host ignores (PROTOCOL.md 5). */
+static bool find_reply(const NdbootRx *rx, char command, size_t *start)
+{
+    for (size_t at = 0u; (at + 1u) < rx->length; at++)
+    {
+        const uint8_t b = rx->pending[at];
+
+        if (((b == NDBOOT_ACK) || (b == NDBOOT_NAK)) && (rx->pending[at + 1u] == (uint8_t)command))
+        {
+            *start = at;
+            return true;
+        }
+    }
+    return false;
+}
+
+int ndboot_rx_peek(const NdbootRx *rx, char command, uint16_t *words, int cap)
 {
     size_t start = 0u;
-    bool found = false;
+    int have = 0;
 
-    if ((rx == NULL) || (words == NULL) || (nak == NULL))
+    if ((rx == NULL) || (words == NULL) || !find_reply(rx, command, &start) ||
+        (rx->pending[start] != NDBOOT_ACK))
     {
         return -1;
     }
-    for (start = 0u; (start + 1u) < rx->length; start++)
+    for (size_t at = start + 2u; ((at + 3u) <= rx->length) && (have < cap); at += 3u)
     {
-        const uint8_t b = rx->pending[start];
-
-        if (((b == NDBOOT_ACK) || (b == NDBOOT_NAK)) && (rx->pending[start + 1u] == command))
+        if (ndboot_decode(&rx->pending[at], &words[have]) != 0)
         {
-            found = true;
             break;
         }
+        have++;
     }
-    if (!found)
+    return have;
+}
+
+int ndboot_rx_reply(NdbootRx *rx, char command, uint16_t *words, int cap, bool *nak)
+{
+    size_t start = 0u;
+
+    if ((rx == NULL) || (words == NULL) || (nak == NULL) || !find_reply(rx, command, &start))
     {
         return -1;
     }
