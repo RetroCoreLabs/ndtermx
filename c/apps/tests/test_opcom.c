@@ -1304,6 +1304,8 @@ static void test_tool_files(void)
     CHECK(back.checksum == back.sum);
 }
 
+static char s_draw[16384]; /* what opcom_tool_draw gave */
+
 /* The fake speed loader answers: ACK, the command, the words. */
 static void loader_says(char command, const uint16_t *words, int count)
 {
@@ -1359,6 +1361,9 @@ static void test_tool_fast(void)
     (void)opcom_tool_tick(&s_tool, s_now, "12:41:10");
     (void)opcom_tool_tick(&s_tool, s_now, "12:41:10");
     CHECK(sent_frame('R', k_read, 2));
+    /* the read back step is drawn inside the 18 body rows (it was written one past them) */
+    CHECK(opcom_tool_draw(&s_tool, 25, 80, s_draw, sizeof s_draw) > 0u);
+    CHECK(strstr(s_draw, "Checking what was sent") != NULL);
     back[4] = ndboot_crc16(back, 4);
     loader_says('R', back, 5);
     (void)opcom_tool_tick(&s_tool, s_now, "12:41:10");

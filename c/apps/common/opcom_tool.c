@@ -3145,12 +3145,16 @@ static void time_left(const OpcomTool *tool, int done, int total, char *out, siz
     (void)snprintf(out, cap, "%u:%02u left", seconds / 60u, seconds % 60u);
 }
 
-/* The three steps of a fast load, each with its bar while it runs (spec "Files and loading"). */
+/* The three steps of a fast load, each with its bar while it runs (spec "Files and loading").
+   Five lines at most: the Files page gives rows 13 to 17 of the 18 body rows. Step 1's bar is
+   shown only while step 1 runs, so steps 2 and 3 move up into its row; before, step 3's bar
+   was written to row 18, one past the end of the static lines array of opcom_tool_draw. */
 static void fast_lines(const OpcomTool *tool, char lines[][LINE_MAX])
 {
     const int phase = tool->fast_phase;
     const int count = (int)tool->file.count;
     char left[24];
+    int row = 1;
 
     if (tool->job == JOB_STOP)
     {
@@ -3172,20 +3176,22 @@ static void fast_lines(const OpcomTool *tool, char lines[][LINE_MAX])
         (void)snprintf(lines[0], LINE_MAX, " Putting the speed loader in   %d of %d words   %s",
                        tool->f1_done, tool->f1_total, left);
         progress_bar(tool->f1_done, tool->f1_total, lines[1]);
+        row = 2;
     }
-    if (phase >= FP_SEND)
+    if ((phase >= FP_SEND) && (row <= 1))
     {
         time_left(tool, tool->f2_done, count, left, sizeof left);
-        (void)snprintf(lines[2], LINE_MAX,
+        (void)snprintf(lines[row], LINE_MAX,
                        " Sending the file   %d of %d words   block %d of %d   %s   resent %d",
                        tool->f2_done, count, tool->f2_acked, tool->f2_blocks, left,
                        (tool->f2_sent > tool->f2_blocks) ? (tool->f2_sent - tool->f2_blocks) : 0);
-        progress_bar(tool->f2_done, count, lines[3]);
+        progress_bar(tool->f2_done, count, lines[row + 1]);
     }
-    if (phase >= FP_READ)
+    if ((phase >= FP_READ) && (row <= 1))
     {
-        (void)snprintf(lines[4], LINE_MAX, " Checking what was sent   %d of %d words", tool->f3_done, count);
-        progress_bar(tool->f3_done, count, lines[5]);
+        (void)snprintf(lines[row + 2], LINE_MAX, " Checking what was sent   %d of %d words",
+                       tool->f3_done, count);
+        progress_bar(tool->f3_done, count, lines[row + 3]);
     }
 }
 
