@@ -2944,7 +2944,7 @@ static void edit_line(const OpcomTool *tool, char *line)
     }
     if (tool->edit == EDIT_NAME)
     {
-        (void)snprintf(line, LINE_MAX, " Save as %s_", tool->save_as);
+        (void)snprintf(line, LINE_MAX, " As file %s_", tool->save_as);
         return;
     }
     switch (tool->page)
@@ -3221,13 +3221,13 @@ static int files_page(const OpcomTool *tool, char lines[][LINE_MAX])
                    mark(tool, tool->file_sel == FILE_HOW),
                    tool->fast ? "fast (speed loader)" : "slow (OPCOM)");
     (void)snprintf(lines[6], LINE_MAX, "%s[ upload ]" OFF, mark(tool, tool->file_sel == FILE_LOAD));
-    (void)snprintf(lines[8], LINE_MAX, "%sSave from: %06o" OFF,
+    (void)snprintf(lines[8], LINE_MAX, "%sDownload from: %06o" OFF,
                    mark(tool, tool->file_sel == FILE_SAVE_FROM), (unsigned)tool->save_from);
-    (void)snprintf(lines[9], LINE_MAX, "%sSave to  : %06o" OFF,
+    (void)snprintf(lines[9], LINE_MAX, "%sDownload to  : %06o" OFF,
                    mark(tool, tool->file_sel == FILE_SAVE_TO), (unsigned)tool->save_to);
-    (void)snprintf(lines[10], LINE_MAX, "%sSave as  : %s" OFF,
+    (void)snprintf(lines[10], LINE_MAX, "%sAs file      : %s" OFF,
                    mark(tool, tool->file_sel == FILE_SAVE_AS), tool->save_as);
-    (void)snprintf(lines[11], LINE_MAX, "%s[ save ]" OFF, mark(tool, tool->file_sel == FILE_SAVE));
+    (void)snprintf(lines[11], LINE_MAX, "%s[ download ]" OFF, mark(tool, tool->file_sel == FILE_SAVE));
     if (tool->machine == OPCOM_TOOL_SPEED_LOADER)
     {
         (void)snprintf(lines[12], LINE_MAX, " Speed loader at %06o..%06o",
@@ -3242,7 +3242,7 @@ static int files_page(const OpcomTool *tool, char lines[][LINE_MAX])
         const bool save = tool->job == JOB_SAVE;
         const uint16_t base = save ? tool->save_from : tool->file.load;
 
-        (void)snprintf(lines[13], LINE_MAX, " %s", save ? "Save" : "Slow upload");
+        (void)snprintf(lines[13], LINE_MAX, " %s", save ? "Download" : "Slow upload");
         progress_bar(tool->job_done, tool->job_total, lines[14]);
         progress_text(tool, (uint16_t)(base + (unsigned)tool->job_done), lines[15]);
     }

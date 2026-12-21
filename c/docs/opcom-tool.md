@@ -61,7 +61,7 @@ is the screen.
 | Code | one word per line: address, octal value, instruction | Up/Down line, PgUp/PgDn screen, F address, Return read one, number Return set, Space read all |
 | IOX | device, read value, write value | R read, W write, number Return set |
 | Boot | ALD now, boot device (ALD presets), [boot], [master clear + boot]; both ask "Boot from ...? Yes / Cancel" | Left/Right device, Return do |
-| Files | file, format, word count, load and entry address, checksum, how (slow / fast), [upload]; save memory from A to B as a BPUN file | Up/Down field, Left/Right change, Return do, Del cancel |
+| Files | file, format, word count, load and entry address, checksum, how (slow / fast), [upload]; download memory from A to B into a BPUN file, [download] | Up/Down field, Left/Right change, Return do, Del cancel |
 | Console | raw OPCOM: typed lines and answers, earlier lines | type, Up/Down earlier, Return send, Esc back |
 | Log | `To file: on/off`, then every exchange | H hex, A auto-scroll, Del clear, F save to file, L log to file on/off |
 

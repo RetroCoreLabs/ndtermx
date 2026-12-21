@@ -1292,7 +1292,7 @@ static void test_tool_files(void)
     (void)tool_key(RT_HOST_RETURN);
     CHECK_STR(s_tool.save_as, "M.BPN");
     (void)tool_key(RT_HOST_DOWN);
-    (void)tool_key(RT_HOST_RETURN); /* [ save ] */
+    (void)tool_key(RT_HOST_RETURN); /* [ download ] */
     (void)opcom_tool_tick(&s_tool, s_now, "12:41:09");
     pump();
     wait_ms(OPCOM_SETTLE_MS);
