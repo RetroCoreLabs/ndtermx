@@ -89,7 +89,6 @@ enum
     FP_BANNER,  /* wait for "enabled!" (NdBootProtocol.cs WaitForTextAsync, 3000 ms) */
     FP_PING,    /* PING: version, base, top */
     FP_SEND,    /* step 2: the file in checked blocks, go-back-N */
-    FP_READ,    /* step 3: read back and compare */
     FP_GO,      /* GO to the entry, after Yes */
     SP_WRITE,   /* stop: WAIT written at 171100 */
     SP_GO       /* stop: GO 171100 */
@@ -1168,7 +1167,6 @@ static void loader_start(OpcomTool *tool, int then)
     tool->f2_acked = 0;
     tool->f2_sent = 0;
     tool->f2_silent = 0;
-    tool->f3_done = 0;
     tool->f1_skipped = true; /* until the PING of the probe is found silent */
     send_ping(tool);
     if (tool->machine != OPCOM_TOOL_SPEED_LOADER)
@@ -1299,67 +1297,18 @@ static void fast_send(OpcomTool *tool)
         ((tool->f2_acked * NDBOOT_BLOCK) < count) ? (tool->f2_acked * NDBOOT_BLOCK) : count;
     if (tool->f2_acked >= tool->f2_blocks)
     {
-        fast_phase(tool, FP_READ);
-        return;
-    }
-    send_block(tool);
-}
-
-/* Step 3: READ each block back; the echo, the CRC and every word must be right
-   (NdBootProtocol.cs ReadAsync). The step is the spec's; RetroTerm's window does not do it. */
-static void fast_read(OpcomTool *tool)
-{
-    uint16_t w[NDBOOT_REPLY_MAX];
-    int got = 0;
-    const int off = tool->f3_done;
-    const int left = (int)tool->file.count - off;
-    const int n = (left < NDBOOT_BLOCK) ? left : NDBOOT_BLOCK;
-    const uint16_t address = (uint16_t)(tool->file.load + (unsigned)off);
-
-    if (left <= 0)
-    {
+        /* every block taken: ask "Start at <entry>?" at once, the entry from the file's
+           header, as RetroTerm's window does. The read-back check that stood here waited for
+           ever on the ND-120: its speed loader gave no answer to READ (Ronny's screenshot 23,
+           22 December 2026; cause not found yet) */
         tool->job = JOB_NONE;
         tool->ask = ASK_START;
         tool->ask_yes = false;
-        (void)snprintf(tool->detail, sizeof tool->detail, "loaded %u words, read back ok",
+        (void)snprintf(tool->detail, sizeof tool->detail, "uploaded %u words",
                        (unsigned)tool->file.count);
         return;
     }
-    if (tool->lreq == 0)
-    {
-        const uint16_t ask[2] = {address, (uint16_t)n};
-
-        if (loader_send(tool, 'R', ask, 2) != 0)
-        {
-            fast_fail(tool, "the frame could not be sent");
-        }
-        return;
-    }
-    const Answer answer = loader_answer(tool, w, &got, read_wait_ms(n));
-
-    if (answer == ANSWER_WAIT)
-    {
-        return;
-    }
-    if (answer == ANSWER_SILENT)
-    {
-        fast_silent(tool);
-        return;
-    }
-    if ((answer != ANSWER_ACK) || !read_ok(w, got, address, n))
-    {
-        fast_fail(tool, "a read came back wrong");
-        return;
-    }
-    for (int i = 0; i < n; i++)
-    {
-        if (w[2 + i] != s_file.words[off + i])
-        {
-            fast_fail(tool, "a word read back is not the one sent");
-            return;
-        }
-    }
-    tool->f3_done += n;
+    send_block(tool);
 }
 
 /* A download while the speed loader runs: READ blocks of up to NDBOOT_BLOCK words, one at a
@@ -1564,9 +1513,6 @@ static void fast_tick(OpcomTool *tool)
     }
     case FP_SEND:
         fast_send(tool);
-        break;
-    case FP_READ:
-        fast_read(tool);
         break;
     case FP_GO:
     {
@@ -3873,7 +3819,7 @@ static void fast_lines(const OpcomTool *tool, char lines[][LINE_MAX])
     {
         time_left(tool, tool->f1_done, tool->f1_total, left, sizeof left);
         (void)snprintf(lines[0], LINE_MAX, " %s  put in the speed loader",
-                       upload ? "Upload  step 1 of 3" : "Speed loader");
+                       upload ? "Upload  step 1 of 2" : "Speed loader");
         progress_bar(tool->f1_done, tool->f1_total, lines[1]);
         (void)snprintf(lines[2], LINE_MAX, " %d of %d words  %s", tool->f1_done, tool->f1_total,
                        left);
@@ -3881,18 +3827,12 @@ static void fast_lines(const OpcomTool *tool, char lines[][LINE_MAX])
     else if (phase == FP_SEND)
     {
         time_left(tool, tool->f2_done, count, left, sizeof left);
-        (void)snprintf(lines[0], LINE_MAX, " Upload  step 2 of 3  send");
+        (void)snprintf(lines[0], LINE_MAX, " Upload  step 2 of 2  send");
         progress_bar(tool->f2_done, count, lines[1]);
         (void)snprintf(lines[2], LINE_MAX, " %d of %d words  block %d/%d  resent %d  %s",
                        tool->f2_done, count, tool->f2_acked, tool->f2_blocks,
                        (tool->f2_sent > tool->f2_blocks) ? (tool->f2_sent - tool->f2_blocks) : 0,
                        left);
-    }
-    else if (phase == FP_READ)
-    {
-        (void)snprintf(lines[0], LINE_MAX, " Upload  step 3 of 3  check");
-        progress_bar(tool->f3_done, count, lines[1]);
-        (void)snprintf(lines[2], LINE_MAX, " %d of %d words", tool->f3_done, count);
     }
     else if (phase == FP_GO)
     {
@@ -3902,7 +3842,7 @@ static void fast_lines(const OpcomTool *tool, char lines[][LINE_MAX])
     {
         /* PING, the check at 170000, 170000!, the banner */
         (void)snprintf(lines[0], LINE_MAX, " %s  start the speed loader",
-                       upload ? "Upload  step 1 of 3" : "Speed loader");
+                       upload ? "Upload  step 1 of 2" : "Speed loader");
     }
 }
 
@@ -4389,7 +4329,7 @@ int opcom_tool_progress(const OpcomTool *tool)
     const int read = (tool->read_total > 0) ? read_now(tool) : 0;
 
     return read + tool->job_done + tool->f1_done + tool->f2_done + tool->f2_sent +
-           tool->f3_done + tool->fast_phase + tool->lop_shown + tool->lop_left;
+           tool->fast_phase + tool->lop_shown + tool->lop_left;
 }
 
 size_t opcom_tool_draw(const OpcomTool *tool, int rows, int cols, char *buf, size_t cap)

@@ -215,7 +215,6 @@ typedef struct
     int f2_acked;          /**< blocks taken */
     int f2_sent;           /**< frames sent, resends counted */
     int f2_silent;         /**< failed tries of the block being sent, in a row */
-    int f3_done;           /**< step 3: words read back and the same */
     bool leave_after_stop; /**< F12 in the speed loader state: leave once it is stopped */
     uint16_t loader_base;  /**< from the loader's PING: what it keeps for itself */
     uint16_t loader_top;

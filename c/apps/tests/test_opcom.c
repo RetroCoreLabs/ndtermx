@@ -1328,17 +1328,15 @@ static bool sent_frame(char command, const uint16_t *words, int count)
     return strstr(s_sent, (const char *)frame) != NULL;
 }
 
-/* Fast load with the speed loader already running: PING, the block, the read back, then
-   "Start at"; Yes sends GO and the tool closes with a clean screen. */
+/* Fast load with the speed loader already running: PING, the block, then "Start at" at
+   once; Yes sends GO and the tool closes with a clean screen. */
 static void test_tool_fast(void)
 {
     static const uint8_t k_file[] = {'1',  '0',  '/',  '!',  0x00, 0x08, 0x00, 0x02,
                                      0x00, 0x05, 0x00, 0x06, 0x00, 0x0B, 0x00, 0x00};
     static const uint16_t k_ping[] = {1u, 0xF000u, 0xF233u};
     static const uint16_t k_block[] = {1u, 010u, 2u, 5u, 6u};
-    static const uint16_t k_read[] = {010u, 2u};
     static const uint16_t k_go[] = {010u};
-    uint16_t back[5] = {010u, 2u, 5u, 6u, 0u};
     const uint16_t one[1] = {1u};
 
     tool_reset();
@@ -1356,16 +1354,12 @@ static void test_tool_fast(void)
     loader_says('W', one, 1);
     (void)opcom_tool_tick(&s_tool, s_now, "12:41:10");
     (void)opcom_tool_tick(&s_tool, s_now, "12:41:10");
-    CHECK(sent_frame('R', k_read, 2));
-    /* the read back step is drawn inside the 18 body rows (it was written one past them) */
-    CHECK(opcom_tool_draw(&s_tool, 25, 80, s_draw, sizeof s_draw) > 0u);
-    CHECK(strstr(s_draw, "Upload  step 3 of 3  check") != NULL);
-    back[4] = ndboot_crc16(back, 4);
-    loader_says('R', back, 5);
-    (void)opcom_tool_tick(&s_tool, s_now, "12:41:10");
-    (void)opcom_tool_tick(&s_tool, s_now, "12:41:10");
-    CHECK_INT(s_tool.f3_done, 2);
+    /* the last block taken: no read back (the ND-120's loader did not answer it), the
+       question comes at once, with the entry from the file's header */
+    CHECK(strstr(s_sent, "\001R") == NULL);
     CHECK(s_tool.ask != 0); /* Start at 000010? */
+    CHECK(opcom_tool_draw(&s_tool, 25, 80, s_draw, sizeof s_draw) > 0u);
+    CHECK(strstr(s_draw, "Start at 000010?") != NULL);
     (void)tool_key(RT_HOST_LEFT); /* Yes */
     (void)tool_key(RT_HOST_RETURN);
     CHECK(sent_frame('G', k_go, 1));
@@ -1809,7 +1803,7 @@ static void test_tool_slow_ask_yes(void)
     CHECK(sent_frame('W', block, NDBOOT_BLOCK + 3));
     CHECK(strstr(s_sent, "1000/") == NULL); /* nothing deposited through OPCOM */
     CHECK(opcom_tool_draw(&s_tool, 25, 80, s_draw, sizeof s_draw) > 0u);
-    CHECK(strstr(s_draw, "Upload  step 2 of 3  send") != NULL);
+    CHECK(strstr(s_draw, "Upload  step 2 of 2  send") != NULL);
 }
 
 /* Cancel in the same box goes on slow, through OPCOM; a download of more than 512 words asks

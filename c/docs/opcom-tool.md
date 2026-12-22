@@ -141,7 +141,9 @@ The page (layout A of the Files page review):
   an estimate from the characters on the line at 9600 baud: 30 ms a word for an upload, 9 ms
   a word for a download (`SLOW_UP_US`, `SLOW_DOWN_US` in `opcom_tool.c`; not measured).
 - Fast upload: step 1 put the speed loader in (skipped when it runs), step 2 send the file in
-  checked blocks, step 3 read back and check. The blocks go one at a time; a NAK, an unreadable
+  checked blocks. No read back: on the ND-120 the speed loader gave no answer to READ after an
+  upload and the check waited for ever (21 December 2026, cause not found yet). The blocks go
+  one at a time; a NAK, an unreadable
   answer or no answer sends the same block again (a block carries its address, so twice does no
   harm, PROTOCOL.md 7.2), five times in a row at most. Then the question
   "Start at <entry>? Yes / Cancel". Yes clears the screen, starts the program, closes the tool and
