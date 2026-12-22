@@ -7,6 +7,7 @@
 #include <stdio.h>
 
 #include "../src/font_internal.h"
+#include "../src/term_internal.h"
 #include "test_support.h"
 
 static const uint8_t *glyph(RtModel model, int font, uint32_t codepoint)
@@ -72,17 +73,77 @@ static void test_tdv(void)
     CHECK(glyph(RT_MODEL_TDV2200, 3, 0x7Eu) == g_rt_font_tdv2200[256 + 0x7E]);
 }
 
+/*
+ * A national position (# $ % & ' @ [ \ ] ^ _ ` { | } ~) is drawn as the ROM picture 100h + the
+ * byte the terminal stores for it, the table at U93 2A2C by position and national column (U93
+ * 2B2C; c/src/tdv2200.c store_bytes), as the 2200/9 S does: the stored attribute byte has bits
+ * 6-7 = 1, page 1 of the character ROM. Each of the 12 national columns of the set-up list
+ * (CSI n U, n = column + 1, U93 34F0), every position; and [ of each column against the ROM's
+ * own rows (965115 -2-, read 22 December 2026). The text of the cell stays the letter.
+ */
+static void check_bytes(const uint8_t *got, const uint8_t *want, int line);
+
 static void test_national(void)
 {
+    static const char k_positions[] = "#$%&'@[\\]^_`{|}~";
+    /* the stored byte of [ for national columns 0 to 11 (U93 2A8C-2A97) and its picture */
+    static const uint8_t k_bracket_byte[12] = {0x02u, 0x02u, 0x0Bu, 0x02u, 0x2Du, 0x14u,
+                                               0x0Bu, 0x2Du, 0x1Fu, 0x14u, 0x0Bu, 0x3Du};
+    // clang-format off
+    static const struct
+    {
+        uint8_t byte;
+        uint8_t rows[RT_TDV_HEIGHT];
+    } k_rom[] = { /* U63 965115 -2-, pictures 102, 10B, 12D, 114, 11F and 13D, scan lines 1-14 */
+        {0x02u, {0x00, 0x7E, 0x90, 0x90, 0x90, 0xFE, 0x90, 0x90, 0x90, 0x9E, 0x00, 0x00, 0x00, 0x00}},
+        {0x0Bu, {0x00, 0x44, 0x00, 0x38, 0x44, 0x82, 0xFE, 0x82, 0x82, 0x82, 0x00, 0x00, 0x00, 0x00}},
+        {0x2Du, {0x00, 0x3C, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x3C, 0x00, 0x00, 0x00, 0x00}},
+        {0x14u, {0x00, 0x30, 0x48, 0x48, 0x30, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}},
+        {0x1Fu, {0x00, 0x3C, 0x42, 0x80, 0x80, 0x80, 0x80, 0x80, 0x42, 0x3C, 0x10, 0x08, 0x04, 0x18}},
+        {0x3Du, {0x00, 0xE0, 0x40, 0x7C, 0x42, 0x42, 0x42, 0x7C, 0x40, 0xE0, 0x00, 0x00, 0x00, 0x00}},
+    };
+    // clang-format on
+    const RtSwitches on = {.extended = true, .grm = RT_GRM_SGR};
+
+    for (int column = 0; column < 12; column++)
+    {
+        Fixture f = open_fixture(RT_MODEL_TDV2200, &on);
+        char text[48];
+
+        (void)snprintf(text, sizeof text, "\x1b[%dU%s", column + 1, k_positions);
+        put(&f, text);
+        for (int at = 0; at < 16; at++)
+        {
+            const RtCell *const cell = &rt_term_row(f.t, 0)[at];
+            const unsigned picture = 0x100u + g_rt_tdv_national_store[at][column];
+
+            check_true(rt_font_glyph(RT_MODEL_TDV2200, cell) == g_rt_font_tdv2200[picture],
+                       __LINE__, text + 4);
+            check_int((int)rt_cell_unicode(cell), (unsigned char)k_positions[at], __LINE__,
+                      "the text stays the character");
+        }
+        const uint8_t *const bracket = rt_font_glyph(RT_MODEL_TDV2200, &rt_term_row(f.t, 0)[6]);
+
+        for (size_t i = 0u; i < (sizeof k_rom / sizeof k_rom[0]); i++)
+        {
+            if (k_rom[i].byte == k_bracket_byte[column])
+            {
+                check_bytes(bracket, k_rom[i].rows, __LINE__);
+            }
+        }
+        close_fixture(&f);
+    }
+    /* ESC % N: [ is drawn as the ROM's AE (column 0, stored 02), and its text is AE */
+    const RtSwitches norwegian = {.extended = true, .grm = RT_GRM_SGR,
+                                  .national = RT_NATIONAL_NORWEGIAN};
+    Fixture f = open_fixture(RT_MODEL_TDV2200, &norwegian);
+
+    put(&f, "[A");
+    CHECK_TDV(rt_font_glyph(RT_MODEL_TDV2200, &rt_term_row(f.t, 0)[0]), k_ae);
+    check_int((int)rt_cell_unicode(&rt_term_row(f.t, 0)[0]), 0xC6, __LINE__, "text AE");
+    CHECK_TDV(rt_font_glyph(RT_MODEL_TDV2200, &rt_term_row(f.t, 0)[1]), k_a);
+    close_fixture(&f);
     CHECK_TDV(glyph(RT_MODEL_TDV2200, 0, '['), k_bracket);
-    CHECK_TDV(glyph(RT_MODEL_TDV2200, 5, '['), k_ae);
-    CHECK_TDV(glyph(RT_MODEL_TDV2200, 6, 0x5Cu), k_o_dots);
-    CHECK_TDV(glyph(RT_MODEL_TDV2200, 7, 0x5Cu), k_o_dots);
-    CHECK_TDV(glyph(RT_MODEL_TDV2200, 7, '~'), k_sharp_s);
-    CHECK_TDV(glyph(RT_MODEL_TDV2200, 5, 'A'), k_a);
-    CHECK(glyph(RT_MODEL_TDV2200, 7, '@') == g_rt_font_tdv2200['@']);
-    CHECK(glyph(RT_MODEL_TDV2200, 5, '~') == g_rt_font_tdv2200['~']);
-    CHECK(glyph(RT_MODEL_TDV2200, 6, '|') == g_rt_font_tdv2200[28]);
 }
 
 /* Characters that came as UTF-8, and the labels of the keyboard. */
@@ -90,6 +151,7 @@ static void test_unicode(void)
 {
     CHECK_TDV(glyph(RT_MODEL_TDV2200, 0, 0xC6u), k_ae);
     CHECK_TDV(rt_font_tdv_unicode(0xD6u), k_o_dots);
+    CHECK_TDV(rt_font_tdv_unicode(0xDFu), k_sharp_s);
     CHECK_TDV(rt_font_tdv_unicode(0x2514u), k_corner);
     CHECK(rt_font_tdv_unicode(0xA7u) == g_rt_font_tdv2200[128 + 0x75]);
     CHECK(rt_font_tdv_unicode(0x2192u) == g_rt_font_tdv2200[128 + 0x79]);

@@ -31,6 +31,8 @@ export class TerminalCell {
    *   bit 1: doubleHeight
    *   bits 2-5: fontNumber (0-15)
    *   bits 6-8: fieldAttribute (0-7)
+   *   bit 9: a TDV 2200 national position stored on page 1 (tdvNationalByte)
+   *   bits 10-17: its stored byte
    */
   private _flags: number;
 
@@ -84,6 +86,19 @@ export class TerminalCell {
   }
   set fieldAttribute(value: number) {
     this._flags = (this._flags & ~(0x07 << 6)) | ((value & 0x07) << 6);
+  }
+
+  /**
+   * TDV 2200: the byte the terminal stores for a national position of the main set (the table
+   * at U93 2A2C, TDV2200NationalStore.ts), drawn as ROM picture 100h + the byte; -1 for any other
+   * cell. The codepoint stays the character, for the text of the screen.
+   */
+  get tdvNationalByte(): number {
+    return (this._flags & 0x200) !== 0 ? (this._flags >>> 10) & 0xFF : -1;
+  }
+  set tdvNationalByte(value: number) {
+    this._flags &= ~(0x1FF << 9);
+    if (value >= 0) this._flags |= 0x200 | ((value & 0xFF) << 10);
   }
 
   /** True if this cell has no meaningful content */

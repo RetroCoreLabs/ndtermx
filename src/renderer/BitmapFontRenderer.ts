@@ -8,6 +8,7 @@
 import { FontBase } from '../fonts/FontBase';
 import { CharacterAttributes, hasAttribute } from '../buffer/CharacterAttributes';
 import { PAGE_FONT_FIRST } from '../fonts/FontTDV2200';
+import type { TerminalCell } from '../buffer/TerminalCell';
 
 /** Attribute flags — imported values to avoid circular dependency */
 const ATTR_UNDERLINE = CharacterAttributes.Underline;
@@ -53,6 +54,18 @@ const UNICODE_TO_VT100_ROM: Map<number, number> = new Map([
   [0x00B0, 0x07], // degree
   [0x00B1, 0x08], // plus-minus
 ]);
+
+/**
+ * What a cell is drawn as: its codepoint in its font, or, for a TDV 2200 national position of
+ * the main set, its stored byte in page 1 (ROM picture 100h + the byte), as the C library's
+ * rt_font_glyph in c/src/font.c.
+ */
+export function cellGlyphSource(cell: TerminalCell): { code: number; font: number } {
+  const stored = cell.tdvNationalByte;
+  return stored >= 0
+    ? { code: stored, font: PAGE_FONT_FIRST }
+    : { code: cell.codepoint, font: cell.fontNumber };
+}
 
 export class BitmapFontRenderer {
   private readonly _font: FontBase;

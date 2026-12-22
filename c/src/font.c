@@ -5,7 +5,8 @@
  * Copyright (c) 2026 RetroTerm Contributors
  *
  * The ROM of the TDV 2200 has four sets of 128 glyphs: the main set, and the sets 2, 3 and 4 that
- * a cell names in its font. A cell of sets 5 to 7 is of the main set with national letters.
+ * a cell names in its font. A cell of sets 5 to 7 is of the main set with national letters; a
+ * national position of the main set is drawn from page 1 of the ROM by its stored byte.
  */
 #include <stdbool.h>
 
@@ -99,10 +100,18 @@ const uint8_t *rt_font_glyph(RtModel model, const RtCell *cell)
     {
         return g_rt_font_tdv2200[((cell->font - 1u) * SET_SIZE) + cell->codepoint];
     }
-    if ((cell->font >= 5u) && (cell->font <= 7u))
+    const bool main_set = (cell->font == 0u) || ((cell->font >= 5u) && (cell->font <= 7u));
+
+    if (main_set && (cell->alt_set == 0u) && ((cell->tdv_page >> 6u) == 1u))
     {
-        return rt_font_tdv_unicode(
-            rt_national_unicode((RtNational)(cell->font - 4), cell->codepoint));
+        /* A national position (# $ % & ' @ [ \ ] ^ _ ` { | } ~) of the main set: the TDV stores
+           it as a byte of the table at U93 2A2C by position and national column, with the
+           attribute byte's bits 6-7 = 1 (store_bytes in tdv2200.c), and draws ROM picture
+           100h + that byte, page 1 of U63. Fonts 5 to 7 (ESC % N, S, G) only say what the
+           letter is as text (rt_cell_unicode); the picture comes from the ROM, every column. */
+        const unsigned picture = 0x100u + cell->tdv_char;
+
+        return (picture < RT_TDV_ROM_GLYPHS) ? g_rt_font_tdv2200[picture] : NULL;
     }
     return rt_font_tdv_unicode(cell->codepoint);
 }

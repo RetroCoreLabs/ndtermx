@@ -18,12 +18,18 @@ import { TDVCharacterSetType, CHARSET_TYPE_TO_FONTNUM } from './components/TDVCh
 import { LINE_SIZE_ATTRIBUTES } from '../TerminalEmulatorBase';
 import { TerminalCell } from '../../buffer/TerminalCell';
 import { PAGE_FONT_FIRST } from '../../fonts/FontTDV2200';
+import { NATIONAL_POSITIONS, NATIONAL_STORE } from './TDV2200NationalStore';
 
 export class TDV2200Emulator extends TDVEmulatorBase {
   /** The page of the next character after ESC A to ESC L: 1 to 3, 0 none. */
   private _pendingPage = 0;
   /** What ESC A to ESC L add to the next character's byte: 0, 40h, 80h or C0h. */
   private _pendingPageAdd = 0;
+  /**
+   * 0 the set-up choice, or n of the last CSI n U (1-16), national column n - 1 (RAM 5821,
+   * U93 34F0); the C library's national_choice in c/src/term_internal.h.
+   */
+  private _nationalChoice = 0;
 
   // Component handlers
   private readonly _iso646Handler: TDVISO646VariantHandler;
@@ -100,6 +106,7 @@ export class TDV2200Emulator extends TDVEmulatorBase {
     this._g3CharacterSet = TDVCharacterSetType.GraphicsII;
     this._invokedCharacterSet = 0;
     if (this._iso646Handler) this._iso646Handler.reset();
+    this._nationalChoice = 0;
     if (this._characterSetManager) this._characterSetManager.reset();
     if (this._compatibilityHandler) this._compatibilityHandler.reset();
     if (this._dcsHandler) this._dcsHandler.reset();
@@ -185,7 +192,9 @@ export class TDV2200Emulator extends TDVEmulatorBase {
     // ESC % X — ISO 646 variant selection
     if (intermediates.length === 1 && intermediates[0] === 0x25) {
       this._iso646Handler.startExpectingVariant();
-      this._iso646Handler.handleVariantSelection(finalByte);
+      if (this._iso646Handler.handleVariantSelection(finalByte)) {
+        this._nationalChoice = 0; // the national column follows the new choice
+      }
       return;
     }
 
@@ -273,6 +282,10 @@ export class TDV2200Emulator extends TDVEmulatorBase {
       case 0x74: // 't' — NDDCHE (Delete Characters with Extent)
         this.handleDeleteCharactersWithExtent(parser);
         return true;
+      case 0x55: // 'U' — national set
+        if (parser.privateMarker !== 0) return false;
+        this.handleNationalCommand(parser);
+        return true;
       case 0x52: // 'R' — lamps off
         return this.handleLamps(parser, TDVMessageLampState.Off);
       case 0x53: // 'S' — lamps on
@@ -281,6 +294,33 @@ export class TDV2200Emulator extends TDVEmulatorBase {
         return this.handleLamps(parser, TDVMessageLampState.Blinking);
     }
     return false;
+  }
+
+  /**
+   * CSI n U, U93 34F0: 20 puts the set-up choice back (3504), 1 to 16 choose national column
+   * n - 1 (34FD), 17 and up are dropped (34FA). 0 stores FFh in the firmware (34FD); what the
+   * terminal then does is not read, so it is not carried out (the C library reports it).
+   */
+  private handleNationalCommand(parser: EscapeSequenceParser): void {
+    const n = parser.getParam(0, 0);
+    if (n === 20) this._nationalChoice = 0;
+    else if (n >= 1 && n <= 16) this._nationalChoice = n;
+  }
+
+  /**
+   * The national column (RAM 5821): the place of a nationality in the set-up list of Terminal
+   * Nationality (5F36: Norwegian 0, Danish 1, Swedish 2, SDS 3, USASCII 4, French 5, German 6,
+   * English 7, FAO 8, Swiss 9, Finnish 10, Icelandic 11). Here the set-up choice is the ESC %
+   * display set. The C library's national_column in c/src/tdv2200.c.
+   */
+  private nationalColumn(): number {
+    if (this._nationalChoice !== 0) return this._nationalChoice - 1;
+    switch (this._iso646Handler.currentISO646Variant) {
+      case TDV2200ISO646Variant.Norwegian: return 0;
+      case TDV2200ISO646Variant.Swedish: return 2;
+      case TDV2200ISO646Variant.German: return 6;
+      default: return 4;
+    }
   }
 
   /**
@@ -325,6 +365,24 @@ export class TDV2200Emulator extends TDVEmulatorBase {
 
   // --- Character Handling ---
 
+  /**
+   * The byte the TDV 2200/9 S stores for a national position (# $ % & ' @ [ \ ] ^ _ ` { | } ~)
+   * of the main set (fonts 0 and 5 to 7), drawn as ROM picture 100h + the byte; -1 for any other
+   * character. The table at U93 2A2C by position and national column (2B2C); after ESC N bit 7
+   * is set, after ESC O 30-4F become 80-9F and 50-6F become 00-1F (U93 28D1). The C library's
+   * store_bytes in c/src/tdv2200.c, which rt_font_glyph draws by.
+   */
+  private nationalStoredByte(codepoint: number, shift: number, fontNumber: number): number {
+    if (fontNumber !== 0 && (fontNumber < 5 || fontNumber > 7)) return -1;
+    const byte = (codepoint < 0x100 ? codepoint : 0x3F) & 0x7F;
+    const at = byte >= 0x20 ? NATIONAL_POSITIONS.indexOf(String.fromCharCode(byte)) : -1;
+    if (at < 0) return -1;
+    let stored = NATIONAL_STORE[at][this.nationalColumn()];
+    if (shift === 2) stored |= 0x80;
+    if (shift === 3 && byte >= 0x30 && byte <= 0x6F) stored = byte < 0x50 ? byte + 0x50 : byte - 0x50;
+    return stored;
+  }
+
   protected override handleCharacter(codepoint: number): void {
     // Save cursor position before writing
     const row = this.cursor.row;
@@ -333,6 +391,9 @@ export class TDV2200Emulator extends TDVEmulatorBase {
     // Determine font number based on SS2/SS3 or active character set
     let fontNumber = 0;
     let mappedCodepoint = codepoint;
+    const shift = this._characterSetManager.isSS2Active ? 2
+      : this._characterSetManager.isSS3Active ? 3 : 0;
+    const paged = this._pendingPage > 0;
 
     if (this._pendingPage > 0) {
       // after ESC A to ESC L: the stored byte, in font PAGE_FONT_FIRST + page - 1 (FontTDV2200)
@@ -395,6 +456,7 @@ export class TDV2200Emulator extends TDVEmulatorBase {
     cell.background = this.currentBackground;
     cell.fontNumber = fontNumber;
     cell.characterSet = this.characterSets[this.activeCharacterSet];
+    cell.tdvNationalByte = paged ? -1 : this.nationalStoredByte(codepoint, shift, fontNumber);
 
     // Advance cursor
     if (this.cursor.column < this.width - 1) {

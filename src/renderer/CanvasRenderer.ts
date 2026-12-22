@@ -15,7 +15,7 @@
 import { TerminalBuffer } from '../buffer/TerminalBuffer';
 import { CursorState, CursorStyle } from '../emulators/CursorState';
 import { SystemFontRenderer } from './SystemFontRenderer';
-import { BitmapFontRenderer } from './BitmapFontRenderer';
+import { BitmapFontRenderer, cellGlyphSource } from './BitmapFontRenderer';
 import { FontTDV2200 } from '../fonts/FontTDV2200';
 import { FontTDV2215 } from '../fonts/FontTDV2215';
 import { FontVT100 } from '../fonts/FontVT100';
@@ -231,8 +231,9 @@ export class CanvasRenderer {
 
           // Draw character with bitmap font
           if (cell.codepoint > 0x20 || cell.fontNumber > 0 || cell.characterSet === 2) {
+            const source = cellGlyphSource(cell);
             this._bitmapFontRenderer.drawCharacter(
-              ctx, cell.codepoint, cell.fontNumber, cell.attributes,
+              ctx, source.code, source.font, cell.attributes,
               x, y, fg, cw, ch, cell.characterSet,
             );
           }
@@ -350,8 +351,9 @@ export class CanvasRenderer {
 
             // Draw character with bitmap font
             if (cell.codepoint > 0x20 || cell.fontNumber > 0 || cell.characterSet === 2) {
+              const source = cellGlyphSource(cell);
               this._bitmapFontRenderer.drawCharacter(
-                ctx, cell.codepoint, cell.fontNumber, cell.attributes,
+                ctx, source.code, source.font, cell.attributes,
                 x, y, fg, cw, ch, cell.characterSet,
               );
             }
