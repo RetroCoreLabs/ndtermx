@@ -292,11 +292,17 @@ never copied. Research in `c/docs/research/tektronix/`.
         (Ronny, 10 December 2026: the board picture, not a step list, for the TDV 2200).
 2. [ ] The rest of the 4010 core. Built (`c/src/tek.c`, `c/src/tek4014.c`, `test_tek.c`): modes,
        address bytes, omitted bytes, incremental plot, line styles, CR back to text, character
-       sizes, margins, erase. Not built: bypass, and ESC SUB leaving the drawing mode (4014 manual).
+       sizes, margins, erase, and (615ff43, 22 December 2026) bypass and ESC SUB leaving graph
+       mode, from the 4014 user manual Table 2-1. Not built: the Extra byte's two low bits (the
+       picture is 1024 x 1024; 4096 needs a new store: a design question).
 3. [ ] The 4014 parts the C# lacks, from the manual: Extra byte (4096 x 4096), special point plot
        and intensity, beam modes, write-through; unit tests with the page of each rule.
 4. [x] Replies: TD720 identify, ESC ENQ status, GIN with the caller's position and key; tests.
-       Open: the 4014 status byte, 68h here and something else in the manual (`tek4014.c`, status).
+       Open, Ronny decides: the 4014 status byte. The manual ("Status Byte Definition", REV. C,
+       January 1977) gives bit 6 = 1, bit 7 = 0, bit 5 hard copy (0 = ready), bit 4 graph mode,
+       bit 3 graph mode (0 = graph), bit 2 margin 2, bit 1 auxiliary unit (0 = connected): 35h in
+       alpha here, 37h at margin 2, 39h in graph mode. The C# and the C send 68h (decision of
+       10 December 2026, `c/docs/tektronix.md`).
 5. [ ] Pixel drawer into `RtSurface`: built (`rt_td720_paint`, `rt_tek4014_paint`). Stored pictures
        of the corpus to compare with: not built.
 6. [ ] `rt_tek_encode` and the round-trip test.
@@ -434,7 +440,7 @@ Order: bugs first, then cleanup, then new work.
        Ronny tries CR with SINTRAN on the line.
 3. [ ] By hand (Ronny): the keys changed on 14 December 2026 (Ctrl with RETURN, LF, DEL, HOME
        and the arrows), FUNK on the left Windows key, PC Tab, Backspace, HJELP, SLUTT, PUSH.
-4. [ ] Phase 8 items not built: bypass; ESC SUB leaving the drawing mode; the 4014 status byte
+4. [ ] Phase 8 items not built (bypass and ESC SUB done 22 December 2026, 615ff43): the 4014 status byte
        (68h here); stored pictures to compare with; 1b memory per program; 3 the 4014's finer
        points and beam modes; 6 encode; 9 tek2plot; 12 drawing for new programs; 13 pictures
        in ndterm's shell window (Ronny chooses how first).
