@@ -10,7 +10,8 @@
  *   LF key and CTRL+J send LF, CTRL+M sends CR                  keys.json D13, C7, B7
  * test_tdv_spec runs those cases one by one. Here are the streams a host really sends: long
  * listings, reads cut at any byte, and the late LF of a terminal that sends CR LF for Return.
- * Not measured, so not tested: CR or LF in the middle of an escape sequence.
+ * CR or LF inside ESC [, CSI 32 h and l, and RETURN with Echo Internal: the test_measured_ cases
+ * at the end, measured on the firmware on 22 December 2026.
  *
  * SPDX-License-Identifier: MIT
  * Copyright (c) 2026 RetroTerm Contributors
@@ -210,12 +211,192 @@ static void test_keys_send(void)
     }
 }
 
+/*
+ * The cases measured on the TDV 2200/9 S firmware on 22 December 2026 (RetroCore runs U93 and U32,
+ * a fresh boot per case, the host bytes one at a time; the raw log is
+ * docs/spec/TDV1200/ROM/measured-cr-lf-so-csi-x-2026-12-22.txt in the C# RetroTerm repository).
+ * State A is set-up Extended Control Off with Graphic Rendition Attr, state B Extended Control On
+ * with Graphic Rendition SGR. Rows and columns here count from 0; the log counts from 1.
+ */
+static Fixture measured_fixture(bool state_b, bool crlf)
+{
+    const RtSwitches sw = {.extended = state_b,
+                           .grm = state_b ? RT_GRM_SGR : RT_GRM_ATTR,
+                           .cr_is_crlf = crlf,
+                           .national = RT_NATIONAL_NORWEGIAN}; /* the set-ups measured */
+
+    return open_fixture(RT_MODEL_TDV2200, &sw);
+}
+
+/* The two stored bytes of a cell. */
+static void check_stored(const Fixture *f, int row, int col, int stored, int page, int line)
+{
+    const RtCell *cell = &rt_term_row(f->t, row)[col];
+
+    check_int(cell->tdv_char, stored, line, "stored character");
+    check_int(cell->tdv_page, page, line, "stored attribute");
+}
+
+/* Host 41 42 0D 43: CR goes to column 0, and with set-up CRLF to column 0 of the next row. Log
+   "(b) host 41 42 0D 43" of all four set-ups. */
+static void test_measured_host_cr(void)
+{
+    for (int b = 0; b < 2; b++)
+    {
+        for (int crlf = 0; crlf < 2; crlf++)
+        {
+            Fixture f = measured_fixture(b != 0, crlf != 0);
+
+            put(&f, "AB\rC");
+            if (crlf != 0)
+            {
+                CHECK_ROW(&f, 0, "AB");
+                CHECK_ROW(&f, 1, "C");
+                CHECK_CURSOR(&f, 1, 1);
+            }
+            else
+            {
+                CHECK_ROW(&f, 0, "CB");
+                CHECK_CURSOR(&f, 0, 1);
+            }
+            close_fixture(&f);
+        }
+    }
+}
+
+/* CSI 32 h sets CRLF and CSI 32 l sets CR, in state B: nothing is sent and the cursor stays.
+   Log "(c) after CSI 32h" and "(c) after CSI 32l" of set-ups B CR and B CRLF. */
+static void test_measured_csi_32(void)
+{
+    for (int crlf = 0; crlf < 2; crlf++)
+    {
+        Fixture f = measured_fixture(true, crlf != 0);
+
+        put(&f, "\x1b[32h");
+        CHECK_CURSOR(&f, 0, 0);
+        CHECK_STR(f.sent, "");
+        put(&f, "AB\rC");
+        CHECK_ROW(&f, 1, "C");
+        CHECK_CURSOR(&f, 1, 1);
+        close_fixture(&f);
+
+        f = measured_fixture(true, crlf != 0);
+        put(&f, "\x1b[32l");
+        CHECK_CURSOR(&f, 0, 0);
+        CHECK_STR(f.sent, "");
+        put(&f, "AB\rC");
+        CHECK_ROW(&f, 0, "CB");
+        CHECK_CURSOR(&f, 0, 1);
+        close_fixture(&f);
+    }
+}
+
+/* State B: CR or LF inside ESC [ does not act, and ends the sequence; what follows is text.
+   41 42 1B 5B 0D 31 6D 41 shows A B 1 m A with the cursor after it, with CR and with CRLF.
+   Without the control, ESC [ 1 m is SGR and only A is shown. Log "(d)" of set-ups B CR, B CRLF. */
+static void test_measured_control_in_csi_state_b(void)
+{
+    static const char *const k_controls[] = {"\r", "\n"};
+
+    for (int crlf = 0; crlf < 2; crlf++)
+    {
+        for (size_t c = 0u; c < 2u; c++)
+        {
+            Fixture f = measured_fixture(true, crlf != 0);
+            char text[16];
+
+            (void)snprintf(text, sizeof text, "AB\x1b[%s1mA", k_controls[c]);
+            put(&f, text);
+            CHECK_ROW(&f, 0, "AB1mA");
+            CHECK_ROW(&f, 1, "");
+            CHECK_CURSOR(&f, 0, 5);
+            close_fixture(&f);
+        }
+        Fixture f = measured_fixture(true, crlf != 0);
+
+        put(&f, "AB\x1b[1mA");
+        CHECK_ROW(&f, 0, "ABA");
+        CHECK_CURSOR(&f, 0, 3);
+        close_fixture(&f);
+    }
+}
+
+/* State A: ESC [ is no sequence, the [ is drawn (stored 02/40, the national position) and CR and
+   LF after it act as anywhere. Log "(d)" of set-ups A CR and A CRLF. */
+static void test_measured_control_after_esc_state_a(void)
+{
+    for (int crlf = 0; crlf < 2; crlf++)
+    {
+        Fixture f = measured_fixture(false, crlf != 0);
+
+        put(&f, "AB\x1b[1mA");
+        CHECK_ROW(&f, 0, "AB[1mA");
+        check_stored(&f, 0, 2, 0x02, 0x40, __LINE__);
+        CHECK_CURSOR(&f, 0, 6);
+        close_fixture(&f);
+
+        f = measured_fixture(false, crlf != 0);
+        put(&f, "AB\x1b[\r1mA");
+        if (crlf != 0)
+        {
+            CHECK_ROW(&f, 0, "AB[");
+            CHECK_ROW(&f, 1, "1mA");
+            CHECK_CURSOR(&f, 1, 3);
+        }
+        else
+        {
+            CHECK_ROW(&f, 0, "1mA");
+            CHECK_CURSOR(&f, 0, 3);
+        }
+        close_fixture(&f);
+
+        f = measured_fixture(false, crlf != 0);
+        put(&f, "AB\x1b[\n1mA");
+        CHECK_ROW(&f, 0, "AB[");
+        CHECK_ROW(&f, 1, "   1mA");
+        CHECK_CURSOR(&f, 1, 6);
+        close_fixture(&f);
+    }
+}
+
+/* RETURN sends 0D alone in every set-up and after CSI 32 h or l (log "(a) RETURN C13" and
+   "(c) RETURN after CSI 32h/l"); the key does not look at the terminal's switches. With Echo
+   Internal and CRLF the cursor goes to column 0 of the next row (log "Q1(e) echo"): the program's
+   local echo feeds the sent 0D to the terminal (apps/common/session.c), so the CR of the terminal
+   does that; here the 0D is fed as the echo would. */
+static void test_measured_return_and_echo(void)
+{
+    for (int crlf = 0; crlf < 2; crlf++)
+    {
+        for (int extended = 0; extended < 2; extended++)
+        {
+            const RtKeyModes modes = {.extended = extended != 0};
+            uint8_t bytes[RT_KEYS_MAX];
+            const RtKeyPress press =
+                rt_keys_tdv_host(RT_HOST_RETURN, 0u, &modes, bytes, sizeof bytes);
+
+            check_int(press.bytes, 1, __LINE__, "one byte");
+            check_int(bytes[0], 0x0D, __LINE__, "CR");
+        }
+        Fixture f = measured_fixture(false, crlf != 0);
+
+        put(&f, "\r");
+        CHECK_CURSOR(&f, (crlf != 0) ? 1 : 0, 0);
+        close_fixture(&f);
+    }
+}
+
 int main(int argc, char **argv)
 {
     static const TestCase k_tests[] = {
         {"basics", test_basics},           {"listing", test_listing},
         {"full_line", test_full_line},     {"cut_anywhere", test_cut_anywhere},
         {"late_linefeed", test_late_linefeed}, {"keys_send", test_keys_send},
+        {"measured_host_cr", test_measured_host_cr},
+        {"measured_csi_32", test_measured_csi_32},
+        {"measured_control_in_csi_state_b", test_measured_control_in_csi_state_b},
+        {"measured_control_after_esc_state_a", test_measured_control_after_esc_state_a},
+        {"measured_return_and_echo", test_measured_return_and_echo},
     };
 
     return run_tests(k_tests, sizeof k_tests / sizeof k_tests[0], (argc > 1) ? argv[1] : NULL);
