@@ -5,6 +5,7 @@
  * Copyright (c) 2026 RetroTerm Contributors
  */
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -1034,10 +1035,108 @@ static void test_screen_text(void)
     close_fixture(&f);
 }
 
+/*
+ * Measured on the TDV 2200/9 S firmware, 22 December 2026 (docs/spec/TDV1200/ROM/
+ * measured-cr-lf-so-csi-x-2026-12-22.txt in the C# RetroTerm repository, "Q2"): in state A
+ * (Extended Control Off, Graphic Rendition Attr) host 0E 41 42 43 44 0F 45. Every byte between
+ * SO and SI writes an attribute mark, stored 11/0F, and moves the cursor; from the first mark on,
+ * the rest of the screen has attribute 01 (reverse); E is drawn in column 4 (log column 5) and
+ * stored 45. Rows and columns count from 0 here.
+ */
+static void test_measured_so_block(void)
+{
+    const RtSwitches sw = {.grm = RT_GRM_ATTR, .national = RT_NATIONAL_NORWEGIAN};
+    Fixture f = open_fixture(RT_MODEL_TDV2200, &sw);
+
+    put(&f, "\x0e");
+    CHECK_CURSOR(&f, 0, 0);
+    put(&f, "ABCD");
+    CHECK_CURSOR(&f, 0, 4);
+    put(&f, "\x0f");
+    CHECK_CURSOR(&f, 0, 4);
+    put(&f, "E");
+    CHECK_CURSOR(&f, 0, 5);
+    for (int col = 0; col < 4; col++)
+    {
+        const RtCell *cell = &rt_term_row(f.t, 0)[col];
+
+        check_int(cell->tdv_char, 0x11, __LINE__, "mark stored");
+        check_int(cell->tdv_page, 0x0F, __LINE__, "mark attribute");
+        check_true(cell->field != 0u, __LINE__, "an attribute mark");
+    }
+    check_int(rt_term_row(f.t, 0)[4].tdv_char, 0x45, __LINE__, "E stored");
+    CHECK_CELL(&f, 0, 4, 'E', RT_ATTR_REVERSE);
+    CHECK_CELL(&f, 0, 5, ' ', RT_ATTR_REVERSE);
+    CHECK_CELL(&f, 24, 79, ' ', RT_ATTR_REVERSE);
+    close_fixture(&f);
+}
+
+/* Fill rows 1 to 25 (log numbering) as the measurement did: row 1 a, rows 23, 24, 25 b, c, d,
+   columns 1 to 79, column 80 left empty. */
+static void fill_for_erase(Fixture *f)
+{
+    static const char k_fill[] = {'a', 'b', 'c', 'd'};
+    static const int k_rows[] = {1, 23, 24, 25};
+    char text[96];
+
+    for (size_t i = 0u; i < 4u; i++)
+    {
+        int at = snprintf(text, sizeof text, "\x1b[%d;1H", k_rows[i]);
+
+        memset(&text[at], k_fill[i], 79u);
+        text[at + 79] = '\0';
+        put(f, text);
+    }
+}
+
+/*
+ * CSI n X, measured on the TDV 2200/9 S firmware, 22 December 2026 (same log, "Q3", state B):
+ * the erase starts at the cursor, runs on over the row ends, and stops after row 25 when n is
+ * larger than what is left: it does not wrap to row 1 and is not refused. The cursor stays, and
+ * an erased cell is stored 00.
+ */
+static void test_measured_erase_chars_past_rows(void)
+{
+    Fixture f = open_fixture(RT_MODEL_TDV2200, NULL);
+
+    fill_for_erase(&f);
+    put(&f, "\x1b[25;70H\x1b[20X");
+    CHECK_CURSOR(&f, 24, 69);
+    for (int col = 59; col < 69; col++)
+    {
+        CHECK_CELL(&f, 24, col, 'd', 0);
+    }
+    for (int col = 69; col < 80; col++)
+    {
+        CHECK_CELL(&f, 24, col, ' ', 0);
+        check_int(rt_term_row(f.t, 24)[col].tdv_char, 0, __LINE__, "erased cell stored");
+    }
+    CHECK_CELL(&f, 0, 0, 'a', 0);
+    CHECK_CELL(&f, 0, 78, 'a', 0);
+    close_fixture(&f);
+
+    f = open_fixture(RT_MODEL_TDV2200, NULL);
+    fill_for_erase(&f);
+    put(&f, "\x1b[24;70H\x1b[100X");
+    CHECK_CURSOR(&f, 23, 69);
+    CHECK_CELL(&f, 23, 68, 'c', 0);
+    for (int col = 69; col < 80; col++)
+    {
+        CHECK_CELL(&f, 23, col, ' ', 0);
+    }
+    CHECK_ROW(&f, 24, "");
+    CHECK_CELL(&f, 22, 78, 'b', 0);
+    CHECK_CELL(&f, 0, 0, 'a', 0);
+    CHECK_CELL(&f, 0, 78, 'a', 0);
+    close_fixture(&f);
+}
+
 int main(int argc, char **argv)
 {
     static const TestCase k_tests[] = {
         {"size", test_size},
+        {"measured_so_block", test_measured_so_block},
+        {"measured_erase_chars_past_rows", test_measured_erase_chars_past_rows},
         {"end_of_line_stop", test_end_of_line_stop},
         {"end_of_line_wrap", test_end_of_line_wrap},
         {"control_codes", test_control_codes},

@@ -117,13 +117,19 @@ static void edit_chars(RtTerm *t, uint8_t final)
     int end = shift_end(t);
     int limit = (final == 'X') ? (t->rows * t->cols) - here : t->cols - t->col;
 
-    if (count > limit) /* 2215 7.9.3; ICH and DCH: at most 81 minus the active position */
+    if (final == 'X')
+    {
+        /* ECH runs on over the row ends and stops after the last row when the count is larger
+           than what is left: no wrap to row 1, not refused, the cursor stays. Measured on the
+           TDV 2200/9 S firmware, 22 December 2026 (CSI 25;70 H CSI 20 X and CSI 24;70 H
+           CSI 100 X; measured-cr-lf-so-csi-x-2026-12-22.txt in the C# RetroTerm repository).
+           2215 7.9.3 says a count past the end is not carried out; for X the firmware does
+           not do that. */
+        erase_span(t, here, here + ((count < limit) ? count : limit) - 1);
+    }
+    else if (count > limit) /* 2215 7.9.3; ICH and DCH: at most 81 minus the active position */
     {
         rt_report_sequence(t, "CSI count", final);
-    }
-    else if (final == 'X')
-    {
-        erase_span(t, here, here + count - 1);
     }
     else if (end < t->col)
     {
