@@ -5,6 +5,9 @@
  * modifier byte, a reserved byte and up to 6 usages of keys held (HID 1.11, appendix B.1). A
  * key is "pressed" when its usage is in a report and was not in the one before.
  *
+ * The tuh_* callbacks here run inside the USB interrupt (usb_host_task.h): they fill the tables
+ * of this file and pass keys, mouse reports and log lines on to handlers that only queue them.
+ *
  * SPDX-License-Identifier: MIT
  * Copyright (c) 2026 RetroTerm Contributors
  */
@@ -18,7 +21,7 @@
 #include "pc_layout.h"
 #include "retroterm/rt_keys.h"
 #include "usb_devices.h"
-#include "usb_serial.h"
+#include "usb_host_task.h"
 #include "tusb.h"
 #include "win_key.h"
 
@@ -553,32 +556,27 @@ void usb_keyboard_start(UsbKeyboardHandler handler, void *context)
     say("usb: host start ", 0u, 0u, 0u);
     const tusb_rhport_init_t host = {.role = TUSB_ROLE_HOST, .speed = TUSB_SPEED_AUTO};
 
-    say(tusb_init(BOARD_TUH_RHPORT, &host) ? "usb: host running" : "usb: host FAILED", 0u, 0u, 0u);
-}
-
-void usb_keyboard_poll(void)
-{
-    /* also called while the SD card is busy (board_sd_set_waiting); a card write started from
-       inside TinyUSB must not run TinyUSB again inside itself */
-    static bool s_running;
-
-    if (s_running)
+    if (!tusb_init(BOARD_TUH_RHPORT, &host))
     {
+        say("usb: host FAILED", 0u, 0u, 0u);
         return;
     }
-    s_running = true;
-    tuh_task();
-    usb_serial_pump(); /* the line's bytes to send, out after TinyUSB has run (usb_serial.h) */
-    s_running = false;
+    say("usb: host running", 0u, 0u, 0u); /* before the interrupt: say is not locked here */
+    if (usb_host_task_start() != 0)
+    {
+        say("usb: host task FAILED: no interrupt or timer, USB does not run", 0u, 0u, 0u);
+    }
 }
 
 int usb_keyboard_count(void)
 {
     int count = 0;
 
+    usb_host_lock(); /* s_keyboards is written by tuh_hid_mount_cb, in the USB interrupt */
     for (size_t i = 0u; i < MAX_KEYBOARDS; i++)
     {
         count += s_keyboards[i].used ? 1 : 0;
     }
+    usb_host_unlock();
     return count;
 }

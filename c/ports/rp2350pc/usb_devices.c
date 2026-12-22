@@ -1,6 +1,10 @@
 /*
  * usb_devices.c - the list of usb_devices.h.
  *
+ * The list is written only by TinyUSB callbacks, inside the USB interrupt with its lock held
+ * (usb_host_task.h). The functions the main loop calls (usb_devices_count, _present, _report)
+ * take that lock while they read it, so they never see a device half written.
+ *
  * SPDX-License-Identifier: MIT
  * Copyright (c) 2026 RetroTerm Contributors
  */
@@ -10,6 +14,7 @@
 #include <string.h>
 
 #include "icons.h"
+#include "usb_host_task.h"
 #include "tusb.h"
 
 typedef struct
@@ -97,7 +102,7 @@ void usb_devices_name(uint8_t address, const char *maker, const char *product)
     }
 }
 
-int usb_devices_count(void)
+static int count_devices(void)
 {
     int n = 0;
 
@@ -115,7 +120,7 @@ bool usb_devices_has(uint8_t address, UsbKind kind)
     return (d != NULL) && ((d->kinds & (unsigned)kind) != 0u);
 }
 
-bool usb_devices_present(UsbKind kind)
+static bool is_present(UsbKind kind)
 {
     for (int i = 0; i < USB_DEVICES_MAX; i++)
     {
@@ -138,7 +143,7 @@ static void add(char lines[USB_DEVICES_LINES][USB_DEVICES_LINE_LEN + 1u], int *c
     }
 }
 
-int usb_devices_report(char lines[USB_DEVICES_LINES][USB_DEVICES_LINE_LEN + 1u])
+static int make_report(char lines[USB_DEVICES_LINES][USB_DEVICES_LINE_LEN + 1u])
 {
     static const struct
     {
@@ -202,5 +207,32 @@ int usb_devices_report(char lines[USB_DEVICES_LINES][USB_DEVICES_LINE_LEN + 1u])
     {
         add(lines, &count, "No USB device seen. The PC cable in USB-PGM1 keeps the hub off.");
     }
+    return count;
+}
+
+int usb_devices_count(void)
+{
+    usb_host_lock();
+    const int n = count_devices();
+
+    usb_host_unlock();
+    return n;
+}
+
+bool usb_devices_present(UsbKind kind)
+{
+    usb_host_lock();
+    const bool present = is_present(kind);
+
+    usb_host_unlock();
+    return present;
+}
+
+int usb_devices_report(char lines[USB_DEVICES_LINES][USB_DEVICES_LINE_LEN + 1u])
+{
+    usb_host_lock();
+    const int count = make_report(lines);
+
+    usb_host_unlock();
     return count;
 }

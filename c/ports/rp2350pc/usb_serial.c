@@ -3,6 +3,11 @@
  * (usb_serial_choose, by TinyUSB CDC index), or the first that connects, through the TinyUSB CDC
  * host (class/cdc/cdc_host.h of the TinyUSB in tinyusb-version.txt).
  *
+ * The tuh_cdc_* callbacks and usb_serial_pump run inside the USB interrupt (usb_host_task.h).
+ * The public functions the main loop calls take usb_host_lock around TinyUSB and around the
+ * state the callbacks share (s_line, s_want, s_frame); the static helpers do not, as the
+ * callbacks call them with the lock already held.
+ *
  * SPDX-License-Identifier: MIT
  * Copyright (c) 2026 RetroTerm Contributors
  */
@@ -13,6 +18,7 @@
 #include "byte_ring.h"
 #include "tusb.h"
 #include "usb_devices.h"
+#include "usb_host_task.h"
 
 #define NO_LINE 0xFFu
 #define PUMP_BYTES 64u /* bytes moved per step from a ring to TinyUSB or back: a choice */
@@ -28,7 +34,7 @@ static cdc_line_coding_t s_frame = {.bit_rate = 9600u,
                                     .stop_bits = CDC_LINE_CODING_STOP_BITS_1,
                                     .parity = CDC_LINE_CODING_PARITY_NONE,
                                     .data_bits = 8u};
-static uint8_t s_line = NO_LINE; /* TinyUSB CDC index of the line */
+static volatile uint8_t s_line = NO_LINE; /* TinyUSB CDC index of the line */
 static int s_want = -1;          /* the CDC index chosen; -1: the first that comes */
 static cdc_line_coding_t s_coding; /* kept: the request is answered after the call returns */
 static UsbSerialLog s_log;
@@ -90,14 +96,28 @@ uint32_t usb_serial_send_lost(void)
     return s_tx.lost;
 }
 
+/* Is the line's adapter there? TinyUSB is called: only with the lock held. */
+static bool line_is_up(void)
+{
+    const uint8_t line = s_line;
+
+    return (line != NO_LINE) && tuh_cdc_mounted(line);
+}
+
 bool usb_serial_is_open(void)
 {
-    return (s_line != NO_LINE) && tuh_cdc_mounted(s_line);
+    usb_host_lock();
+    const bool up = line_is_up();
+
+    usb_host_unlock();
+    return up;
 }
 
 size_t usb_serial_write(const uint8_t *bytes, size_t length)
 {
-    if (!usb_serial_is_open() || (bytes == NULL))
+    /* no TinyUSB call and no lock here: s_line is one byte, and usb_serial_pump drops what
+       waits when the adapter has gone */
+    if ((s_line == NO_LINE) || (bytes == NULL))
     {
         return 0u;
     }
@@ -112,7 +132,7 @@ void usb_serial_pump(void)
     uint8_t bytes[PUMP_BYTES];
     const uint8_t line = s_line;
 
-    if ((line == NO_LINE) || !tuh_cdc_mounted(line))
+    if (!line_is_up())
     {
         drain(&s_tx); /* no adapter: dropped, as a write with no line is */
         return;
@@ -171,15 +191,19 @@ int usb_serial_set_frame(uint32_t baud, int data_bits, char parity, int stop_bit
     default:
         return -1;
     }
-    s_frame = (cdc_line_coding_t){.bit_rate = baud,
-                                  .stop_bits = (stop_bits == 2) ? CDC_LINE_CODING_STOP_BITS_2
-                                                                : CDC_LINE_CODING_STOP_BITS_1,
-                                  .parity = cdc_parity,
-                                  .data_bits = (uint8_t)data_bits};
-    if (usb_serial_is_open())
+    const cdc_line_coding_t frame = {.bit_rate = baud,
+                                     .stop_bits = (stop_bits == 2) ? CDC_LINE_CODING_STOP_BITS_2
+                                                                   : CDC_LINE_CODING_STOP_BITS_1,
+                                     .parity = cdc_parity,
+                                     .data_bits = (uint8_t)data_bits};
+
+    usb_host_lock(); /* tuh_cdc_mount_cb reads s_frame */
+    s_frame = frame;
+    if (line_is_up())
     {
         send_frame(s_line);
     }
+    usb_host_unlock();
     return 0;
 }
 
@@ -226,7 +250,8 @@ void tuh_cdc_mount_cb(uint8_t idx)
     send_frame(idx);
 }
 
-void usb_serial_choose(int want)
+/* usb_serial_choose with the lock held. */
+static void choose(int want)
 {
     s_want = want;
     if ((s_line != NO_LINE) && ((want < 0) || (want == (int)s_line)))
@@ -244,6 +269,13 @@ void usb_serial_choose(int want)
             return;
         }
     }
+}
+
+void usb_serial_choose(int want)
+{
+    usb_host_lock();
+    choose(want);
+    usb_host_unlock();
 }
 
 /* Names of well-known adapter chips by USB vendor and product id (from the ids the vendors'
@@ -271,6 +303,7 @@ int usb_serial_list(UsbSerialPort ports[USB_SERIAL_MAX])
 {
     int count = 0;
 
+    usb_host_lock();
     for (uint8_t idx = 0u; (idx < CFG_TUH_CDC) && (count < USB_SERIAL_MAX); idx++)
     {
         tuh_itf_info_t info;
@@ -287,6 +320,7 @@ int usb_serial_list(UsbSerialPort ports[USB_SERIAL_MAX])
         (void)snprintf(ports[count].name, sizeof ports[count].name, "%s", chip_name(vid, pid));
         count++;
     }
+    usb_host_unlock();
     return count;
 }
 

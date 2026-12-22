@@ -20,8 +20,10 @@ typedef void (*UsbKeyboardLog)(const char *line, void *context);
 typedef void (*UsbKeyboardHandler)(const KeyEvent *event, uint8_t usage, void *context);
 
 /**
- * @brief Start USB as host. Uses the RP2350's one USB controller, so USB serial is not there.
- * @param handler Called from usb_keyboard_poll for each key.
+ * @brief Start USB as host, and the interrupt that runs it from then on (usb_host_task.h).
+ *        Uses the RP2350's one USB controller, so USB serial is not there. Set the mouse
+ *        handler and the logs before: the interrupt calls them from here on.
+ * @param handler Called inside the USB interrupt for each key: it may only queue the key.
  * @param context Given to the handler.
  */
 void usb_keyboard_start(UsbKeyboardHandler handler, void *context);
@@ -36,24 +38,23 @@ void usb_keyboard_start(UsbKeyboardHandler handler, void *context);
 typedef void (*UsbMouseHandler)(uint8_t buttons, int dx, int dy, void *context);
 
 /**
- * @brief Where mouse reports go; NULL for nowhere. Called from usb_keyboard_poll.
+ * @brief Where mouse reports go; NULL for nowhere. Called inside the USB interrupt: it may only
+ *        queue the report.
  * @param handler The function.
  * @param context Given to it.
  */
 void usb_keyboard_set_mouse(UsbMouseHandler handler, void *context);
 
 /**
- * @brief Where the lines about USB go; NULL for nowhere. Called from usb_keyboard_poll.
+ * @brief Where the lines about USB go; NULL for nowhere. Called inside the USB interrupt, and
+ *        from the main loop with usb_host_lock held: it may only put the line in a RAM log.
  * @param log     The function.
  * @param context Given to it.
  */
 void usb_keyboard_set_log(UsbKeyboardLog log, void *context);
 
-/** @brief Run USB: call often (every few milliseconds) from the main loop. */
-void usb_keyboard_poll(void);
-
 /**
- * @brief Keyboards attached now.
+ * @brief Keyboards attached now. Main loop only: takes usb_host_lock.
  * @return The count.
  */
 int usb_keyboard_count(void);

@@ -24,6 +24,7 @@
 
 #include "hardware/clocks.h"
 #include "hardware/gpio.h"
+#include "hardware/sync.h"
 #include "hardware/watchdog.h"
 #include "hardware/structs/hstx_fifo.h"
 #include "pico/stdlib.h"
@@ -91,8 +92,9 @@ static const char k_first_line[] = "serial:uext2,9600,8N1";
 /* The lit colour on the screen: the green of the TDV look. A choice, not from a manual. */
 #define SCREEN_GREEN 0x33FF66u
 
-/* Keys from USB wait here for the main loop: app_event can write the flash (a setting kept),
- * which must not happen inside USB handling, where the keys come from (tuh_task). */
+/* Keys and mouse reports from USB wait here for the main loop: app_event can write the flash (a
+ * setting kept), and a mouse report changes the terminal, neither of which may happen inside the
+ * USB interrupt, where they come from (tuh_task, usb_host_task.h). */
 #define KEY_QUEUE 32u
 
 /* The video mode when the settings name none: 640 x 480 at 60 Hz (Ronny, 7 December 2026).
@@ -121,7 +123,22 @@ static bool s_test_shown;
 static bool s_test_ended;
 static bool s_repaint_all; /* paint the whole terminal, not only what changed */
 
-static KeyEvent s_keys[KEY_QUEUE];
+/* One entry of the queue: a key, or a mouse report. */
+typedef struct
+{
+    bool is_mouse;
+    KeyEvent key;    /* is_mouse false */
+    uint8_t buttons; /* is_mouse true: as UsbMouseHandler */
+    int dx;
+    int dy;
+} UsbInput;
+
+/* Two producers, the USB interrupt (on_key, on_mouse_report) and the main loop (push_key), and
+   the main loop as consumer: each side changes the queue with interrupts off (queue_input,
+   next_input), a few dozen instructions, so no entry is ever half written or half read. */
+static UsbInput s_inputs[KEY_QUEUE];
+static volatile uint32_t s_inputs_in;
+static volatile uint32_t s_inputs_out;
 
 /* The USB mouse: a pointer over the terminal area (Ronny, 10 December 2026: "we need to support
    usb mouse and light pen"). Position in pixels of s_surface; shown once the mouse has moved. */
@@ -131,8 +148,45 @@ static bool s_pointer_shown;
 static bool s_pointer_moved;   /* paint again */
 static uint8_t s_mouse_buttons;
 
-static uint32_t s_keys_in;
-static uint32_t s_keys_out;
+
+/* Into the queue; full drops it (32 unread is not typing). A mouse report with the same buttons
+   as the last one still waiting is added to it, so a fast mouse during a slow pass (a report
+   each 1 to 8 ms, 90 ms passes: line-io-plan.md 1) does not fill the queue, and no button
+   change is lost. */
+static void queue_input(const UsbInput *input)
+{
+    const uint32_t saved = save_and_disable_interrupts();
+    UsbInput *const last = &s_inputs[(s_inputs_in - 1u) % KEY_QUEUE];
+
+    if (input->is_mouse && (s_inputs_in != s_inputs_out) && last->is_mouse &&
+        (last->buttons == input->buttons))
+    {
+        last->dx += input->dx;
+        last->dy += input->dy;
+    }
+    else if ((s_inputs_in - s_inputs_out) < KEY_QUEUE)
+    {
+        s_inputs[s_inputs_in % KEY_QUEUE] = *input;
+        s_inputs_in++;
+    }
+    restore_interrupts(saved);
+}
+
+/* The oldest entry out of the queue; false when it is empty. */
+static bool next_input(UsbInput *input)
+{
+    bool got = false;
+    const uint32_t saved = save_and_disable_interrupts();
+
+    if (s_inputs_out != s_inputs_in)
+    {
+        *input = s_inputs[s_inputs_out % KEY_QUEUE];
+        s_inputs_out++;
+        got = true;
+    }
+    restore_interrupts(saved);
+    return got;
+}
 
 #if RP2350PC_DEBUG && RP2350PC_USB_KEYBOARD
 /* Win+S or Ctrl+Alt+S was pressed: the screenshot is taken in the main loop, as writing to the stick runs
@@ -194,7 +248,9 @@ static bool debug_key(const KeyEvent *event)
 static bool s_tek_kept;
 
 #if RP2350PC_USB_KEYBOARD
-/* A line about USB, into the log. */
+/* A line about USB, into the log. Called inside the USB interrupt and from main-loop code that
+   holds usb_host_lock (usb_serial.c), never from both at once: fault_note needs no more, and
+   LOG is safe from an interrupt (debug_log.c). */
 static void on_usb_line(const char *line, void *context)
 {
     (void)context;
@@ -312,16 +368,23 @@ static void on_mouse(uint8_t buttons, int dx, int dy, void *context)
     }
 }
 
-/* A key from USB: into the queue; a full queue drops it (32 keys unread is not typing). */
+/* A key from USB, in the USB interrupt (or from push_key): into the queue only. */
 static void on_key(const KeyEvent *event, uint8_t usage, void *context)
 {
+    const UsbInput input = {.is_mouse = false, .key = *event};
+
     (void)usage;
     (void)context;
-    if ((s_keys_in - s_keys_out) < KEY_QUEUE)
-    {
-        s_keys[s_keys_in % KEY_QUEUE] = *event;
-        s_keys_in++;
-    }
+    queue_input(&input);
+}
+
+/* A mouse report, in the USB interrupt: into the queue only; take_keys gives it to on_mouse. */
+static void on_mouse_report(uint8_t buttons, int dx, int dy, void *context)
+{
+    const UsbInput input = {.is_mouse = true, .buttons = buttons, .dx = dx, .dy = dy};
+
+    (void)context;
+    queue_input(&input);
 }
 #endif
 
@@ -542,14 +605,23 @@ static bool video_key(const KeyEvent *event)
     return false;
 }
 
-/* The keys that came, to the program (app.c: the terminal, F12 for the menu). */
+/* The keys that came, to the program (app.c: the terminal, F12 for the menu), and the mouse
+   reports to on_mouse, in the order they came. */
 static void take_keys(void)
 {
-    while (s_keys_out != s_keys_in)
-    {
-        const KeyEvent event = s_keys[s_keys_out % KEY_QUEUE];
+    UsbInput input;
 
-        s_keys_out++;
+    while (next_input(&input))
+    {
+        const KeyEvent event = input.key;
+
+#if RP2350PC_USB_KEYBOARD
+        if (input.is_mouse)
+        {
+            on_mouse(input.buttons, input.dx, input.dy, NULL);
+            continue;
+        }
+#endif
         if (s_test_shown)
         {
             s_test_shown = false; /* the key only takes the test picture away */
@@ -2957,8 +3029,8 @@ static void start_host(void)
 {
     usb_keyboard_set_log(on_usb_line, &s_app);
     usb_serial_set_log(on_usb_line, &s_app);
+    usb_keyboard_set_mouse(on_mouse_report, NULL); /* before the start: the interrupt calls it */
     usb_keyboard_start(on_key, &s_app);
-    usb_keyboard_set_mouse(on_mouse, NULL);
 }
 #endif
 
@@ -3117,12 +3189,9 @@ int main(void)
         }
 #endif
 #if RP2350PC_USB_KEYBOARD
-        if (usb == USB_HOST)
-        {
-            usb_keyboard_poll();
-        }
-        /* USB runs while the card is busy too, so the serial adapter is read (board_sd.c) */
-        board_sd_set_waiting((usb == USB_HOST) ? usb_keyboard_poll : NULL);
+        /* USB host mode runs by itself in its interrupt (usb_host_task.h), also while the card
+           is busy, so the loop does not run it */
+        (void)usb; /* only the log device mode above needs the loop */
 #if RP2350PC_DEBUG
         /* in both USB modes: the microSD card needs no USB, and a screenshot goes to the card
            when there is no stick (the stick part does nothing until a stick has come) */

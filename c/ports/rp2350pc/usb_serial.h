@@ -28,7 +28,7 @@ typedef void (*UsbSerialLog)(const char *line, void *context);
 int usb_serial_set_frame(uint32_t baud, int data_bits, char parity, int stop_bits);
 
 /**
- * @brief Bytes that came in on the line, kept from usb_keyboard_poll until read.
+ * @brief Bytes that came in on the line, kept from the USB interrupt until read.
  * @param data Gets them.
  * @param cap  Room in data.
  * @return How many, 0 for none.
@@ -66,7 +66,8 @@ size_t usb_serial_write(const uint8_t *bytes, size_t length);
 
 /**
  * @brief Move what waits in the send ring to the adapter, as much as TinyUSB's send FIFO has
- *        room for, and flush it. Call right after tuh_task, in the same thread as it.
+ *        room for, and flush it. Called by the USB interrupt right after tuh_task, with the
+ *        lock held (usb_host_task.c); nowhere else.
  */
 void usb_serial_pump(void);
 
@@ -97,7 +98,7 @@ typedef struct
 
 /**
  * @brief Use one adapter as the line, by CDC index, or -1 for the first that comes. Call from
- *        the main loop (the thread of tuh_task).
+ *        the main loop; it takes usb_host_lock.
  * @param want The index, or -1.
  */
 void usb_serial_choose(int want);

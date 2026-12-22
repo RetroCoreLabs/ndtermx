@@ -49,13 +49,13 @@ void usb_devices_mark(uint8_t address, UsbKind kind);
 void usb_devices_name(uint8_t address, const char *maker, const char *product);
 
 /**
- * @brief Devices plugged in now, the hub among them.
+ * @brief Devices plugged in now, the hub among them. Main loop only: takes usb_host_lock.
  * @return The count.
  */
 int usb_devices_count(void);
 
 /**
- * @brief Whether a device is of a kind.
+ * @brief Whether a device is of a kind. Inside the USB interrupt only (no lock taken).
  * @param address USB address.
  * @param kind    One UsbKind.
  * @return true when it is.
@@ -63,7 +63,7 @@ int usb_devices_count(void);
 bool usb_devices_has(uint8_t address, UsbKind kind);
 
 /**
- * @brief Whether any device of a kind is plugged in.
+ * @brief Whether any device of a kind is plugged in. Main loop only: takes usb_host_lock.
  * @param kind One UsbKind.
  * @return true when one is.
  */
@@ -71,7 +71,8 @@ bool usb_devices_present(UsbKind kind);
 
 /**
  * @brief The report for the F12 page: a heading per kind (with its icon character, see
- *        icons.h) and a line per device with vendor and product id.
+ *        icons.h) and a line per device with vendor and product id. Main loop only: takes
+ *        usb_host_lock.
  * @param lines Gets the lines (UTF-8).
  * @return How many.
  */

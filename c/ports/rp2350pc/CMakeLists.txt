@@ -125,7 +125,7 @@ pico_enable_stdio_uart(ndtermx_rp2350pc 1)
 # message across the restart.
 target_link_options(ndtermx_rp2350pc PRIVATE -Wl,--wrap=panic)
 if(RP2350PC_USB_KEYBOARD)
-    target_sources(ndtermx_rp2350pc PRIVATE usb_keyboard.c win_key.c hid_mouse.c
+    target_sources(ndtermx_rp2350pc PRIVATE usb_keyboard.c usb_host_task.c win_key.c hid_mouse.c
         usb_serial.c usb_devices.c icons.c pc_layout.c)
     # keys_in.h: the shared KeyEvent of c/apps/common; tusb_config.h is in this folder.
     target_include_directories(ndtermx_rp2350pc PRIVATE

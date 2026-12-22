@@ -7,12 +7,14 @@
  *
  * TinyUSB reads the stick's size (READ CAPACITY) before it calls tuh_msc_mount_cb (msc_host.c,
  * config_read_capacity_complete), so the block count and size are known there. The callback
- * only notes the stick: mounting reads the stick, which needs tuh_task, and tuh_task must not be
- * run from inside one of its own callbacks. usb_storage_poll mounts it from the main loop.
+ * runs inside the USB interrupt (usb_host_task.h) and only notes the stick: mounting reads the
+ * stick, which needs tuh_task, and the interrupt can not wait for itself. usb_storage_poll
+ * mounts it from the main loop.
  *
- * A read or write starts the transfer and runs tuh_task until its callback comes. Other USB
- * devices are served meanwhile: their callbacks only note what came (keys, line bytes, log
- * lines), they never call back in here. The wait has a time limit, unlike the copies in the
+ * A read or write starts the transfer under usb_host_lock, lets the lock go, and waits for its
+ * callback flag while the USB interrupt runs tuh_task. Other USB devices are served meanwhile:
+ * their callbacks only note what came (keys, line bytes, log lines), they never call back in
+ * here. The wait has a time limit, unlike the copies in the
  * projects looked at (reload-emulator's msc_app.c, rp2350-modules' msc_handler.c, which wait
  * for ever and never check the result): a stick that stops answering is given up until it is
  * plugged in again, and the watchdog is fed during the wait so a slow stick is not a hang.
@@ -33,6 +35,7 @@
 #include "hardware/watchdog.h"
 #include "pico/time.h"
 #include "usb_devices.h"
+#include "usb_host_task.h"
 #include "tusb.h"
 
 #include "debug_log.h"
@@ -68,7 +71,7 @@ typedef enum
 /* A stick: its USB address, how it stands, and its FAT state. */
 typedef struct
 {
-    StickState state;
+    volatile StickState state; /* the USB interrupt sets CAME and NONE (tuh_msc_*mount_cb) */
     uint8_t address;
     FATFS fs;
 } Stick;
@@ -92,10 +95,10 @@ static uint32_t s_progress_total;
 static const char *volume(void);
 static int checked(FRESULT result, const char *what, const char *name);
 static FIL s_file;
-static bool s_file_open;
+static volatile bool s_file_open; /* tuh_msc_umount_cb, in the USB interrupt, clears it */
 static bool s_busy;            /* inside a file call: no second one */
-static volatile bool s_done;   /* the transfer's callback came */
-static bool s_transfer_ok;
+static volatile bool s_done;   /* the transfer's callback came (in the USB interrupt) */
+static volatile bool s_transfer_ok; /* set before s_done */
 
 /* The FatFs drive of stick slot i. */
 static BYTE stick_drive(int i)
@@ -159,7 +162,8 @@ static bool on_transfer_done(uint8_t address, const tuh_msc_complete_data_t *dat
     return true;
 }
 
-/* Run USB until the transfer is over, the stick goes, or the time is up. */
+/* Wait until the transfer is over, the stick goes, or the time is up; the USB interrupt runs
+   tuh_task meanwhile, so the lock must not be held here. */
 static DRESULT wait_transfer(Stick *st)
 {
     const uint32_t start_ms = to_ms_since_boot(get_absolute_time());
@@ -177,7 +181,6 @@ static DRESULT wait_transfer(Stick *st)
                 TRANSFER_MS);
             return RES_ERROR;
         }
-        tuh_task();
         watchdog_update();
     }
     return s_transfer_ok ? RES_OK : RES_ERROR;
@@ -245,6 +248,25 @@ DSTATUS disk_initialize(BYTE drive)
     return disk_status(drive); /* TinyUSB has set the stick up before tuh_msc_mount_cb */
 }
 
+/* The stick's block count and size from TinyUSB, under the lock (main loop). */
+static uint32_t block_count_of(uint8_t address)
+{
+    usb_host_lock();
+    const uint32_t count = tuh_msc_get_block_count(address, LUN);
+
+    usb_host_unlock();
+    return count;
+}
+
+static uint32_t block_size_of(uint8_t address)
+{
+    usb_host_lock();
+    const uint32_t size = tuh_msc_get_block_size(address, LUN);
+
+    usb_host_unlock();
+    return size;
+}
+
 /* Sectors in steps of at most 0xFFFF: tuh_msc_read10 and tuh_msc_write10 take a uint16_t count
    (msc_host.h). */
 static DRESULT transfer(Stick *st, bool write, BYTE *buffer, LBA_t sector, UINT count)
@@ -255,6 +277,7 @@ static DRESULT transfer(Stick *st, bool write, BYTE *buffer, LBA_t sector, UINT 
         bool started = false;
 
         s_done = false;
+        usb_host_lock(); /* only to start it: the wait below is without the lock */
         if (write)
         {
             started = tuh_msc_write10(st->address, LUN, buffer, sector, step, on_transfer_done, 0u);
@@ -263,6 +286,7 @@ static DRESULT transfer(Stick *st, bool write, BYTE *buffer, LBA_t sector, UINT 
         {
             started = tuh_msc_read10(st->address, LUN, buffer, sector, step, on_transfer_done, 0u);
         }
+        usb_host_unlock();
         if (!started)
         {
             return RES_ERROR;
@@ -346,7 +370,7 @@ DRESULT disk_ioctl(BYTE drive, BYTE command, void *buffer)
     case CTRL_SYNC:
         return RES_OK; /* every write has finished before disk_write returns */
     case GET_SECTOR_COUNT:
-        *(LBA_t *)buffer = (LBA_t)tuh_msc_get_block_count(stick_of(drive)->address, LUN);
+        *(LBA_t *)buffer = (LBA_t)block_count_of(stick_of(drive)->address);
         return RES_OK;
     case GET_SECTOR_SIZE:
         *(WORD *)buffer = (WORD)SECTOR_BYTES;
@@ -909,11 +933,13 @@ void usb_storage_poll(void)
         {
             continue;
         }
-        if (tuh_msc_get_block_size(st->address, LUN) != SECTOR_BYTES)
+        const uint32_t block_bytes = block_size_of(st->address);
+
+        if (block_bytes != SECTOR_BYTES)
         {
             st->state = STICK_FAILED;
             LOG(LOG_CAT_STORE, LOG_ERROR, "stick %d: blocks of %lu bytes, only %u can be used", i + 1,
-                (unsigned long)tuh_msc_get_block_size(st->address, LUN), SECTOR_BYTES);
+                (unsigned long)block_bytes, SECTOR_BYTES);
             continue;
         }
         s_busy = true;

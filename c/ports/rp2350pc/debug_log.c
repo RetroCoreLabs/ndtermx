@@ -9,6 +9,16 @@
  * debug_log_write. So the last lines before a crash or a watchdog restart reach LOG.TXT when the
  * board is back and a stick is in.
  *
+ * LOG is called from the main loop and from inside the USB interrupt (TinyUSB callbacks,
+ * usb_host_task.h). The line is made on the caller's stack; only putting it into the RAM ring,
+ * the serial port's buffer and the recent lines is done with interrupts off (a few hundred
+ * bytes copied), so an interrupt never meets one of them half changed. printf (RTT, and UART0
+ * at the start) is left out inside an interrupt: pico-sdk's stdout mutex waits up to
+ * PICO_STDIO_DEADLOCK_TIMEOUT_MS (1000 ms, pico/stdio.h) when the main loop holds it, and on one
+ * core the main loop can not let it go meanwhile. Those lines still reach LOG.TXT and the port.
+ * vsnprintf in an interrupt: newlib's, for the integer and string formats the log uses; that it
+ * keeps no shared state for them is unverified.
+ *
  * SPDX-License-Identifier: MIT
  * Copyright (c) 2026 RetroTerm Contributors
  */
@@ -19,6 +29,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "byte_ring.h"
+#include "hardware/sync.h"
 #include "hardware/uart.h"
 #include "pico.h"
 #include "pico/stdio.h"
@@ -62,12 +74,11 @@ static DebugLogSink s_sink;
 
 /* Text for the serial log port (UEXT1), sent by debug_log_poll as the port has room. printf waited
    for every character: 8 ms a line, 40 ms for the status lines of every 2 s, and no byte was
-   taken from the terminal's line meanwhile (measured 14 December 2026). A power of two. */
-#define UART_BYTES 4096u
-static char s_uart[UART_BYTES];
-static uint32_t s_uart_head;
-static uint32_t s_uart_tail;
-static bool s_uart_on; /* the port is the log's and is fed from s_uart */
+   taken from the terminal's line meanwhile (measured 14 December 2026). Producer: uart_put,
+   with interrupts off, so the main loop and the USB interrupt count as one; consumer: uart_send
+   in the main loop. */
+static ByteRing s_uart;
+static volatile bool s_uart_on; /* the port is the log's and is fed from s_uart */
 
 static const char *const k_category_names[LOG_CAT_COUNT] = {
     [LOG_CAT_MAIN] = "main", [LOG_CAT_FAULT] = "fault", [LOG_CAT_USB] = "usb",
@@ -124,9 +135,12 @@ static void ring_put(const char *text, size_t length)
    (ring_put), so start and used still describe the bytes that were written. */
 static void ring_drop_written(uint32_t length)
 {
+    const uint32_t saved = save_and_disable_interrupts(); /* ring_put changes used too */
+
     s_ring.start = (s_ring.start + length) % RING_BYTES;
     s_ring.used -= length;
     s_ring.check = check_of(&s_ring);
+    restore_interrupts(saved);
 }
 #endif
 
@@ -212,31 +226,34 @@ void debug_log_uart(bool on)
     }
     else
     {
-        s_uart_tail = s_uart_head; /* the port has another user: nothing more goes there */
+        /* the port has another user: nothing more goes there. Interrupts off: clear writes the
+           producer's side too */
+        const uint32_t saved = save_and_disable_interrupts();
+
+        byte_ring_clear(&s_uart);
+        restore_interrupts(saved);
     }
 }
 
-/* A line for the serial log port; one that does not fit is left out (LOG.TXT has it). */
+/* A line for the serial log port; one that does not fit whole is left out (LOG.TXT has it).
+   Called with interrupts off. */
 static void uart_put(const char *line, size_t length)
 {
-    if (!s_uart_on || ((UART_BYTES - (s_uart_head - s_uart_tail)) < length))
+    if (!s_uart_on || (byte_ring_free(&s_uart) < length))
     {
         return;
     }
-    for (size_t i = 0u; i < length; i++)
-    {
-        s_uart[s_uart_head % UART_BYTES] = line[i];
-        s_uart_head++;
-    }
+    (void)byte_ring_put(&s_uart, (const uint8_t *)line, length); /* all of it: room checked */
 }
 
 /* What the port has room for now, never waiting. */
 static void uart_send(void)
 {
-    while (s_uart_on && (s_uart_head != s_uart_tail) && uart_is_writable(uart_default))
+    uint8_t byte = 0u;
+
+    while (s_uart_on && uart_is_writable(uart_default) && (byte_ring_get(&s_uart, &byte, 1u) == 1u))
     {
-        uart_putc_raw(uart_default, s_uart[s_uart_tail % UART_BYTES]);
-        s_uart_tail++;
+        uart_putc_raw(uart_default, (char)byte);
     }
 }
 
@@ -268,10 +285,18 @@ void debug_log_write(LogCategory category, LogLevel level, const char *format, .
     }
     line[length] = '\n';
     line[length + 1] = '\0';
-    printf("%s", line); /* stdio: RTT, and UART0 until debug_log_uart takes it over */
+    if (__get_current_exception() == 0u) /* not in an interrupt: see the top of this file */
+    {
+        printf("%s", line); /* stdio: RTT, and UART0 until debug_log_uart takes it over */
+    }
+    const uint32_t saved = save_and_disable_interrupts();
+
     uart_put(line, (size_t)length + 1u);
     ring_put(line, (size_t)length + 1u);
     recent_put(line, (size_t)length);
+    restore_interrupts(saved);
+    /* the sink is the log device (usb_log_device_put), set only while USB is the PC's device;
+       in host mode it is NULL (main.c, run_log_device), so the USB interrupt never gets here */
     if (s_sink != NULL)
     {
         s_sink(line, (size_t)length);
@@ -297,12 +322,17 @@ void debug_log_poll(unsigned now_ms)
         return;
     }
     s_next_flush_ms = now_ms + FLUSH_MS;
-    /* What is in the ring now; lines added while the stick is written wait for the next time. */
+    /* What is in the ring now; lines added while the stick is written wait for the next time.
+       Taken together and with s_flushing set with interrupts off, so a line from the USB
+       interrupt goes either into what is taken here or after it. */
+    const uint32_t saved = save_and_disable_interrupts();
     const uint32_t start = s_ring.start;
     const uint32_t used = s_ring.used;
-    const uint32_t first = ((start + used) <= RING_BYTES) ? used : (RING_BYTES - start);
 
     s_flushing = true;
+    restore_interrupts(saved);
+    const uint32_t first = ((start + used) <= RING_BYTES) ? used : (RING_BYTES - start);
+
     /* Into the PSRAM queue, which writes LOG.TXT only while the line is quiet (file_queue.h):
        a write to the card here held the main loop and bytes of the line were lost (Ronny,
        12 December 2026). LOG.TXT grew to 30 MB on the card (Ronny, 11 December 2026): over
