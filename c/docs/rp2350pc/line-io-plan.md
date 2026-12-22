@@ -1,6 +1,6 @@
 # Plan: one design for the board's serial lines (UART and USB adapter)
 
-Status: being built (22 December 2026), step 4 of 5.
+Status: steps 1 to 5 built and committed (22 December 2026); the board test of section 4 (points 2 to 4) is not done yet, it waits for Ronny to load the build.
 
 ## 1. What was measured
 

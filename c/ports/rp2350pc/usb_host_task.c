@@ -30,6 +30,8 @@
 #include <stdint.h>
 
 #include "hardware/irq.h"
+#include "hardware/sync.h"
+#include "hardware/timer.h"
 #include "pico.h"
 #include "pico/mutex.h"
 #include "pico/time.h"
@@ -46,6 +48,25 @@
 auto_init_mutex(s_lock);
 static repeating_timer_t s_timer;
 static int s_irq = -1; /* the user interrupt, -1 before usb_host_task_start */
+/* For usb_host_task_longest_gap_us: written in the interrupt, read and zeroed by the main loop
+   with interrupts off. */
+static uint32_t s_last_run_us;
+static bool s_has_run;
+static volatile uint32_t s_longest_gap_us;
+
+/* Note the time since the last tuh_task run (time_us_32 wraps after 71 minutes; the unsigned
+   difference is right across the wrap). */
+static void note_run(void)
+{
+    const uint32_t now_us = time_us_32();
+
+    if (s_has_run && ((now_us - s_last_run_us) > s_longest_gap_us))
+    {
+        s_longest_gap_us = now_us - s_last_run_us;
+    }
+    s_last_run_us = now_us;
+    s_has_run = true;
+}
 
 static void on_worker_irq(void)
 {
@@ -53,6 +74,7 @@ static void on_worker_irq(void)
     {
         return; /* the main loop is inside a TinyUSB call: the next tick runs the task */
     }
+    note_run();
     tuh_task();
     usb_serial_pump(); /* the line's bytes to send, after TinyUSB has run (usb_serial.h) */
     mutex_exit(&s_lock);
@@ -107,4 +129,14 @@ void usb_host_lock(void)
 void usb_host_unlock(void)
 {
     mutex_exit(&s_lock);
+}
+
+uint32_t usb_host_task_longest_gap_us(void)
+{
+    const uint32_t saved = save_and_disable_interrupts();
+    const uint32_t gap = s_longest_gap_us;
+
+    s_longest_gap_us = 0u;
+    restore_interrupts(saved);
+    return gap;
 }

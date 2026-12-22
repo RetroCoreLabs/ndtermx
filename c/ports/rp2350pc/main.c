@@ -55,10 +55,13 @@
 #if RP2350PC_USB_KEYBOARD
 #include "usb_keyboard.h"
 #include "usb_devices.h"
+#include "usb_host_task.h"
 #include "usb_serial.h"
+#define USB_TASK_GAP_US usb_host_task_longest_gap_us()
 #define LOST_USB usb_serial_lost()
 #define LOST_USB_SEND usb_serial_send_lost()
 #else
+#define USB_TASK_GAP_US 0u /* no USB host in the USB serial build: no host task */
 #define LOST_USB 0u /* no USB host in the USB serial build: no adapter */
 #define LOST_USB_SEND 0u
 #endif
@@ -2958,9 +2961,12 @@ static void log_status(const HdmiTiming *timing, uint32_t now_ms, uint32_t longe
         (unsigned long)(now_ms / 1000u), (unsigned)clock_get_hz(clk_sys),
         s_fits ? s_surface.width : 0, s_fits ? s_surface.height : 0,
         s_fits ? "on HDMI" : "does not fit", s_app.menu.open ? "open" : "closed");
-    LOG(LOG_CAT_MAIN, LOG_DEBUG, "loop: slowest pass %lu us, log dropped %u bytes, queued %u "
-        "dropped %u", (unsigned long)longest_pass_us, debug_log_dropped(),
-        (unsigned)QUEUE_USED, (unsigned)QUEUE_DROPPED);
+    /* usb task gap: the longest time between two tuh_task runs (usb_host_task.c), expected
+       about 1 ms against the slowest pass (line-io-plan.md 4.2) */
+    LOG(LOG_CAT_MAIN, LOG_DEBUG, "loop: slowest pass %lu us, usb task gap %lu us, log dropped %u "
+        "bytes, queued %u dropped %u", (unsigned long)longest_pass_us,
+        (unsigned long)USB_TASK_GAP_US, debug_log_dropped(), (unsigned)QUEUE_USED,
+        (unsigned)QUEUE_DROPPED);
     LOG(LOG_CAT_MAIN, LOG_DEBUG, "loop: longest us: usb %lu tick %lu log %lu files %lu paint %lu "
         "status %lu", (unsigned long)s_part_us[PART_USB], (unsigned long)s_part_us[PART_TICK],
         (unsigned long)s_part_us[PART_LOG], (unsigned long)s_part_us[PART_FILES],

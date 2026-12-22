@@ -16,6 +16,8 @@
 #ifndef USB_HOST_TASK_H
 #define USB_HOST_TASK_H
 
+#include <stdint.h>
+
 /**
  * @brief Start the 1 ms timer and the interrupt that runs tuh_task. Call once on core 0, after
  *        tusb_init; the interrupt runs on core 0.
@@ -31,5 +33,12 @@ void usb_host_lock(void);
 
 /** @brief Give the lock back (after usb_host_lock). */
 void usb_host_unlock(void);
+
+/**
+ * @brief The longest time between two runs of tuh_task since the last call, and start again
+ *        (for the 2-second status log, c/docs/rp2350pc/line-io-plan.md 4.2). Main loop only.
+ * @return Microseconds; 0 when tuh_task has run at most once since the last call.
+ */
+uint32_t usb_host_task_longest_gap_us(void);
 
 #endif
