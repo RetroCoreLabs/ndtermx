@@ -46,6 +46,12 @@ export class EscapeSequenceParser {
   onDcsUnhook: (() => void) | null = null;
   /** Each byte of a DCS string; false ends the string, what follows is ordinary input */
   onDcsByte: ((b: number) => boolean) | null = null;
+  /**
+   * C0 controls that end a CSI sequence without being carried out; what follows is ordinary
+   * input. Index is the control byte, 0 to 1Fh. Null (VT100) carries every control out and stays
+   * in the sequence. The TDV 2200 sets CR and LF, as measured on the 9 S firmware.
+   */
+  csiEndingControls: boolean[] | null = null;
 
   get state(): ParserState {
     return this._state;
@@ -387,6 +393,10 @@ export class EscapeSequenceParser {
     } else if (b === 0x1B) {
       this._state = ParserState.Escape;
       this.clearParams();
+    } else if (b < 0x20 && this.csiEndingControls !== null && this.csiEndingControls[b]) {
+      // A control that ends the sequence on this terminal: not carried out, the sequence is dropped
+      this.clearParams();
+      this._state = ParserState.Ground;
     } else if (b < 0x20) {
       // C0 control — execute but stay in CSI
       if (this.onExecute) this.onExecute(b);

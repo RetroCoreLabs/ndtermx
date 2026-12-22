@@ -16,6 +16,7 @@ import { TDVInputProcessor } from './components/TDVInputProcessor';
 import { TDVDCSHandler } from './components/TDVDCSHandler';
 import { TDVCharacterSetType, CHARSET_TYPE_TO_FONTNUM } from './components/TDVCharacterSets';
 import { LINE_SIZE_ATTRIBUTES } from '../TerminalEmulatorBase';
+import { TerminalCell } from '../../buffer/TerminalCell';
 import { PAGE_FONT_FIRST } from '../../fonts/FontTDV2200';
 
 export class TDV2200Emulator extends TDVEmulatorBase {
@@ -37,6 +38,14 @@ export class TDV2200Emulator extends TDVEmulatorBase {
   private _lampBytes: number[] = [];
   private _isTektronixMode: boolean = false;
 
+  /**
+   * The CR / CRLF set-up switch: true makes a host CR go to column 0 of the next row. CSI 32 h
+   * sets it and CSI 32 l clears it. Measured on the TDV 2200/9 S firmware, 22 December 2026
+   * (measured-cr-lf-so-csi-x-2026-12-22.txt in the C# RetroTerm repository, (b) and (c); the C
+   * library's sw.cr_is_crlf).
+   */
+  crIsCrlf: boolean = false;
+
   constructor(width: number = 80, height: number = 24, maxScrollback: number = 1000) {
     super(width, height, maxScrollback);
     this._iso646Handler = new TDVISO646VariantHandler();
@@ -50,6 +59,14 @@ export class TDV2200Emulator extends TDVEmulatorBase {
     this.parser.onDcsHook = (parser) => this.startLampString(parser);
     this.parser.onDcsByte = (b) => this.addLampByte(b);
     this.parser.onDcsUnhook = () => this.endLampString();
+
+    // CR or LF inside ESC [ does not act and ends the sequence; what follows is drawn as text.
+    // Measured on the 9 S firmware with Extended Control on (log (d), set-ups B CR and B CRLF).
+    // The C library ends the sequence on every control (2215 7.9.3); only CR and LF are measured.
+    const ending: boolean[] = new Array<boolean>(32).fill(false);
+    ending[0x0D] = true;
+    ending[0x0A] = true;
+    this.parser.csiEndingControls = ending;
 
     // Set default character sets
     this._g0CharacterSet = TDVCharacterSetType.USASCII;
@@ -109,6 +126,10 @@ export class TDV2200Emulator extends TDVEmulatorBase {
 
     // Handle SO/SI for G0/G1 switching
     switch (control) {
+      case 0x0D: // CR, and with the CRLF set-up a line feed after it (log (b))
+        this.cursor.carriageReturn();
+        if (this.crIsCrlf) this.handleLineFeed();
+        return;
       case 0x0E: // SO — Shift Out to G1
         this._invokedCharacterSet = 1;
         return;
@@ -172,6 +193,28 @@ export class TDV2200Emulator extends TDVEmulatorBase {
   }
 
   // --- CSI Sequence Handling ---
+
+  /** SM / RM: mode 32 is the CR / CRLF set-up switch (log (c)); the rest as the base. */
+  protected override handleStandardMode(parser: EscapeSequenceParser, enable: boolean): void {
+    for (let i = 0; i < parser.paramCount; i++) {
+      if (parser.getRawParam(i) === 32) this.crIsCrlf = enable;
+    }
+    super.handleStandardMode(parser, enable);
+  }
+
+  /**
+   * CSI n X runs on over the row ends and stops after the last row when the count is larger than
+   * what is left: no wrap to row 1, not refused, the cursor stays. Measured on the TDV 2200/9 S
+   * firmware, 22 December 2026 (CSI 25;70 H CSI 20 X and CSI 24;70 H CSI 100 X, log Q3); the C
+   * library's edit_chars in c/src/tdv_edit.c.
+   */
+  protected override eraseCharacters(row: number, col: number, count: number): void {
+    const here = row * this.width + col;
+    const end = Math.min(here + count, this.width * this.height);
+    for (let at = here; at < end; at++) {
+      this.buffer.setCell(Math.floor(at / this.width), at % this.width, TerminalCell.space());
+    }
+  }
 
   protected override handleCsiSequence(parser: EscapeSequenceParser): void {
     const privateMarker = parser.privateMarker;
