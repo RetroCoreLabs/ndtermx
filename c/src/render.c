@@ -129,7 +129,12 @@ static uint32_t foreground_of(const Frame *f, const RtCell *cell)
 {
     const uint32_t color = cell_color(f->look, cell->fg, f->look->foreground);
 
-    if ((cell->attrs & RT_ATTR_DIM) != 0u)
+    /* Dim halves the colour. A 1-bit picture has one lit level only, and lights a pixel at
+       brightness 128 and up (rt_render.h): green halved falls under it, so dim text vanished,
+       and dim + reverse (SINTRAN S3-CONFIG's chosen item, ESC [2;7m, D100 trace 22 December
+       2026) was dark on dark on the RP2350pc. On such a picture dim is drawn as normal, so
+       the text stays readable; 2 bits and full colour keep the darker shade. */
+    if (((cell->attrs & RT_ATTR_DIM) != 0u) && (f->surface->format != RT_PIXEL_MONO1))
     {
         return shade(color, false);
     }

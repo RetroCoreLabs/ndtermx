@@ -284,6 +284,46 @@ static void test_packed(void)
     test_packed_model(RT_MODEL_TDV2200);
 }
 
+/* Dim + reverse in 1 bit (SINTRAN S3-CONFIG marks its chosen item with ESC [2;7m, D100 trace
+ * 22 December 2026): the cell must have both lit and dark pixels, the block and the letter.
+ * Dim used to halve the colour under the 1-bit threshold, and the item was dark on dark. */
+static void test_packed_dim_reverse(void)
+{
+    static uint8_t packed[MAX_H][(MAX_W / 4) + 1];
+    static const char *const k_text[2] = {"\x1b[2;7mB\x1b[0m", "\x1b[2mB\x1b[0m"};
+
+    for (int i = 0; i < 2; i++)
+    {
+        const RtSurface surface = {packed, MAX_W, MAX_H, sizeof packed[0], RT_PIXEL_MONO1};
+        RtPainter painter;
+        Picture p;
+        int width = 0;
+        int height = 0;
+        int lit = 0;
+        int dark = 0;
+
+        open_picture(&p, RT_MODEL_TDV2200);
+        show(&p, k_text[i]);
+        rt_render_size(&p.screen, &p.look, &width, &height);
+        memset(packed, 0, sizeof packed);
+        memset(&painter, 0, sizeof painter);
+        CHECK(rt_render_paint(&painter, &p.screen, &p.look, &surface, NULL) > 0);
+        for (int y = 0; y < (height / 25); y++)
+        {
+            for (int x = 0; x < (width / 80); x++)
+            {
+                const unsigned bit = (packed[y][(unsigned)x / 8u] >> (7u - ((unsigned)x % 8u))) & 1u;
+
+                lit += (bit != 0u) ? 1 : 0;
+                dark += (bit == 0u) ? 1 : 0;
+            }
+        }
+        CHECK(lit > 0);  /* the block (reverse) or the letter (dim) is seen */
+        CHECK(dark > 0); /* and the rest of the cell is not lit as well */
+        close_fixture(&p.f);
+    }
+}
+
 static void test_scale(void)
 {
     Picture p;
@@ -668,6 +708,7 @@ int main(int argc, char **argv)
         {"plain", test_plain},
         {"bytes", test_bytes},
         {"packed", test_packed},
+        {"packed_dim_reverse", test_packed_dim_reverse},
         {"scale", test_scale},
         {"scale_glyph", test_scale_glyph},
         {"inverse", test_inverse},
