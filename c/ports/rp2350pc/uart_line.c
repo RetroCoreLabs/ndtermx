@@ -20,6 +20,7 @@
  */
 #include "uart_line.h"
 
+#include "byte_ring.h"
 #include "hardware/gpio.h"
 #include "hardware/irq.h"
 #include "hardware/uart.h"
@@ -40,8 +41,6 @@ static uint s_rx_pin = 39u;
 #define LINE_UART s_uart
 #define TX_PIN    s_tx_pin
 #define RX_PIN    s_rx_pin
-#define RING_BYTES  4096u /* a power of two: the indices wrap with a mask; four speed loader
-                                blocks of about 390 bytes go out at once (opcom_tool.c) */
 #define BREAK_MS    250u  /* longer than one character at 300 baud (33 ms): a choice */
 
 /* The log (stdio, debug_log.c) is on UART0, GPIO0/1 on UEXT1 (boards/olimex_rp2350pc.h); it
@@ -55,33 +54,22 @@ static uint s_rx_pin = 39u;
 #error "stdio (the log) uses GPIO38 or GPIO39, the terminal's line pins"
 #endif
 
-typedef struct
-{
-    uint8_t data[RING_BYTES];
-    volatile uint32_t head; /* written by the producer only */
-    volatile uint32_t tail; /* written by the consumer only */
-} Ring;
-
-static Ring s_rx; /* producer: the interrupt; consumer: uart_line_read */
-static Ring s_tx; /* producer: uart_line_write; consumer: the interrupt and kick() */
-static volatile uint32_t s_lost;
+static ByteRing s_rx; /* producer: the interrupt; consumer: uart_line_read */
+static ByteRing s_tx; /* producer: uart_line_write; consumer: the interrupt and kick() */
+static volatile uint32_t s_overruns; /* the UART's FIFO overflowed (OE bit of UARTDR) */
 static bool s_open;
-
-static uint32_t ring_used(const Ring *ring)
-{
-    return ring->head - ring->tail;
-}
 
 /* Bytes from the send buffer into the FIFO while it has room; the transmit interrupt on while
    bytes are left. Called with the UART interrupt off, or from it. */
 static void fill_fifo(void)
 {
-    while ((ring_used(&s_tx) > 0u) && uart_is_writable(LINE_UART))
+    uint8_t byte = 0u;
+
+    while (uart_is_writable(LINE_UART) && (byte_ring_get(&s_tx, &byte, 1u) == 1u))
     {
-        uart_get_hw(LINE_UART)->dr = s_tx.data[s_tx.tail & (RING_BYTES - 1u)];
-        s_tx.tail++;
+        uart_get_hw(LINE_UART)->dr = byte;
     }
-    uart_set_irqs_enabled(LINE_UART, true, ring_used(&s_tx) > 0u);
+    uart_set_irqs_enabled(LINE_UART, true, byte_ring_used(&s_tx) > 0u);
 }
 
 static void on_uart_irq(void)
@@ -89,20 +77,13 @@ static void on_uart_irq(void)
     while (uart_is_readable(LINE_UART))
     {
         const uint32_t word = uart_get_hw(LINE_UART)->dr;
+        const uint8_t byte = (uint8_t)(word & 0xFFu);
 
         if ((word & UART_UARTDR_OE_BITS) != 0u)
         {
-            s_lost++; /* the FIFO overflowed before this byte */
+            s_overruns++; /* the FIFO overflowed before this byte */
         }
-        if (ring_used(&s_rx) < RING_BYTES)
-        {
-            s_rx.data[s_rx.head & (RING_BYTES - 1u)] = (uint8_t)(word & 0xFFu);
-            s_rx.head++;
-        }
-        else
-        {
-            s_lost++;
-        }
+        (void)byte_ring_put(&s_rx, &byte, 1u); /* a full ring counts the byte in s_rx.lost */
     }
     fill_fifo();
 }
@@ -183,41 +164,25 @@ void uart_line_close(void)
 #endif
     }
 #endif
-    s_rx.head = 0u;
-    s_rx.tail = 0u;
-    s_tx.head = 0u;
-    s_tx.tail = 0u;
-    s_lost = 0u;
+    byte_ring_clear(&s_rx); /* the interrupt is off: nothing else touches the rings */
+    byte_ring_clear(&s_tx);
+    s_overruns = 0u;
     s_open = false;
 }
 
 size_t uart_line_read(uint8_t *data, size_t cap)
 {
-    size_t n = 0u;
-
-    while ((data != NULL) && (n < cap) && (ring_used(&s_rx) > 0u))
-    {
-        data[n] = s_rx.data[s_rx.tail & (RING_BYTES - 1u)];
-        s_rx.tail++;
-        n++;
-    }
-    return n;
+    return byte_ring_get(&s_rx, data, cap);
 }
 
 size_t uart_line_write(const uint8_t *data, size_t length)
 {
-    size_t n = 0u;
-
     if (!s_open || (data == NULL))
     {
         return 0u;
     }
-    while ((n < length) && (ring_used(&s_tx) < RING_BYTES))
-    {
-        s_tx.data[s_tx.head & (RING_BYTES - 1u)] = data[n];
-        s_tx.head++;
-        n++;
-    }
+    const size_t n = byte_ring_put(&s_tx, data, length);
+
     kick();
     return n;
 }
@@ -241,5 +206,5 @@ bool uart_line_has_uext1(void)
 
 uint32_t uart_line_lost(void)
 {
-    return s_lost;
+    return s_overruns + s_rx.lost;
 }

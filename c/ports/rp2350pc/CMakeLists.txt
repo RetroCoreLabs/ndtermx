@@ -108,7 +108,7 @@ target_link_libraries(app_common PUBLIC retroterm rtnet)
 target_compile_options(app_common PRIVATE -Wall -Wextra -Wformat=2 -Wstrict-prototypes
     -Wmissing-prototypes -Wshadow -Wvla)
 
-add_executable(ndtermx_rp2350pc main.c hdmi.c fault.c test_picture.c edid.c serial_rp2350pc.c uart_line.c flash_store.c
+add_executable(ndtermx_rp2350pc main.c hdmi.c fault.c test_picture.c edid.c serial_rp2350pc.c uart_line.c byte_ring.c flash_store.c
     app_host_rp2350pc.c board_psram.c board_info.c board_sd.c)
 # conn_internal.h of rtnet, for serial_rp2350pc.c. This folder is not added here: it holds the
 # USB host tusb_config.h, which the USB serial build's stdio_usb must not take.
