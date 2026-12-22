@@ -324,6 +324,66 @@ static void test_packed_dim_reverse(void)
     }
 }
 
+/* The real thing: S3-CONFIG's first screen as SINTRAN sent it (host/s3-config-type93.bin, D100,
+ * 22 December 2026). Its chosen item, row 2, " BACKGROUND " in ESC [2;7m, must be seen in 1 bit
+ * as the RP2350pc draws it: every letter cell has lit and dark dots (it was all dark before). */
+static void test_s3_config_recording(void)
+{
+    static uint8_t packed[MAX_H][(MAX_W / 4) + 1];
+    static char bytes[4096];
+    const RtSurface surface = {packed, MAX_W, MAX_H, sizeof packed[0], RT_PIXEL_MONO1};
+    FILE *file = fopen(RT_HOST_DIR "/s3-config-type93.bin", "rb");
+    RtPainter painter;
+    Picture p;
+    int width = 0;
+    int height = 0;
+
+    CHECK(file != NULL);
+    if (file == NULL)
+    {
+        return;
+    }
+    const size_t length = fread(bytes, 1u, sizeof bytes, file);
+
+    (void)fclose(file);
+    CHECK(length == 1023u);
+    open_picture(&p, RT_MODEL_TDV2200);
+    put_bytes(&p.f, bytes, length);
+    (void)rt_term_copy(p.f.t, &p.screen);
+    for (int col = 4; col <= 13; col++)
+    {
+        CHECK(p.screen.cells[2][col].codepoint == (uint32_t)"BACKGROUND"[col - 4]);
+        CHECK((p.screen.cells[2][col].attrs & (RT_ATTR_DIM | RT_ATTR_REVERSE)) ==
+              (RT_ATTR_DIM | RT_ATTR_REVERSE));
+    }
+    rt_render_size(&p.screen, &p.look, &width, &height);
+    memset(packed, 0, sizeof packed);
+    memset(&painter, 0, sizeof painter);
+    CHECK(rt_render_paint(&painter, &p.screen, &p.look, &surface, NULL) > 0);
+    const int cell_w = width / p.screen.cols;
+    const int cell_h = height / p.screen.rows;
+
+    for (int col = 4; col <= 13; col++)
+    {
+        int lit = 0;
+        int dark = 0;
+
+        for (int y = 2 * cell_h; y < 3 * cell_h; y++)
+        {
+            for (int x = col * cell_w; x < (col + 1) * cell_w; x++)
+            {
+                const unsigned bit = (packed[y][(unsigned)x / 8u] >> (7u - ((unsigned)x % 8u))) & 1u;
+
+                lit += (bit != 0u) ? 1 : 0;
+                dark += (bit == 0u) ? 1 : 0;
+            }
+        }
+        CHECK(lit > 0);  /* the reversed block */
+        CHECK(dark > 0); /* and the letter cut out of it */
+    }
+    close_fixture(&p.f);
+}
+
 static void test_scale(void)
 {
     Picture p;
@@ -709,6 +769,7 @@ int main(int argc, char **argv)
         {"bytes", test_bytes},
         {"packed", test_packed},
         {"packed_dim_reverse", test_packed_dim_reverse},
+        {"s3_config_recording", test_s3_config_recording},
         {"scale", test_scale},
         {"scale_glyph", test_scale_glyph},
         {"inverse", test_inverse},

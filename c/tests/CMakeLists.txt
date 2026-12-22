@@ -59,6 +59,8 @@ add_test(NAME fonts COMMAND test_fonts)
 
 add_executable(test_render test_render.c)
 target_link_libraries(test_render PRIVATE test_support)
+# recordings of real host programs (host/README.md)
+target_compile_definitions(test_render PRIVATE RT_HOST_DIR="${CMAKE_CURRENT_SOURCE_DIR}/host")
 add_test(NAME render COMMAND test_render)
 
 add_executable(test_vk_render test_vk_render.c)
