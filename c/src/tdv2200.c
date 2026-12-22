@@ -743,20 +743,84 @@ static bool print_bytes(RtTerm *t, const uint8_t *data, size_t length)
 }
 
 /*
- * CSI i and CSI 0 i: print the screen, U93 3526 -> U32 9923. CR, then rows 1 to 25, each with
- * CR LF after it (994B). The FF before and after (bits 0 and 1 of 5F2F, a set-up value) are
- * not sent: those set-up bits are not modelled. Each cell goes as its character, a blank as a
- * space and one outside 20h-7Eh as '?' (what the firmware sends for those is not read).
+ * The national column (RAM 5821) the stored bytes of the screen were made with. store_bytes
+ * stores every national position by column 0 (Norwegian; the measured cases of
+ * spec/tdv2200/host-sequences.json match column 0 of the table at U93 2A2C), so the printer
+ * reads its table by the same column.
+ */
+static uint8_t national_column(const RtTerm *t)
+{
+    (void)t;
+    return 0u;
+}
+
+/*
+ * The byte the printer gets for a character stored on page 1 (attribute top bits 1), U32 99E6:
+ * 76h is a backslash with national column 0Bh (Icelandic) and a blank with any other; 40h and up
+ * is a blank; below 40h the printer table at 9A16 by character and national column.
+ */
+static uint8_t printer_byte(const RtTerm *t, uint8_t stored)
+{
+    const uint8_t column = national_column(t);
+
+    if (stored == 0x76u)
+    {
+        return (column == 0x0Bu) ? (uint8_t)0x5Cu : (uint8_t)0x20u;
+    }
+    if (stored >= 0x40u)
+    {
+        return 0x20u;
+    }
+    return g_rt_tdv_printer[stored][column];
+}
+
+/*
+ * One cell as print screen sees it, U32 994F-997F: true and the byte to send, or false for a
+ * blank. The stored attribute byte (tdv_page) with top bits 2 or 3 is a blank; so are low six
+ * bits 0Fh (an attribute mark, stored 0Fh by attribute_bytes). Top bits 1 go through
+ * printer_byte; top bits 0 send the stored character, except below 21h or from 80h up.
+ */
+static bool printed_byte(const RtTerm *t, const RtCell *cell, uint8_t *byte)
+{
+    const uint8_t top = (uint8_t)(cell->tdv_page >> 6u);
+
+    if ((top >= 2u) || ((cell->tdv_page & 0x3Fu) == 0x0Fu))
+    {
+        return false;
+    }
+    if (top == 1u)
+    {
+        *byte = printer_byte(t, cell->tdv_char);
+        return true;
+    }
+    if ((cell->tdv_char < 0x21u) || (cell->tdv_char >= 0x80u))
+    {
+        return false;
+    }
+    *byte = cell->tdv_char;
+    return true;
+}
+
+/*
+ * CSI i and CSI 0 i: print the screen, U93 3526 -> U32 9923 (read in the ROM 22 December 2026).
+ * A form feed when bit 0 of set-up Printer Form-feed (5F2F) is set, CR, then rows 1 to 25, each
+ * with CR LF after it (994B), and a form feed when bit 1 is set (993E). Blanks are held back and
+ * sent as spaces only before the next printed character (99A7), so a row ends without spaces.
  * CSI 5 i (printer controller mode, 3BC6) is not modelled; other numbers are ignored (3526).
  */
 static void print_command(RtTerm *t)
 {
     static const uint8_t k_cr = 0x0Du;
+    static const uint8_t k_ff = 0x0Cu;
     const int what = rt_param(t, 0, 0);
 
     if (what != 0)
     {
         rt_report_sequence(t, "CSI", 'i');
+        return;
+    }
+    if (((t->sw.printer_form_feed & 1u) != 0u) && !print_bytes(t, &k_ff, 1u))
+    {
         return;
     }
     if (!print_bytes(t, &k_cr, 1u))
@@ -765,16 +829,24 @@ static void print_command(RtTerm *t)
     }
     for (int row = 0; row < t->rows; row++)
     {
-        uint8_t line[RT_MAX_COLS + 2];
+        uint8_t line[(RT_MAX_COLS * 2) + 2];
         int used = 0;
+        int blanks = 0;
 
         for (int col = 0; col < t->cols; col++)
         {
-            const uint32_t code = rt_cell_at(t, row, col)->codepoint;
+            uint8_t byte = 0u;
 
-            line[used++] = (code == 0u) ? (uint8_t)' '
-                           : ((code >= 0x20u) && (code <= 0x7Eu)) ? (uint8_t)code
-                                                                  : (uint8_t)'?';
+            if (!printed_byte(t, rt_cell_at(t, row, col), &byte))
+            {
+                blanks++;
+                continue;
+            }
+            for (; blanks > 0; blanks--)
+            {
+                line[used++] = (uint8_t)' ';
+            }
+            line[used++] = byte;
         }
         line[used++] = 0x0Du;
         line[used++] = 0x0Au;
@@ -782,6 +854,10 @@ static void print_command(RtTerm *t)
         {
             return;
         }
+    }
+    if ((t->sw.printer_form_feed & 2u) != 0u)
+    {
+        (void)print_bytes(t, &k_ff, 1u);
     }
 }
 

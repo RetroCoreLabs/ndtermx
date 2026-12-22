@@ -6,6 +6,7 @@
  */
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "retroterm/rt_render.h"
 #include "retroterm/rt_screen.h"
@@ -41,6 +42,109 @@ static void test_print_screen(void)
     rt_term_clear_key(f.t);
     CHECK_ROW(&f, 0, "AB*");
     close_fixture(&f);
+}
+
+/* A printer that takes everything, for the print-screen tests below. */
+typedef struct
+{
+    uint8_t bytes[4096];
+    size_t length;
+} Paper;
+
+static bool paper_take(void *ctx, const uint8_t *data, size_t length)
+{
+    Paper *paper = ctx;
+
+    if ((paper->length + length) > sizeof paper->bytes)
+    {
+        return false;
+    }
+    memcpy(&paper->bytes[paper->length], data, length);
+    paper->length += length;
+    return true;
+}
+
+/* Feed text to a terminal with that printer and give what was printed. */
+static void print_screen_of(const RtSwitches *sw, const char *text, Paper *paper)
+{
+    const RtCallbacks callbacks = {.ctx = paper, .print = paper_take};
+    RtTerm *t = rt_term_create(RT_MODEL_TDV2200, sw, &callbacks);
+
+    paper->length = 0u;
+    CHECK(t != NULL);
+    if (t != NULL)
+    {
+        rt_term_feed(t, (const uint8_t *)text, strlen(text));
+        rt_term_destroy(t);
+    }
+}
+
+/* Add text to a NUL-ended text of size bytes; what does not fit is left off. */
+static void add_text(char *text, size_t size, const char *more)
+{
+    size_t used = strlen(text);
+
+    for (size_t i = 0u; (more[i] != '\0') && ((used + 1u) < size); i++)
+    {
+        text[used++] = more[i];
+    }
+    text[used] = '\0';
+}
+
+/* The bytes printed for a screen whose row 1 is "first" and every other row is empty. */
+static void check_paper(const Paper *paper, const char *before, const char *first,
+                        const char *after, int line)
+{
+    char want[4096] = "";
+    char got[4096];
+
+    add_text(want, sizeof want, before);
+    add_text(want, sizeof want, "\r");
+    add_text(want, sizeof want, first);
+    for (int row = 0; row < 25; row++)
+    {
+        add_text(want, sizeof want, "\r\n");
+    }
+    add_text(want, sizeof want, after);
+    memcpy(got, paper->bytes, paper->length);
+    got[paper->length] = '\0';
+    check_str(got, want, line);
+}
+
+/*
+ * What print screen sends, U32 9923 (read in the ROM, 22 December 2026; firmware findings
+ * "Printing the screen"): a form feed first when bit 0 of Printer Form-feed (5F2F) is set, CR,
+ * each of rows 1 to 25 and CR LF, a form feed last when bit 1 is set (993E). Per cell (994F-9989):
+ * a cell whose stored attribute byte has top bits 2 or 3, or low six bits 0Fh (an attribute
+ * mark), is a blank; with top bits 0 a character below 21h or from 80h up is a blank; blanks are
+ * sent as spaces only before the next printed character (99A7), so none end a row.
+ */
+static void test_print_screen_bytes(void)
+{
+    RtSwitches before = rt_term_default_switches(RT_MODEL_TDV2200);
+    RtSwitches both = before;
+    RtSwitches attr = before;
+    Paper paper;
+
+    attr.grm = RT_GRM_ATTR;
+
+    before.printer_form_feed = 1u;
+    both.printer_form_feed = 3u;
+
+    print_screen_of(NULL, "AB  C\x1b[H\x1b[i", &paper);
+    check_paper(&paper, "", "AB  C", "", __LINE__);
+    print_screen_of(&before, "A\x1b[i", &paper);
+    check_paper(&paper, "\f", "A", "", __LINE__);
+    print_screen_of(&both, "A\x1b[i", &paper);
+    check_paper(&paper, "\f", "A", "\f", __LINE__);
+    /* an attribute mark (SO Y SI, stored 14/0F) prints as a blank; the cleared cells between
+       A and B (stored 00) too */
+    print_screen_of(&attr, "A\x0eY\x0f" "B\x1b[1;6HC\x1b[i", &paper);
+    check_paper(&paper, "", "A B  C", "", __LINE__);
+    /* a national position is stored on page 1 (attribute 40h) and goes through the printer
+       table 9A16 (99E6): with Norwegian (national column 0) [ is stored 02 and printed 5B */
+    print_screen_of(NULL, "\x1b%N[x]\x1b[i", &paper);
+    check_paper(&paper, "", "[x]", "", __LINE__);
 }
 
 /* Parameters reach the limits of 2215 7.9.3; the screen is 80 x 25 (2215 9). */
@@ -897,6 +1001,7 @@ int main(int argc, char **argv)
         {"extended_control", test_extended_control},
         {"who_are_you", test_who_are_you},
         {"print_screen", test_print_screen},
+        {"print_screen_bytes", test_print_screen_bytes},
         {"cursor_type", test_cursor_type},
         {"editing", test_editing},
         {"wide_line", test_wide_line},

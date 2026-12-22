@@ -178,6 +178,9 @@ uint32_t rt_tdv_set_unicode(unsigned font, uint32_t code);
 /* The code, 20 to 7E, that a Unicode character has in set 2 or 3; -1 when it is not in the set. */
 int rt_tdv_set_code(unsigned font, uint32_t codepoint);
 
+/* U32 9A16-9E15, the printer table [stored character][national column] (gen-tdv-tables.py) */
+extern const uint8_t g_rt_tdv_printer[64][16];
+
 /* term.c */
 RtCell *rt_cell_at(RtTerm *t, int row, int col);
 void rt_touch(RtTerm *t, int row);
