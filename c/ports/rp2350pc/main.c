@@ -56,8 +56,10 @@
 #include "usb_devices.h"
 #include "usb_serial.h"
 #define LOST_USB usb_serial_lost()
+#define LOST_USB_SEND usb_serial_send_lost()
 #else
 #define LOST_USB 0u /* no USB host in the USB serial build: no adapter */
+#define LOST_USB_SEND 0u
 #endif
 #if RP2350PC_DEBUG && RP2350PC_USB_KEYBOARD
 #include "file_queue.h"
@@ -2893,10 +2895,11 @@ static void log_status(const HdmiTiming *timing, uint32_t now_ms, uint32_t longe
         (unsigned long)s_part_us[PART_PAINT], (unsigned long)s_part_us[PART_STATUS]);
     memset(s_part_us, 0, sizeof s_part_us);
     /* lost: bytes a full receive ring threw away, USB adapter and UEXT (usb_serial.c,
-       uart_line.c); counted before, never shown */
-    LOG(LOG_CAT_LINE, LOG_DEBUG, "line: %s, %s, in %lu out %lu, lost usb %lu uext %lu",
-        line.text, line.open ? "open" : "closed", (unsigned long)line.received,
-        (unsigned long)line.sent, (unsigned long)LOST_USB, (unsigned long)uart_line_lost());
+       uart_line.c); usb send: bytes a full send ring of the adapter threw away */
+    LOG(LOG_CAT_LINE, LOG_DEBUG, "line: %s, %s, in %lu out %lu, lost usb %lu uext %lu, "
+        "lost usb send %lu", line.text, line.open ? "open" : "closed",
+        (unsigned long)line.received, (unsigned long)line.sent, (unsigned long)LOST_USB,
+        (unsigned long)uart_line_lost(), (unsigned long)LOST_USB_SEND);
     LOG(LOG_CAT_HDMI, LOG_DEBUG,
         "hdmi: %dx%d, %u frames/s (x1000), irqs %lu late %lu out of step %lu short %lu, "
         "WOF %u, hot plug %d",

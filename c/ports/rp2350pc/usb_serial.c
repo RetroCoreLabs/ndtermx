@@ -10,18 +10,19 @@
 
 #include <stdio.h>
 
+#include "byte_ring.h"
 #include "tusb.h"
 #include "usb_devices.h"
 
 #define NO_LINE 0xFFu
-#define RING_BYTES 1024u /* a power of two: the indices wrap with a mask */
+#define PUMP_BYTES 64u /* bytes moved per step from a ring to TinyUSB or back: a choice */
 
-/* Bytes in, from tuh_cdc_rx_cb (inside tuh_task) to usb_serial_read (the main loop): one
-   thread, so no locking. */
-static uint8_t s_ring[RING_BYTES];
-static uint32_t s_head;
-static uint32_t s_tail;
-static uint32_t s_lost;
+/* Both directions go through a ring, the same as the UART line (uart_line.c), so the main
+   loop never calls TinyUSB to move bytes (c/docs/rp2350pc/line-io-plan.md, 3.3).
+   s_rx: producer tuh_cdc_rx_cb (inside tuh_task), consumer usb_serial_read (main loop).
+   s_tx: producer usb_serial_write (main loop), consumer usb_serial_pump (after tuh_task). */
+static ByteRing s_rx;
+static ByteRing s_tx;
 /* The frame for the line; 9600 8N1 until usb_serial_set_frame. */
 static cdc_line_coding_t s_frame = {.bit_rate = 9600u,
                                     .stop_bits = CDC_LINE_CODING_STOP_BITS_1,
@@ -63,22 +64,30 @@ void usb_serial_set_log(UsbSerialLog log, void *context)
     s_log_context = context;
 }
 
+/* Empty a ring from the consumer's side (its producer may go on meanwhile; the lost count
+   stays). Only the ring's consumer may call it. */
+static void drain(ByteRing *ring)
+{
+    uint8_t skip[PUMP_BYTES];
+
+    while (byte_ring_get(ring, skip, sizeof skip) > 0u)
+    {
+    }
+}
+
 size_t usb_serial_read(uint8_t *data, size_t cap)
 {
-    size_t n = 0u;
-
-    while ((data != NULL) && (n < cap) && (s_head != s_tail))
-    {
-        data[n] = s_ring[s_tail & (RING_BYTES - 1u)];
-        s_tail++;
-        n++;
-    }
-    return n;
+    return byte_ring_get(&s_rx, data, cap);
 }
 
 uint32_t usb_serial_lost(void)
 {
-    return s_lost;
+    return s_rx.lost;
+}
+
+uint32_t usb_serial_send_lost(void)
+{
+    return s_tx.lost;
 }
 
 bool usb_serial_is_open(void)
@@ -92,12 +101,38 @@ size_t usb_serial_write(const uint8_t *bytes, size_t length)
     {
         return 0u;
     }
-    const uint32_t taken = tuh_cdc_write(s_line, bytes, (uint32_t)length);
+    const size_t taken = byte_ring_put(&s_tx, bytes, length); /* the rest is in s_tx.lost */
 
-    s_out += taken;
+    s_out += (uint32_t)taken;
+    return taken;
+}
 
-    (void)tuh_cdc_write_flush(s_line); /* what was not sent now goes with the next call */
-    return (size_t)taken;
+void usb_serial_pump(void)
+{
+    uint8_t bytes[PUMP_BYTES];
+    const uint8_t line = s_line;
+
+    if ((line == NO_LINE) || !tuh_cdc_mounted(line))
+    {
+        drain(&s_tx); /* no adapter: dropped, as a write with no line is */
+        return;
+    }
+    for (;;)
+    {
+        /* only what TinyUSB's send FIFO has room for is taken from the ring, so
+           tuh_cdc_write takes all of it (tu_fifo_write_n writes up to the room left,
+           tu_edpt_stream_write in tusb.c of the TinyUSB in tinyusb-version.txt) */
+        const uint32_t room = tuh_cdc_write_available(line);
+        const size_t want = (room < sizeof bytes) ? (size_t)room : sizeof bytes;
+        const size_t n = byte_ring_get(&s_tx, bytes, want);
+
+        if (n == 0u)
+        {
+            break;
+        }
+        (void)tuh_cdc_write(line, bytes, (uint32_t)n); /* all n: room was checked above */
+    }
+    (void)tuh_cdc_write_flush(line); /* a short last packet goes now, not at the next one */
 }
 
 static void coding_done(tuh_xfer_t *xfer);
@@ -199,7 +234,7 @@ void usb_serial_choose(int want)
         return; /* the one in use is the one chosen */
     }
     s_line = NO_LINE;
-    s_head = s_tail;
+    drain(&s_rx); /* bytes of the line before are not for the new one */
     for (uint8_t idx = 0u; idx < CFG_TUH_CDC; idx++)
     {
         if (tuh_cdc_mounted(idx) && ((want < 0) || (want == (int)idx)))
@@ -280,17 +315,9 @@ void tuh_cdc_rx_cb(uint8_t idx)
         {
             s_in += n;
         }
-        for (uint32_t i = 0u; (idx == s_line) && (i < n); i++)
+        if (idx == s_line)
         {
-            if ((s_head - s_tail) < RING_BYTES)
-            {
-                s_ring[s_head & (RING_BYTES - 1u)] = bytes[i];
-                s_head++;
-            }
-            else
-            {
-                s_lost++;
-            }
+            (void)byte_ring_put(&s_rx, bytes, n); /* a full ring counts the rest in s_rx.lost */
         }
     }
 }

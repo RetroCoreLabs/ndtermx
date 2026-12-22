@@ -18,6 +18,7 @@
 #include "pc_layout.h"
 #include "retroterm/rt_keys.h"
 #include "usb_devices.h"
+#include "usb_serial.h"
 #include "tusb.h"
 #include "win_key.h"
 
@@ -567,6 +568,7 @@ void usb_keyboard_poll(void)
     }
     s_running = true;
     tuh_task();
+    usb_serial_pump(); /* the line's bytes to send, out after TinyUSB has run (usb_serial.h) */
     s_running = false;
 }
 

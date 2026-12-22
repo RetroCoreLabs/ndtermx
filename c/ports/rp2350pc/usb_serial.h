@@ -36,7 +36,7 @@ int usb_serial_set_frame(uint32_t baud, int data_bits, char parity, int stop_bit
 size_t usb_serial_read(uint8_t *data, size_t cap);
 
 /**
- * @brief Bytes lost because the receive buffer was full.
+ * @brief Bytes lost because the receive ring was full.
  * @return The count since start.
  */
 uint32_t usb_serial_lost(void);
@@ -55,12 +55,26 @@ void usb_serial_set_log(UsbSerialLog log, void *context);
 bool usb_serial_is_open(void);
 
 /**
- * @brief Send bytes on the line.
+ * @brief Send bytes on the line: they go into the send ring (byte_ring.h, BYTE_RING_BYTES) and
+ *        out to the adapter in usb_serial_pump. TinyUSB is not called here.
  * @param bytes  The bytes.
  * @param length How many.
- * @return Bytes taken (the rest did not fit the adapter's send buffer), 0 with no line.
+ * @return Bytes taken (the rest did not fit the send ring and is counted in
+ *         usb_serial_send_lost), 0 with no line.
  */
 size_t usb_serial_write(const uint8_t *bytes, size_t length);
+
+/**
+ * @brief Move what waits in the send ring to the adapter, as much as TinyUSB's send FIFO has
+ *        room for, and flush it. Call right after tuh_task, in the same thread as it.
+ */
+void usb_serial_pump(void);
+
+/**
+ * @brief Bytes thrown away because the send ring was full.
+ * @return The count since start.
+ */
+uint32_t usb_serial_send_lost(void);
 
 /**
  * @brief Bytes received from and taken for sending on the line since start.
