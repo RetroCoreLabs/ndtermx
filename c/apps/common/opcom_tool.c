@@ -2377,6 +2377,10 @@ static void edit_event(OpcomTool *tool, const KeyEvent *event)
 
 /* Space: read the page again (spec: there is no automatic refresh). While the speed loader
    runs only Memory and Code can be read, with READ. */
+/* Space: the page is read again from the machine, through OPCOM or the speed loader, even
+   where the memory store knows the words already; the words that come replace those in the
+   store (Ronny, 22 December 2026). The store only spares a read when a page is opened or
+   moved: then nothing is read and what it knows is shown. */
 static void refresh(OpcomTool *tool)
 {
     if (tool->machine == OPCOM_TOOL_SPEED_LOADER)

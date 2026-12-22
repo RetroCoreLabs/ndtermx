@@ -2190,6 +2190,7 @@ static void test_tool_debug_shares_memory(void)
     CHECK_INT(s_sent_len, 0);
 
     tool_reset();
+    nd_memory_put(&s_tool.memory, 0103u, 0777u); /* known: Space still reads it again */
     tool_page(OPCOM_TOOL_DEBUG);
     reply("I1/", "000000 ");
     reply("I4/", "000000 ");
@@ -2210,6 +2211,31 @@ static void test_tool_debug_shares_memory(void)
     tool_page(OPCOM_TOOL_MEMORY);
     CHECK(mem_known(3));
     CHECK_INT(mem_word(3), 4);
+}
+
+/* Space reads the Memory and the Code page again although the store knows the words; the new
+   values replace the old. */
+static void test_tool_space_reads_again(void)
+{
+    tool_reset();
+    nd_memory_put(&s_tool.memory, 0u, 1u);
+    tool_page(OPCOM_TOOL_MEMORY);
+    reply("0<000177\r", "\r\n000000 / 000011 000022 000033");
+    (void)tool_text(" ");
+    pump();
+    (void)opcom_tool_tick(&s_tool, s_now, "12:55:00"); /* the words come in as they arrive */
+    CHECK(strstr(s_sent, "0<000177\r") != NULL);
+    CHECK_INT(mem_word(0), 011);
+
+    tool_reset();
+    nd_memory_put(&s_tool.memory, 0u, 1u);
+    tool_page(OPCOM_TOOL_CODE);
+    reply("0<000016\r", "\r\n000000 / 000044 000055 000066");
+    (void)tool_text(" ");
+    pump();
+    (void)opcom_tool_tick(&s_tool, s_now, "12:55:00"); /* the words come in as they arrive */
+    CHECK(strstr(s_sent, "0<000016\r") != NULL);
+    CHECK_INT(mem_word(0), 044);
 }
 
 /* A console line and a step forget every word: the tool cannot tell what they changed. */
@@ -2307,6 +2333,7 @@ int main(int argc, char **argv)
         {"tool_stop_wait_known", test_tool_stop_wait_known},
         {"tool_loader_deposit_known", test_tool_loader_deposit_known},
         {"tool_debug_shares_memory", test_tool_debug_shares_memory},
+        {"tool_space_reads_again", test_tool_space_reads_again},
         {"tool_console_and_step_forget", test_tool_console_and_step_forget},
     };
 
