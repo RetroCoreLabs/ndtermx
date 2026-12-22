@@ -199,11 +199,14 @@ Into the existing reply path (bytes the caller sends back as typed input):
 
 Every reply carries its source in a comment; anything not measured says so.
 
-## 6. Encode
+## 6. Encode (dropped)
 
-`rt_tek_encode(steps, count, out, cap)` writes the bytes that draw a list again, shortest form
-(omitted address bytes, as a real driver does). A round trip, encode then decode into a fresh
-terminal, gives the same steps; that is a test.
+Dropped by Ronny on 22 December 2026: the 4014 code keeps a dot picture, not a list of steps, so
+there is nothing to encode from, and no program needs the bytes back.
+
+**For later, 4096 x 4096 points:** the 4014's Extra byte gives two more bits of X and Y. They are
+read and dropped today, as the picture is 1024 x 1024 and no screen here shows more dots. Worth
+building only with a screen of higher resolution (Ronny, 22 December 2026).
 
 ## 7. Decisions for Ronny (asked one at a time)
 
