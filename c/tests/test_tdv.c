@@ -147,6 +147,55 @@ static void test_print_screen_bytes(void)
     check_paper(&paper, "", "[x]", "", __LINE__);
 }
 
+/* The stored bytes of the cell at row 1, column col. */
+static void check_national_cell(const Fixture *f, int col, uint8_t stored, int line)
+{
+    const RtCell *cell = &rt_term_row(f->t, 0)[col];
+
+    check_int(cell->tdv_char, stored, line, "stored character");
+    check_int(cell->tdv_page, 0x40, line, "stored attribute");
+}
+
+/*
+ * CSI n U, U93 34F0 (read in the ROM, 22 December 2026; firmware findings CSI table): 20 puts
+ * back the set-up choice (5F36), 1 to 16 choose national column n - 1 (RAM 5821), 17 and up
+ * are dropped. A national position (# $ % & ' @ [ \ ] ^ _ ` { | } ~, 2B2C) is stored on page 1
+ * as the table at 2A2C gives it for the column. How the cell is drawn is not changed here.
+ */
+static void test_national_set(void)
+{
+    Fixture f = open_fixture(RT_MODEL_TDV2200, NULL);
+
+    put(&f, "["); /* the set-up choice: USASCII, column 4 */
+    check_national_cell(&f, 0, 0x2Du, __LINE__);
+    put(&f, "\x1b[1U["); /* Norwegian, column 0 */
+    check_national_cell(&f, 1, 0x02u, __LINE__);
+    put(&f, "\x1b[3U["); /* Swedish, column 2 */
+    check_national_cell(&f, 2, 0x0Bu, __LINE__);
+    put(&f, "\x1b[17U["); /* dropped: still Swedish */
+    check_national_cell(&f, 3, 0x0Bu, __LINE__);
+    put(&f, "\x1b[12U\\"); /* Icelandic, column 11 */
+    check_national_cell(&f, 4, 0x76u, __LINE__);
+    put(&f, "\x1b[16U~"); /* column 15: the table holds 00 */
+    check_national_cell(&f, 5, 0x00u, __LINE__);
+    put(&f, "\x1b[20U["); /* back to the set-up choice */
+    check_national_cell(&f, 6, 0x2Du, __LINE__);
+    CHECK_INT(f.unhandled, 0);
+    close_fixture(&f);
+}
+
+/* The printer reads its table 9A16 by the national column of CSI n U too (99E6): Swedish [
+   is stored 0B and printed 5B; Icelandic \ is stored 76h and printed as a backslash (9A08). */
+static void test_national_set_printed(void)
+{
+    Paper paper;
+
+    print_screen_of(NULL, "\x1b[3U[\x1b[i", &paper);
+    check_paper(&paper, "", "[", "", __LINE__);
+    print_screen_of(NULL, "\x1b[12U\\\x1b[i", &paper);
+    check_paper(&paper, "", "\\", "", __LINE__);
+}
+
 /* Parameters reach the limits of 2215 7.9.3; the screen is 80 x 25 (2215 9). */
 static void test_size(void)
 {
@@ -748,9 +797,10 @@ static void test_unhandled(void)
 {
     Fixture f = open_fixture(RT_MODEL_TDV2200, NULL);
 
-    /* ESC _ is not a string on the TDV (host-sequences.json B-esc-5F): ESC _ and ESC \\ are
+    /* CSI U with no number is 0, which the firmware stores as FFh (U93 34FD): not read, so
+       reported. ESC _ is not a string on the TDV (host-sequences.json B-esc-5F): ESC _ and ESC \\ are
        ignored, "hello" is text. */
-    put(&f, "\x1b[5i\x1b[3U\x1b_hello\x1b\\\x1b[?40h\x1b[1;2`");
+    put(&f, "\x1b[5i\x1b[U\x1b_hello\x1b\\\x1b[?40h\x1b[1;2`");
     CHECK_INT(f.unhandled, 4);
     CHECK_INT((int)rt_term_unhandled(f.t), 4);
     CHECK_STR(f.last_unhandled, "CSI 1;2`");
@@ -1002,6 +1052,8 @@ int main(int argc, char **argv)
         {"who_are_you", test_who_are_you},
         {"print_screen", test_print_screen},
         {"print_screen_bytes", test_print_screen_bytes},
+        {"national_set", test_national_set},
+        {"national_set_printed", test_national_set_printed},
         {"cursor_type", test_cursor_type},
         {"editing", test_editing},
         {"wide_line", test_wide_line},

@@ -494,11 +494,15 @@ static uint16_t write_attrs(const RtTerm *t)
     return t->attrs;
 }
 
+static uint8_t national_column(const RtTerm *t);
+
 /*
  * The two bytes the TDV 2200/9 S stores for a printed character, measured
  * (spec/tdv2200/host-sequences.json):
- *  - the 15 national positions # $ % & ' @ [ \ ] ^ _ ` { | } ~ are stored as an index into a
- *    second page, attribute bits 40 (A-esc-23 to A-esc-7E); a byte with bit 7 set is stored by
+ *  - the 16 national positions # $ % & ' @ [ \ ] ^ _ ` { | } ~ are stored as an index into a
+ *    second page, attribute bits 40 (A-esc-23 to A-esc-7E): the byte the table at U93 2A2C
+ *    has for the position and the national column (U93 2B2C, 2907-2919; the measured cases
+ *    are column 0, Norwegian, the factory set-up); a byte with bit 7 set is stored by
  *    its low seven bits, so DB is [ (B-high-DB 02/40). That a [ printed in state B is stored the
  *    same way is inferred from DB; no case prints one;
  *  - after ESC N (SS2) bit 7 is set: ESC N a stores E1 (B-esc-4E; one case, inferred rule);
@@ -507,9 +511,7 @@ static uint16_t write_attrs(const RtTerm *t)
  */
 static void store_bytes(RtTerm *t, uint32_t codepoint, RtCell *cell)
 {
-    static const char k_national[] = "#@[\\]`{|}~$%&'^_";
-    static const uint8_t k_index[] = {0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08,
-                                      0x09, 0x2B, 0x33, 0x34, 0x35, 0x36, 0x37};
+    static const char k_national[] = "#$%&'@[\\]^_`{|}~"; /* the positions of U93 2B2C */
     const uint8_t raw = (uint8_t)((codepoint < 0x100u) ? codepoint : '?');
     const uint8_t byte = (uint8_t)(raw & 0x7Fu);
     const char *at = (byte >= 0x20u) ? strchr(k_national, byte) : NULL;
@@ -518,7 +520,7 @@ static void store_bytes(RtTerm *t, uint32_t codepoint, RtCell *cell)
     cell->tdv_page = 0u;
     if ((at != NULL) && (*at != '\0'))
     {
-        cell->tdv_char = k_index[at - k_national];
+        cell->tdv_char = g_rt_tdv_national_store[at - k_national][national_column(t)];
         cell->tdv_page = 0x40u;
     }
     if (t->single_shift == 2)
@@ -627,6 +629,32 @@ static void national_set(RtTerm *t, uint8_t final)
         return;
     }
     t->sw.national = (RtNational)(at - k_letters);
+    t->national_choice = 0u; /* the national column follows the new choice */
+}
+
+/* CSI n U, U93 34F0: 20 puts the set-up choice back (3504), 1 to 16 choose national column
+   n - 1 (34FD), 17 and up are dropped (34FA). 0 stores FFh in the firmware (34FD); what the
+   terminal then does is not read, so it is reported and not carried out. */
+static void national_command(RtTerm *t)
+{
+    const int n = rt_param(t, 0, 0);
+
+    if (n == 20)
+    {
+        t->national_choice = 0u;
+    }
+    else if ((n >= 1) && (n <= 16))
+    {
+        t->national_choice = (uint8_t)n;
+    }
+    else if (n == 0)
+    {
+        rt_report_sequence(t, "CSI", 'U');
+    }
+    else
+    {
+        /* dropped, as the firmware */
+    }
 }
 
 static void escape_intermediate(RtTerm *t, uint8_t final)
@@ -743,15 +771,21 @@ static bool print_bytes(RtTerm *t, const uint8_t *data, size_t length)
 }
 
 /*
- * The national column (RAM 5821) the stored bytes of the screen were made with. store_bytes
- * stores every national position by column 0 (Norwegian; the measured cases of
- * spec/tdv2200/host-sequences.json match column 0 of the table at U93 2A2C), so the printer
- * reads its table by the same column.
+ * The national column (RAM 5821): the place of a nationality in the set-up list of Terminal
+ * Nationality (5F36: Norwegian 0, Danish 1, Swedish 2, SDS 3, USASCII 4, French 5, German 6,
+ * English 7, FAO 8, Swiss 9, Finnish 10, Icelandic 11; firmware findings, set-up table).
+ * Power-on copies 5F36 into 5821 (U93 21AF) and CSI 20 U does it again (3504); CSI n U with n
+ * 1 to 16 sets n - 1 (34FD). Here the set-up choice is the display set of the switches.
  */
 static uint8_t national_column(const RtTerm *t)
 {
-    (void)t;
-    return 0u;
+    static const uint8_t k_column[] = {4u, 0u, 2u, 6u}; /* ASCII, Norwegian, Swedish, German */
+
+    if (t->national_choice != 0u)
+    {
+        return (uint8_t)(t->national_choice - 1u);
+    }
+    return k_column[t->sw.national];
 }
 
 /*
@@ -1112,6 +1146,20 @@ static void plain_sequence(RtTerm *t, uint8_t final)
             break;
         }
         rt_report_sequence(t, "CSI", final); /* 2215 8.7: ignored */
+        break;
+    case 'U':
+        if (t->model == RT_MODEL_TDV2200)
+        {
+            national_command(t);
+        }
+        else if (t->model == RT_MODEL_ND1200)
+        {
+            nd1200_sequence(t, final);
+        }
+        else
+        {
+            rt_report_sequence(t, "CSI", final);
+        }
         break;
     case 'i':
         if (t->model == RT_MODEL_TDV2200)

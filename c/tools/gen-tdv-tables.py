@@ -3,13 +3,17 @@
 
 The ROM files are not in this repository: their paths are given on the command line.
 
+  U93 (965090-24 -1-, 16 KB, at 0000): the national store table at 2A2C-2B2B, read by
+  national_store_index 2B2C as 2A2C + 16 x position + national column (RAM 5821); the 16
+  positions are # $ % & ' @ [ \ ] ^ _ ` { | } ~ in that order (2B2D-2B62). 16 positions,
+  16 columns.
   U32 (965094-24 -3-, 8 KB, at 8000): the printer table at 9A16-9E15, read by
   printer_char_translate 99E6 as 9A16 + 16 x character + national column (RAM 5821) for a
   character below 40h stored on page 1. 64 characters, 16 columns.
 
-    python3 c/tools/gen-tdv-tables.py U32           write the tables into c/src/tdv_sets.c
-    python3 c/tools/gen-tdv-tables.py U32 --verify  compare c/src/tdv_sets.c with the ROM;
-                                                    status 1 when anything differs
+    python3 c/tools/gen-tdv-tables.py U32 U93           write the tables into c/src/tdv_sets.c
+    python3 c/tools/gen-tdv-tables.py U32 U93 --verify  compare c/src/tdv_sets.c with the ROMs;
+                                                        status 1 when anything differs
 """
 
 import os
@@ -22,6 +26,7 @@ END = '/* END gen-tdv-tables.py */\n'
 
 U32_BASE = 0x8000
 U32_SIZE = 0x2000
+U93_SIZE = 0x4000
 
 
 def table_text(name, comment, data, rows, address):
@@ -34,12 +39,15 @@ def table_text(name, comment, data, rows, address):
     return ''.join(lines)
 
 
-def block(u32):
+def block(u32, u93):
+    store = table_text('g_rt_tdv_national_store',
+                       'U93 2A2C-2B2B, the national store table: [position][national column]',
+                       u93[0x2A2C:0x2A2C + 16 * 16], 16, 0x2A2C)
     start = 0x9A16 - U32_BASE
     printer = table_text('g_rt_tdv_printer',
                          'U32 9A16-9E15, the printer table: [character][national column]',
                          u32[start:start + 64 * 16], 64, 0x9A16)
-    return BEGIN + '// clang-format off\n' + printer + '// clang-format on\n' + END
+    return BEGIN + '// clang-format off\n' + store + printer + '// clang-format on\n' + END
 
 
 def read(path, size):
@@ -51,12 +59,13 @@ def read(path, size):
 
 
 def main():
-    if len(sys.argv) < 2:
+    if len(sys.argv) < 3:
         sys.exit(__doc__)
     u32 = read(sys.argv[1], U32_SIZE)
+    u93 = read(sys.argv[2], U93_SIZE)
     with open(C_FILE, encoding='ascii') as f:
         text = f.read()
-    want = block(u32)
+    want = block(u32, u93)
     if BEGIN in text:
         start = text.index(BEGIN)
         end = text.index(END, start) + len(END)

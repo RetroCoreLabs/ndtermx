@@ -127,6 +127,8 @@ struct RtTerm
                           control code (host-sequences.json B-tab-esc-h: ESC H CR shows the CR) */
     uint8_t next_char_add;  /* TDV: added to the next stored character byte (ESC A-L) */
     uint8_t next_page;      /* TDV: upper attribute bits of the next character (ESC A-L), or 0 */
+    uint8_t national_choice; /* TDV 2200: 0 the set-up choice, or n of the last CSI n U (1-16),
+                                national column n - 1 (RAM 5821, U93 34F0) */
 
     RtLampState lamps[RT_LAMPS];
     uint8_t push[RT_PUSH_KEYS][RT_PUSH_MAX];
@@ -178,6 +180,8 @@ uint32_t rt_tdv_set_unicode(unsigned font, uint32_t code);
 /* The code, 20 to 7E, that a Unicode character has in set 2 or 3; -1 when it is not in the set. */
 int rt_tdv_set_code(unsigned font, uint32_t codepoint);
 
+/* U93 2A2C-2B2B, the national store table [position][national column] (gen-tdv-tables.py) */
+extern const uint8_t g_rt_tdv_national_store[16][16];
 /* U32 9A16-9E15, the printer table [stored character][national column] (gen-tdv-tables.py) */
 extern const uint8_t g_rt_tdv_printer[64][16];
 
