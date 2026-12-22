@@ -68,6 +68,7 @@ set(APP_COMMON_SOURCES
     ${RT_SOURCE_ROOT}/apps/common/bmp_image.c
     ${RT_SOURCE_ROOT}/apps/common/kermit.c
     ${RT_SOURCE_ROOT}/apps/common/opcom.c
+    ${RT_SOURCE_ROOT}/apps/common/nd_memory.c
     ${RT_SOURCE_ROOT}/apps/common/opcom_tool.c
     ${RT_SOURCE_ROOT}/apps/common/opcom_file.c
     ${RT_SOURCE_ROOT}/apps/common/ndboot.c

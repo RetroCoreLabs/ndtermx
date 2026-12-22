@@ -22,6 +22,7 @@
 #include <stdint.h>
 
 #include "keys_in.h"
+#include "nd_memory.h"
 #include "ndboot.h"
 #include "opcom.h"
 #include "opcom_file.h"
@@ -119,12 +120,12 @@ typedef struct
     bool internal_known[OPCOM_INTERNALS];
     uint16_t int_write[OPCOM_TOOL_INT_WRITES]; /**< Int write: the last value the tool wrote */
     bool int_write_known[OPCOM_TOOL_INT_WRITES];
-    uint16_t mem_base;
-    uint16_t mem[OPCOM_TOOL_MEM_WORDS];
-    bool mem_known[OPCOM_TOOL_MEM_WORDS];
-    uint16_t code_base;
-    uint16_t code[OPCOM_TOOL_CODE_WORDS];
-    bool code_known[OPCOM_TOOL_CODE_WORDS];
+    /* The machine's memory words, one store for the Memory and the Code page: a word read or
+       written on one page is known on the other (Ronny, 22 December 2026). Every read (OPCOM
+       or speed loader) and every write puts its words in; opcom_tool.c says what forgets. */
+    NdMemory memory;
+    uint16_t mem_base;  /**< Memory: the address of its first word */
+    uint16_t code_base; /**< Code: the address of its first line */
     uint16_t around_base;
     uint16_t around[OPCOM_TOOL_AROUND];
     bool around_known;

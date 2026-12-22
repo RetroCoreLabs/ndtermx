@@ -370,9 +370,10 @@ static void forget_all(OpcomTool *tool)
     memset(tool->regs_known, 0, sizeof tool->regs_known);
     memset(tool->internal_known, 0, sizeof tool->internal_known);
     memset(tool->int_write_known, 0, sizeof tool->int_write_known);
-    memset(tool->mem_known, 0, sizeof tool->mem_known);
+    /* a start, a master clear, ESC, the end or the stop of the speed loader: the CPU ran or
+       may run, so any word of memory may have changed (Ronny, 22 December 2026) */
+    nd_memory_forget_all(&tool->memory);
     tool->iox_known = false;
-    memset(tool->code_known, 0, sizeof tool->code_known);
     tool->around_known = false;
     for (int i = 0; i < OPCOM_TOOL_PAGES; i++)
     {
@@ -436,31 +437,21 @@ static int queue_regs(OpcomTool *tool, int first, int last, int tag)
     return queue(tool, c, tag, 0);
 }
 
-/* The words of a memory dump into a window of the tool, where they fall in it. */
-static void take_words(const Opcom *opcom, uint16_t base, uint16_t *words, bool *known, int size)
+/* count words from address on are the machine's from now (read, or written and taken): into
+   the one memory store, so every page that shows one of them knows it. */
+static void put_words(OpcomTool *tool, uint16_t address, const uint16_t *words, int count)
 {
-    for (int i = 0; i < opcom->dump_count; i++)
+    for (int i = 0; i < count; i++)
     {
-        const int at = (int)(uint16_t)((unsigned)opcom->dump_start + (unsigned)i - base);
-
-        if (at < size)
-        {
-            words[at] = opcom->dump[i];
-            known[at] = true;
-        }
+        nd_memory_put(&tool->memory, (uint16_t)((unsigned)address + (unsigned)i), words[i]);
     }
 }
 
-static void take_word(uint16_t address, uint16_t value, uint16_t base, uint16_t *words, bool *known,
-                      int size)
+/* The words of a memory dump (those come so far) into the one memory store: every page that
+   shows one of these addresses knows the word from now. */
+static void take_dump(OpcomTool *tool, const Opcom *opcom)
 {
-    const int at = (int)(uint16_t)(address - base);
-
-    if (at < size)
-    {
-        words[at] = value;
-        known[at] = true;
-    }
+    put_words(tool, opcom->dump_start, opcom->dump, opcom->dump_count);
 }
 
 /* Levels of a register set of the engine (regs or scratch) into the tool's, known from now. */
@@ -540,6 +531,9 @@ static int read_now(const OpcomTool *tool)
 static void after_step(OpcomTool *tool)
 {
     memset(tool->regs_known, 0, sizeof tool->regs_known);
+    /* the instructions stepped may have stored words anywhere: forget them all (Ronny,
+       22 December 2026: anything that lets the CPU change memory) */
+    nd_memory_forget_all(&tool->memory);
     tool->internal_known[STS_CODE] = false;
     tool->internal_known[PVL_CODE] = false;
     tool->around_known = false; /* P moved; the words are read again only by Space */
@@ -598,10 +592,11 @@ static void take_ird(OpcomTool *tool, const Opcom *opcom)
     }
 }
 
-/* Words of a save have come (an OPCOM dump or a READ of the speed loader): they go into the
-   BPUN being built. */
-static void save_words(OpcomTool *tool, const uint16_t *words, int count)
+/* Words of a save have come from address on (an OPCOM dump or a READ of the speed loader):
+   they go into the BPUN being built, and, as words read, into the memory store. */
+static void save_words(OpcomTool *tool, uint16_t address, const uint16_t *words, int count)
 {
+    put_words(tool, address, words, count);
     for (int i = 0; i < count; i++)
     {
         tool->job_at =
@@ -658,6 +653,12 @@ static void on_done(void *ctx, const Opcom *opcom, const OpcomCommand *command, 
     {
         tool->detail[0] = '\0'; /* it answers again */
     }
+    if (command->kind == OPCOM_WRITE_MEMORY)
+    {
+        /* every word written (a page's edit, a slow upload, the loader put in) is the
+           machine's word there from now, on every page */
+        nd_memory_put(&tool->memory, command->address, command->value);
+    }
     switch (tag)
     {
     case TAG_REGS:
@@ -703,22 +704,16 @@ static void on_done(void *ctx, const Opcom *opcom, const OpcomCommand *command, 
         stamp(tool, OPCOM_TOOL_SCRATCH);
         break;
     case TAG_MEM:
-        take_words(opcom, tool->mem_base, tool->mem, tool->mem_known, OPCOM_TOOL_MEM_WORDS);
-        stamp(tool, OPCOM_TOOL_MEMORY);
+    case TAG_CODE:
+        take_dump(tool, opcom);
+        stamp(tool, (tag == TAG_MEM) ? OPCOM_TOOL_MEMORY : OPCOM_TOOL_CODE);
         break;
     case TAG_MEM_ONE:
-        take_word(command->address, value, tool->mem_base, tool->mem, tool->mem_known,
-                  OPCOM_TOOL_MEM_WORDS);
-        break;
-    case TAG_CODE:
-        take_words(opcom, tool->code_base, tool->code, tool->code_known, OPCOM_TOOL_CODE_WORDS);
-        stamp(tool, OPCOM_TOOL_CODE);
-        break;
     case TAG_CODE_ONE:
-        take_word(command->address, value, tool->code_base, tool->code, tool->code_known,
-                  OPCOM_TOOL_CODE_WORDS);
+        nd_memory_put(&tool->memory, command->address, value);
         break;
     case TAG_AROUND:
+        take_dump(tool, opcom); /* words read: the Memory and Code pages know them too */
         if (opcom->dump_count == OPCOM_TOOL_AROUND)
         {
             memcpy(tool->around, opcom->dump, sizeof tool->around);
@@ -738,6 +733,7 @@ static void on_done(void *ctx, const Opcom *opcom, const OpcomCommand *command, 
         tool->job_done++;
         break;
     case TAG_FAST_CHECK:
+        take_dump(tool, opcom); /* words read */
         fast_checked(tool, opcom);
         break;
     case TAG_FAST_WORD:
@@ -747,12 +743,15 @@ static void on_done(void *ctx, const Opcom *opcom, const OpcomCommand *command, 
         /* "170000!" is out: the CPU runs the loader from now, so OPCOM does not answer, also
            when the PING that follows fails (Ronny, on the real ND-120, 20 December 2026) */
         tool->machine = OPCOM_TOOL_SPEED_LOADER;
+        /* the CPU runs the loader, which keeps its own words in memory (its PING names them):
+           no word read before is sure now */
+        nd_memory_forget_all(&tool->memory);
         ndboot_rx_clear(&tool->rx);
         tool->fast_phase = FP_BANNER;
         tool->fast_ms = tool->now_ms;
         break;
     case TAG_SAVE:
-        save_words(tool, opcom->dump, opcom->dump_count);
+        save_words(tool, opcom->dump_start, opcom->dump, opcom->dump_count);
         break;
     case TAG_IOX:
         tool->iox_read = value;
@@ -1156,6 +1155,12 @@ static void loader_start(OpcomTool *tool, int then)
         (void)snprintf(tool->detail, sizeof tool->detail, "speed loader: its image is bad");
         return;
     }
+    if (then == THEN_UPLOAD)
+    {
+        /* the words of the file go over what was there: their range is unknown until read
+           again (a start of the loader forgets the rest too, TAG_FAST_START) */
+        nd_memory_forget_range(&tool->memory, tool->file.load, tool->file.count);
+    }
     job_start(tool, JOB_FAST, (then == THEN_UPLOAD) ? (int)tool->file.count : 0);
     tool->f1_done = 0;
     tool->f1_total = NDBOOT_IMAGE_WORDS;
@@ -1276,6 +1281,12 @@ static void fast_send(OpcomTool *tool)
     }
     if ((answer == ANSWER_ACK) && ((int)w[0] == (tool->f2_acked + 1)))
     {
+        const int off = tool->f2_acked * NDBOOT_BLOCK;
+        const int n = ((count - off) < NDBOOT_BLOCK) ? (count - off) : NDBOOT_BLOCK;
+
+        /* the loader took the block (its ACK names it): its words are in memory now; the
+           same offsets as send_block */
+        put_words(tool, (uint16_t)(tool->file.load + (unsigned)off), &s_file.words[off], n);
         tool->f2_acked++;
         tool->f2_silent = 0;
     }
@@ -1339,7 +1350,7 @@ static void loader_save_tick(OpcomTool *tool)
         }
         if ((answer == ANSWER_ACK) && read_ok(w, got, address, n))
         {
-            save_words(tool, &w[2], n);
+            save_words(tool, address, &w[2], n);
             tool->f2_silent = 0;
         }
         else if (++tool->f2_silent >= SILENT_MAX)
@@ -1407,6 +1418,9 @@ static void stop_tick(OpcomTool *tool)
     }
     if (tool->fast_phase == SP_WRITE)
     {
+        /* the loader took the WRITE: WAIT is at 171100 now (the GO that follows runs the CPU,
+           and stopped() forgets all) */
+        nd_memory_put(&tool->memory, STOP_ADDRESS, WAIT_WORD);
         fast_phase(tool, SP_GO);
         if (loader_send(tool, 'G', go, 1) != 0)
         {
@@ -1605,24 +1619,6 @@ static void start_loaded(OpcomTool *tool, bool yes)
    One request at a time (loader_send); a page request waits while a load or another request
    runs. */
 
-/* The words of the page a request is for. */
-typedef struct
-{
-    uint16_t base;
-    uint16_t *words;
-    bool *known;
-    int size;
-} Window;
-
-static Window lop_window(OpcomTool *tool)
-{
-    if (tool->lop_page == OPCOM_TOOL_CODE)
-    {
-        return (Window){tool->code_base, tool->code, tool->code_known, OPCOM_TOOL_CODE_WORDS};
-    }
-    return (Window){tool->mem_base, tool->mem, tool->mem_known, OPCOM_TOOL_MEM_WORDS};
-}
-
 /* The loader takes a request from a page now: no load or stop runs and nothing is in flight. */
 static bool loader_free(OpcomTool *tool)
 {
@@ -1655,17 +1651,7 @@ static void lop_fail(OpcomTool *tool, const char *why)
 {
     if (tool->lop == LOP_READ)
     {
-        const Window win = lop_window(tool);
-
-        for (int i = 0; i < tool->lop_shown; i++)
-        {
-            const int at = (int)(uint16_t)((unsigned)tool->lop_address + (unsigned)i - win.base);
-
-            if (at < win.size)
-            {
-                win.known[at] = false;
-            }
-        }
+        nd_memory_forget_range(&tool->memory, tool->lop_address, (uint32_t)tool->lop_shown);
     }
     (void)snprintf(tool->detail, sizeof tool->detail, "%s", why);
     lop_end(tool);
@@ -1772,12 +1758,11 @@ static void lop_show(OpcomTool *tool)
     const int got = ndboot_rx_peek(&tool->rx, 'R', w, NDBOOT_REPLY_MAX);
     const int data = (got > 2) ? (got - 2) : 0; /* address and count first */
     const int have = (data < tool->lop_asked) ? data : tool->lop_asked;
-    const Window win = lop_window(tool);
 
-    for (int i = tool->lop_shown; i < have; i++)
+    if (have > tool->lop_shown)
     {
-        take_word((uint16_t)(tool->lop_address + (unsigned)i), w[2 + i], win.base, win.words,
-                  win.known, win.size);
+        put_words(tool, (uint16_t)(tool->lop_address + (unsigned)tool->lop_shown),
+                  &w[2 + tool->lop_shown], have - tool->lop_shown);
     }
     if (have > tool->lop_shown)
     {
@@ -1795,6 +1780,7 @@ static bool lop_took(OpcomTool *tool, const uint16_t *w, int got)
         {
             return false;
         }
+        nd_memory_put(&tool->memory, tool->lop_address, tool->lop_value); /* written */
         tool->lop = LOP_READ; /* the word is read back */
         tool->lop_left = 1;
         tool->lop_tries = 0;
@@ -1817,13 +1803,7 @@ static bool lop_took(OpcomTool *tool, const uint16_t *w, int got)
     {
         return false;
     }
-    const Window win = lop_window(tool);
-
-    for (int i = 0; i < tool->lop_asked; i++)
-    {
-        take_word((uint16_t)(tool->lop_address + (unsigned)i), w[2 + i], win.base, win.words,
-                  win.known, win.size);
-    }
+    put_words(tool, tool->lop_address, &w[2], tool->lop_asked);
     if (tool->lop_whole)
     {
         tool->read_done += tool->lop_asked;
@@ -1925,8 +1905,9 @@ static int slow_warn_words(const OpcomTool *tool, bool upload)
 /* An upload slow, word by word through OPCOM; the CPU stays stopped (spec). */
 static void upload_slow(OpcomTool *tool)
 {
-    memset(tool->mem_known, 0, sizeof tool->mem_known); /* memory changes */
-    memset(tool->code_known, 0, sizeof tool->code_known);
+    /* the words of the file go over what was there: their range is unknown until read again;
+       the CPU stays stopped, so the rest stays as read */
+    nd_memory_forget_range(&tool->memory, tool->file.load, tool->file.count);
     tool->around_known = false;
     tool->job_words = s_file.words;
     tool->job_load = tool->file.load;
@@ -2102,13 +2083,9 @@ static void take_partial(OpcomTool *tool)
         take_levels(tool->scratch, tool->scratch_known, o->scratch, c->level,
                     o->reg_index / OPCOM_REGS);
     }
-    else if ((c->kind == OPCOM_DUMP_MEMORY) && (tag == TAG_MEM))
+    else if ((c->kind == OPCOM_DUMP_MEMORY) && ((tag == TAG_MEM) || (tag == TAG_CODE)))
     {
-        take_words(o, tool->mem_base, tool->mem, tool->mem_known, OPCOM_TOOL_MEM_WORDS);
-    }
-    else if ((c->kind == OPCOM_DUMP_MEMORY) && (tag == TAG_CODE))
-    {
-        take_words(o, tool->code_base, tool->code, tool->code_known, OPCOM_TOOL_CODE_WORDS);
+        take_dump(tool, o);
     }
     else if ((c->kind == OPCOM_DUMP_INTERNAL) && (tag == TAG_IRD))
     {
@@ -2273,8 +2250,7 @@ static void edit_take(OpcomTool *tool)
     case OPCOM_TOOL_MEMORY:
         if (address)
         {
-            tool->mem_base = value;
-            memset(tool->mem_known, 0, sizeof tool->mem_known);
+            tool->mem_base = value; /* what the store knows there shows at once */
             tool->mem_sel = 0;
             tool->read[OPCOM_TOOL_MEMORY] = OPCOM_TOOL_NOT_READ;
         }
@@ -2308,8 +2284,7 @@ static void edit_take(OpcomTool *tool)
     case OPCOM_TOOL_CODE:
         if (address)
         {
-            tool->code_base = value;
-            memset(tool->code_known, 0, sizeof tool->code_known);
+            tool->code_base = value; /* what the store knows there shows at once */
             tool->code_sel = 0;
             tool->read[OPCOM_TOOL_CODE] = OPCOM_TOOL_NOT_READ;
         }
@@ -2700,22 +2675,10 @@ static int clamp(int value, int low, int high)
     return (value < low) ? low : ((value > high) ? high : value);
 }
 
-/* Move a window of words: the values that stay in sight move with it; the rest are unknown. */
-static void scroll_words(uint16_t *base, uint16_t *words, bool *known, int size, int by)
+/* Move a window of words; the values come from the memory store, so the words known there
+   show wherever the window goes. */
+static void scroll_words(uint16_t *base, int by)
 {
-    uint16_t moved[OPCOM_TOOL_MEM_WORDS];
-    bool moved_known[OPCOM_TOOL_MEM_WORDS];
-
-    for (int i = 0; i < size; i++)
-    {
-        const int from = i + by;
-        const bool inside = (from >= 0) && (from < size);
-
-        moved[i] = inside ? words[from] : 0u;
-        moved_known[i] = inside && known[from];
-    }
-    memcpy(words, moved, (size_t)size * sizeof words[0]);
-    memcpy(known, moved_known, (size_t)size * sizeof known[0]);
     *base = (uint16_t)((unsigned)*base + (unsigned)by);
 }
 
@@ -2755,8 +2718,7 @@ static void move_key(OpcomTool *tool, int host)
         }
         if (dp != 0)
         {
-            scroll_words(&tool->mem_base, tool->mem, tool->mem_known, OPCOM_TOOL_MEM_WORDS,
-                         dp * OPCOM_TOOL_MEM_WORDS); /* spec: 128 words */
+            scroll_words(&tool->mem_base, dp * OPCOM_TOOL_MEM_WORDS); /* spec: 128 words */
         }
         else
         {
@@ -2766,8 +2728,7 @@ static void move_key(OpcomTool *tool, int host)
             if ((to < 0) || (to >= OPCOM_TOOL_MEM_WORDS))
             {
                 /* the window moves a row; the chosen word stays in its place on the screen */
-                scroll_words(&tool->mem_base, tool->mem, tool->mem_known, OPCOM_TOOL_MEM_WORDS,
-                             (to < 0) ? -OPCOM_TOOL_MEM_COLS : OPCOM_TOOL_MEM_COLS);
+                scroll_words(&tool->mem_base, (to < 0) ? -OPCOM_TOOL_MEM_COLS : OPCOM_TOOL_MEM_COLS);
                 tool->mem_sel = clamp(to + ((to < 0) ? OPCOM_TOOL_MEM_COLS : -OPCOM_TOOL_MEM_COLS),
                                       0, OPCOM_TOOL_MEM_WORDS - 1);
             }
@@ -2787,8 +2748,7 @@ static void move_key(OpcomTool *tool, int host)
     case OPCOM_TOOL_CODE:
         if (dp != 0)
         {
-            scroll_words(&tool->code_base, tool->code, tool->code_known, OPCOM_TOOL_CODE_WORDS,
-                         dp * OPCOM_TOOL_CODE_WORDS);
+            scroll_words(&tool->code_base, dp * OPCOM_TOOL_CODE_WORDS);
         }
         else if (dy != 0)
         {
@@ -2796,8 +2756,7 @@ static void move_key(OpcomTool *tool, int host)
 
             if ((to < 0) || (to >= OPCOM_TOOL_CODE_WORDS))
             {
-                scroll_words(&tool->code_base, tool->code, tool->code_known, OPCOM_TOOL_CODE_WORDS,
-                             dy);
+                scroll_words(&tool->code_base, dy);
             }
             else
             {
@@ -2849,6 +2808,9 @@ static bool console_event(OpcomTool *tool, const KeyEvent *event)
         (void)snprintf(c.text, sizeof c.text, "%s\r", tool->typed);
         if ((length > 0u) && (queue(tool, c, TAG_NONE, 0) == 0))
         {
+            /* a line typed by hand may deposit words, start the CPU or anything else; the tool
+               does not parse it, so no word read before is sure (Ronny, 22 December 2026) */
+            nd_memory_forget_all(&tool->memory);
             memmove(&tool->history[1], &tool->history[0],
                     sizeof tool->history - sizeof tool->history[0]);
             (void)snprintf(tool->history[0], sizeof tool->history[0], "%s", tool->typed);
@@ -3553,8 +3515,11 @@ static int memory_page(const OpcomTool *tool, char lines[][LINE_MAX])
         for (int c = 0; c < OPCOM_TOOL_MEM_COLS; c++)
         {
             const int at = (r * OPCOM_TOOL_MEM_COLS) + c;
+            uint16_t value = 0u;
+            const bool known = nd_memory_get(&tool->memory,
+                                             (uint16_t)(tool->mem_base + (unsigned)at), &value);
 
-            add_value(tool, line, at == tool->mem_sel, tool->mem_known[at], tool->mem[at]);
+            add_value(tool, line, at == tool->mem_sel, known, value);
         }
     }
     return 1 + OPCOM_TOOL_MEM_ROWS;
@@ -3569,13 +3534,16 @@ static int code_page(const OpcomTool *tool, char lines[][LINE_MAX])
         char v[8];
 
         char instruction[64] = "";
+        uint16_t value = 0u;
+        const bool known =
+            nd_memory_get(&tool->memory, (uint16_t)(tool->code_base + (unsigned)i), &value);
 
-        value_text(tool->code_known[i], tool->code[i], v, sizeof v);
-        if (tool->code_known[i])
+        value_text(known, value, v, sizeof v);
+        if (known)
         {
             /* nd100-dis (nd100dis/SOURCE.md) in ND-110 mode: the ND-120 runs the ND-110's
                instructions, VERSN among them (inferred, not checked in a manual) */
-            nd100_disasm(tool->code[i], instruction, (int)sizeof instruction, CPU_ND110);
+            nd100_disasm(value, instruction, (int)sizeof instruction, CPU_ND110);
         }
         (void)snprintf(lines[2 + i], LINE_MAX, "%s%06o  %s" OFF "  %s",
                        mark(tool, i == tool->code_sel),
@@ -3621,14 +3589,14 @@ static void edit_line(const OpcomTool *tool, char *line)
     case OPCOM_TOOL_MEMORY:
         (void)snprintf(what, sizeof what, "%06o",
                        (unsigned)(uint16_t)(tool->mem_base + (unsigned)tool->mem_sel));
-        known = tool->mem_known[tool->mem_sel];
-        value = tool->mem[tool->mem_sel];
+        known = nd_memory_get(&tool->memory,
+                              (uint16_t)(tool->mem_base + (unsigned)tool->mem_sel), &value);
         break;
     case OPCOM_TOOL_CODE:
         (void)snprintf(what, sizeof what, "%06o",
                        (unsigned)(uint16_t)(tool->code_base + (unsigned)tool->code_sel));
-        known = tool->code_known[tool->code_sel];
-        value = tool->code[tool->code_sel];
+        known = nd_memory_get(&tool->memory,
+                              (uint16_t)(tool->code_base + (unsigned)tool->code_sel), &value);
         break;
     default:
     {

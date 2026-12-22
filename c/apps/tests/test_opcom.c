@@ -735,6 +735,26 @@ static void tool_reset(void)
     (void)opcom_tool_tick(&s_tool, s_now, "12:41:05");
 }
 
+/* Word i of the Memory page, from the one memory store: known, and its value (0 unknown). */
+static bool mem_known(int i)
+{
+    return nd_memory_get(&s_tool.memory, (uint16_t)(s_tool.mem_base + (unsigned)i), NULL);
+}
+
+static uint16_t mem_word(int i)
+{
+    uint16_t value = 0u;
+
+    (void)nd_memory_get(&s_tool.memory, (uint16_t)(s_tool.mem_base + (unsigned)i), &value);
+    return value;
+}
+
+/* Line i of the Code page, from the same store. */
+static bool code_known(int i)
+{
+    return nd_memory_get(&s_tool.memory, (uint16_t)(s_tool.code_base + (unsigned)i), NULL);
+}
+
 static OpcomToolAction tool_text(const char *text)
 {
     OpcomToolAction action = OPCOM_TOOL_STAY;
@@ -796,10 +816,8 @@ static void test_tool_code_instructions(void)
 
     tool_reset();
     tool_page(OPCOM_TOOL_CODE);
-    s_tool.code[0] = 0150400u; /* OPCOM, as nd100-dis decodes it */
-    s_tool.code_known[0] = true;
-    s_tool.code[1] = 0140133u; /* VERSN, an ND-110 instruction */
-    s_tool.code_known[1] = true;
+    nd_memory_put(&s_tool.memory, 0u, 0150400u); /* OPCOM, as nd100-dis decodes it */
+    nd_memory_put(&s_tool.memory, 1u, 0140133u); /* VERSN, an ND-110 instruction */
     CHECK(opcom_tool_draw(&s_tool, 24, 80, buf, sizeof buf) > 0u);
     CHECK(strstr(buf, "150400") != NULL);
     CHECK(strstr(buf, "OPCOM") != NULL);
@@ -910,11 +928,11 @@ static void test_tool_live_values(void)
     pump();
     (void)opcom_tool_tick(&s_tool, s_now, "12:41:07");
     CHECK(s_op.busy);
-    CHECK(s_tool.mem_known[0]);
-    CHECK(s_tool.mem_known[1]);
-    CHECK_INT(s_tool.mem[1], 022);
-    CHECK(!s_tool.mem_known[2]); /* its value has not ended with a space yet */
-    CHECK(!s_tool.mem_known[3]);
+    CHECK(mem_known(0));
+    CHECK(mem_known(1));
+    CHECK_INT(mem_word(1), 022);
+    CHECK(!mem_known(2)); /* its value has not ended with a space yet */
+    CHECK(!mem_known(3));
 }
 
 /* L turns logging to a file on from the list too; F2 on the Console shows the bytes in hex. */
@@ -1074,13 +1092,13 @@ static void test_tool_memory_edit(void)
     (void)tool_key(RT_HOST_RETURN);
     pump();
     CHECK_STR(s_sent, "0/77\r 0/ ");
-    CHECK(s_tool.mem_known[0]);
+    CHECK(mem_known(0));
     s_tool.edit = 0;
     (void)tool_text("f");
     (void)tool_text("170000");
     (void)tool_key(RT_HOST_RETURN);
     CHECK_INT(s_tool.mem_base, 0170000);
-    CHECK(!s_tool.mem_known[0]); /* a new address is not read by itself */
+    CHECK(!mem_known(0)); /* a new address is not read by itself */
 }
 
 /* E sends ESC and stays; every value is unknown after it. Left goes back to the list. */
@@ -1575,14 +1593,14 @@ static void test_tool_loader_memory(void)
 
     opcom_feed(&s_op, bytes, 2u + (3u * 12u)); /* address, count and 10 words */
     (void)opcom_tool_tick(&s_tool, s_now, "12:42:00");
-    CHECK(s_tool.mem_known[9]);
-    CHECK(!s_tool.mem_known[10]);
-    CHECK_INT(s_tool.mem[9], 01011);
+    CHECK(mem_known(9));
+    CHECK(!mem_known(10));
+    CHECK_INT(mem_word(9), 01011);
     CHECK_INT(opcom_tool_read_shown(&s_tool), 10);
     opcom_feed(&s_op, &bytes[38], length - 38u);
     (void)opcom_tool_tick(&s_tool, s_now, "12:42:00");
-    CHECK(s_tool.mem_known[127]);
-    CHECK_INT(s_tool.mem[127], 01177);
+    CHECK(mem_known(127));
+    CHECK_INT(mem_word(127), 01177);
     CHECK_INT(opcom_tool_read_shown(&s_tool), -1);
     CHECK_INT(s_tool.read[OPCOM_TOOL_MEMORY], OPCOM_TOOL_READ_AT);
     sent_clear();
@@ -1590,7 +1608,7 @@ static void test_tool_loader_memory(void)
     CHECK(sent_frame('R', k_one, 2));
     opcom_feed(&s_op, bytes, loader_read_answer(0100u, 1, 042u, bytes));
     (void)opcom_tool_tick(&s_tool, s_now, "12:42:01");
-    CHECK_INT(s_tool.mem[0], 042);
+    CHECK_INT(mem_word(0), 042);
     sent_clear();
     (void)tool_text("7");
     (void)tool_key(RT_HOST_RETURN);
@@ -1600,7 +1618,7 @@ static void test_tool_loader_memory(void)
     CHECK(sent_frame('R', k_one, 2));
     opcom_feed(&s_op, bytes, loader_read_answer(0100u, 1, 7u, bytes));
     (void)opcom_tool_tick(&s_tool, s_now, "12:42:02");
-    CHECK_INT(s_tool.mem[0], 7);
+    CHECK_INT(mem_word(0), 7);
     CHECK_INT(s_tool.lop, 0);
     CHECK_INT(s_tool.machine, OPCOM_TOOL_SPEED_LOADER);
 }
@@ -1621,7 +1639,7 @@ static void test_tool_loader_read_silent(void)
     s_now += 10000u;
     (void)opcom_tool_tick(&s_tool, s_now, "12:42:10");
     CHECK_STR(s_tool.detail, "no answer from the speed loader");
-    CHECK(!s_tool.code_known[0]);
+    CHECK(!code_known(0));
     CHECK_INT(opcom_tool_read_shown(&s_tool), -1);
     CHECK_INT(s_tool.lop, 0);
     CHECK_INT(s_tool.machine, OPCOM_TOOL_SPEED_LOADER);
@@ -1692,7 +1710,7 @@ static void test_tool_loader_go(void)
     CHECK(sent_frame('G', k_go, 1));
     loader_says('G', k_go, 1);
     CHECK_INT(opcom_tool_tick(&s_tool, s_now, "12:44:01"), OPCOM_TOOL_LEAVE);
-    CHECK(!s_tool.mem_known[0]);
+    CHECK(!mem_known(0));
 }
 
 /* A BPUN of `words` words, word i being i, loaded and started at load, put in the tool as
@@ -1941,6 +1959,233 @@ static void test_tool_pil_and_ald(void)
     CHECK_STR(text, "stop, no load");
 }
 
+/* ---- the one memory store (nd_memory.h) and the pages over it ---------------------------- */
+
+static bool store_has(const NdMemory *mem, uint16_t address, uint16_t want)
+{
+    uint16_t value = 0u;
+
+    return nd_memory_get(mem, address, &value) && (value == want);
+}
+
+/* put and get, unknown words, a range that wraps at 0177777, forget all, and the block filled
+   least recently taken when all ND_MEMORY_BLOCKS are in use. */
+static void test_nd_memory(void)
+{
+    static NdMemory mem;
+    uint16_t value = 0123u;
+
+    memset(&mem, 0, sizeof mem);
+    CHECK_INT(sizeof mem, 4616); /* the RAM written in nd_memory.h */
+    CHECK(!nd_memory_get(&mem, 0u, &value));
+    CHECK_INT(value, 0123); /* left alone */
+    nd_memory_put(&mem, 0100u, 7u);
+    CHECK(store_has(&mem, 0100u, 7u));
+    CHECK(!nd_memory_get(&mem, 0101u, NULL)); /* same block, not put */
+    nd_memory_put(&mem, 0100u, 8u);           /* read again: overwrites */
+    CHECK(store_has(&mem, 0100u, 8u));
+
+    nd_memory_put(&mem, 0177776u, 1u);
+    nd_memory_put(&mem, 0177777u, 2u);
+    nd_memory_put(&mem, 0u, 3u);
+    nd_memory_put(&mem, 1u, 4u);
+    nd_memory_forget_range(&mem, 0177777u, 2u);
+    CHECK(store_has(&mem, 0177776u, 1u));
+    CHECK(!nd_memory_get(&mem, 0177777u, NULL));
+    CHECK(!nd_memory_get(&mem, 0u, NULL));
+    CHECK(store_has(&mem, 1u, 4u));
+    nd_memory_forget_all(&mem);
+    CHECK(!nd_memory_get(&mem, 1u, NULL));
+    CHECK(!nd_memory_get(&mem, 0100u, NULL));
+
+    /* every block in use; block 0 filled again, so block 1 is the oldest */
+    for (unsigned b = 0u; b < (unsigned)ND_MEMORY_BLOCKS; b++)
+    {
+        nd_memory_put(&mem, (uint16_t)(b * ND_MEMORY_BLOCK_WORDS), (uint16_t)b);
+    }
+    nd_memory_put(&mem, 1u, 0777u);
+    nd_memory_put(&mem, 0170000u, 5u);
+    CHECK(store_has(&mem, 0170000u, 5u));
+    CHECK(!nd_memory_get(&mem, ND_MEMORY_BLOCK_WORDS, NULL)); /* block 1 was taken */
+    CHECK(store_has(&mem, 0u, 0u));
+    CHECK(store_has(&mem, 1u, 0777u));
+    CHECK(store_has(&mem, 2u * ND_MEMORY_BLOCK_WORDS, 2u));
+}
+
+/* A word read on the Memory page shows on the Code page with nothing sent, and the other way
+   round. */
+static void test_tool_pages_share_memory(void)
+{
+    tool_reset();
+    tool_page(OPCOM_TOOL_MEMORY);
+    reply("0/", "114631 ");
+    (void)tool_key(RT_HOST_RETURN);
+    pump();
+    CHECK(mem_known(0));
+    tool_page(OPCOM_TOOL_CODE);
+    sent_clear();
+    CHECK(code_known(0));
+    CHECK(opcom_tool_draw(&s_tool, 24, 80, s_draw, sizeof s_draw) > 0u);
+    CHECK(strstr(s_draw, "114631") != NULL);
+    CHECK_INT(s_sent_len, 0);
+
+    tool_reset();
+    s_tool.code_base = 5u;
+    tool_page(OPCOM_TOOL_CODE);
+    reply("5/", "000777 ");
+    (void)tool_key(RT_HOST_RETURN);
+    pump();
+    CHECK(code_known(0));
+    tool_page(OPCOM_TOOL_MEMORY);
+    sent_clear();
+    CHECK(mem_known(5));
+    CHECK_INT(mem_word(5), 0777);
+    CHECK_INT(s_sent_len, 0);
+}
+
+/* A word written on the Memory page is known on the Code page as soon as the write is taken,
+   before its read back has come (through the speed loader: WRITE, then READ). */
+static void test_tool_write_shared(void)
+{
+    static const uint16_t k_write[] = {1u, 0100u, 1u, 7u};
+    const uint16_t one[1] = {1u};
+
+    tool_reset();
+    s_tool.machine = OPCOM_TOOL_SPEED_LOADER;
+    s_tool.mem_base = 0100u;
+    s_tool.code_base = 0100u;
+    tool_page(OPCOM_TOOL_MEMORY);
+    sent_clear();
+    (void)tool_text("7");
+    (void)tool_key(RT_HOST_RETURN);
+    CHECK(sent_frame('W', k_write, 4));
+    CHECK(!code_known(0));
+    loader_says('W', one, 1);
+    (void)opcom_tool_tick(&s_tool, s_now, "12:49:00");
+    CHECK_INT(s_tool.lop, 1); /* LOP_READ: the read back is out, no answer yet */
+    tool_page(OPCOM_TOOL_CODE);
+    CHECK(code_known(0));
+    CHECK_INT(mem_word(0), 7);
+}
+
+/* A slow upload forgets the words of its range and keeps the others; each word it deposits is
+   known once OPCOM took it. */
+static void test_tool_upload_forgets_range(void)
+{
+    tool_reset();
+    nd_memory_put(&s_tool.memory, 01000u, 042u);
+    nd_memory_put(&s_tool.memory, 01003u, 043u);
+    nd_memory_put(&s_tool.memory, 0500u, 044u);
+    big_file(4, 01000u);
+    tool_page(OPCOM_TOOL_FILES);
+    files_field(1);
+    (void)tool_key(RT_HOST_RETURN);
+    CHECK_INT(s_tool.job, 1); /* JOB_SLOW */
+    CHECK(!nd_memory_get(&s_tool.memory, 01000u, NULL));
+    CHECK(!nd_memory_get(&s_tool.memory, 01003u, NULL));
+    CHECK(store_has(&s_tool.memory, 0500u, 044u));
+    reply("1000/", "000000 ");
+    reply("0\r", CRLF_HASH "001001 ");
+    (void)opcom_tool_tick(&s_tool, s_now, "12:50:00");
+    pump();
+    CHECK(store_has(&s_tool.memory, 01000u, 0u)); /* word 0 of big_file is 0 */
+}
+
+/* A fast upload: the words of a block are known once the loader took it. */
+static void test_tool_fast_block_known(void)
+{
+    static const uint8_t k_file[] = {'1',  '0',  '/',  '!',  0x00, 0x08, 0x00, 0x02,
+                                     0x00, 0x05, 0x00, 0x06, 0x00, 0x0B, 0x00, 0x00};
+    static const uint16_t k_ping[] = {1u, 0xF000u, 0xF233u};
+    static const uint16_t k_block[] = {1u, 010u, 2u, 5u, 6u};
+    const uint16_t one[1] = {1u};
+
+    tool_reset();
+    s_tool.machine = OPCOM_TOOL_SPEED_LOADER;
+    nd_memory_put(&s_tool.memory, 010u, 0777u);
+    memcpy(opcom_tool_buffer(NULL), k_file, sizeof k_file);
+    opcom_tool_file(&s_tool, "TEST.BPN", (long)sizeof k_file);
+    tool_page(OPCOM_TOOL_FILES);
+    (void)tool_key(RT_HOST_DOWN);
+    (void)tool_key(RT_HOST_RETURN);
+    CHECK(!nd_memory_get(&s_tool.memory, 010u, NULL)); /* its range forgotten */
+    loader_says('P', k_ping, 3);
+    (void)opcom_tool_tick(&s_tool, s_now, "12:51:00");
+    (void)opcom_tool_tick(&s_tool, s_now, "12:51:00");
+    CHECK(sent_frame('W', k_block, 5));
+    CHECK(!nd_memory_get(&s_tool.memory, 010u, NULL)); /* sent, not yet taken */
+    loader_says('W', one, 1);
+    (void)opcom_tool_tick(&s_tool, s_now, "12:51:00");
+    CHECK(store_has(&s_tool.memory, 010u, 5u));
+    CHECK(store_has(&s_tool.memory, 011u, 6u));
+}
+
+/* The stop of the loader: WAIT is known at 171100 once taken; after the GO all is forgotten. */
+static void test_tool_stop_wait_known(void)
+{
+    static const uint16_t k_go[] = {0171100u};
+    const uint16_t one[1] = {1u};
+
+    tool_reset();
+    s_tool.machine = OPCOM_TOOL_SPEED_LOADER;
+    (void)tool_key(RT_HOST_F1 + 11);
+    loader_says('W', one, 1);
+    (void)opcom_tool_tick(&s_tool, s_now, "12:52:00");
+    CHECK(store_has(&s_tool.memory, 0171100u, 0151000u));
+    loader_says('G', k_go, 1);
+    (void)opcom_tool_tick(&s_tool, s_now, "12:52:00");
+    CHECK(!nd_memory_get(&s_tool.memory, 0171100u, NULL));
+}
+
+/* The speed loader put in at 170000 through OPCOM: each word deposited is known once OPCOM
+   took it. */
+static void test_tool_loader_deposit_known(void)
+{
+    static OpcomFile loader;
+    static uint8_t image[NDBOOT_IMAGE_BYTES];
+    static char word0[16];
+
+    memcpy(image, g_ndboot_image, sizeof image);
+    CHECK_INT(opcom_file_parse(image, sizeof image, &loader), 0);
+    (void)snprintf(word0, sizeof word0, "%o\r", (unsigned)loader.words[0]);
+    tool_reset();
+    tool_page(OPCOM_TOOL_FILES);
+    (void)tool_text("s");
+    s_un_len = 0u; /* OPCOM answers no PING */
+    s_typed_len = 0u;
+    s_now += 2001u;
+    (void)opcom_tool_tick(&s_tool, s_now, "12:53:00");
+    reply("170000<170011\r", "\r\n170000 / 000000 000000 000000 000000 000000 000000 000000 "
+                             "000000 \r\n170010 / 000000 000000 \r\n#");
+    reply("170000/", "000000 ");
+    reply(word0, CRLF_HASH "170001 ");
+    pump();
+    wait_ms(OPCOM_SETTLE_MS);
+    (void)opcom_tool_tick(&s_tool, s_now, "12:53:00"); /* not the loader: deposit it */
+    pump();
+    CHECK(strstr(s_sent, "170000/") != NULL);
+    CHECK(store_has(&s_tool.memory, 0170000u, loader.words[0]));
+}
+
+/* A console line and a step forget every word: the tool cannot tell what they changed. */
+static void test_tool_console_and_step_forget(void)
+{
+    tool_reset();
+    nd_memory_put(&s_tool.memory, 0u, 1u);
+    tool_page(OPCOM_TOOL_CONSOLE);
+    (void)tool_text("0/");
+    (void)tool_key(RT_HOST_RETURN);
+    CHECK(!nd_memory_get(&s_tool.memory, 0u, NULL));
+
+    tool_reset();
+    nd_memory_put(&s_tool.memory, 0u, 1u);
+    tool_page(OPCOM_TOOL_DEBUG);
+    reply("Z\r", CRLF_HASH);
+    (void)tool_text("z");
+    pump();
+    CHECK(!nd_memory_get(&s_tool.memory, 0u, NULL));
+}
+
 int main(int argc, char **argv)
 {
     static const TestCase k_tests[] = {
@@ -2009,6 +2254,14 @@ int main(int argc, char **argv)
         {"tool_loader_warns", test_tool_loader_warns},
         {"tool_esc_stays", test_tool_esc_stays},
         {"tool_pil_and_ald", test_tool_pil_and_ald},
+        {"nd_memory", test_nd_memory},
+        {"tool_pages_share_memory", test_tool_pages_share_memory},
+        {"tool_write_shared", test_tool_write_shared},
+        {"tool_upload_forgets_range", test_tool_upload_forgets_range},
+        {"tool_fast_block_known", test_tool_fast_block_known},
+        {"tool_stop_wait_known", test_tool_stop_wait_known},
+        {"tool_loader_deposit_known", test_tool_loader_deposit_known},
+        {"tool_console_and_step_forget", test_tool_console_and_step_forget},
     };
 
     return run_tests(k_tests, sizeof k_tests / sizeof k_tests[0], (argc > 1) ? argv[1] : NULL);

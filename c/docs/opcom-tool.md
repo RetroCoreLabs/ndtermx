@@ -27,6 +27,20 @@ is the screen.
 - After a step, the working registers of all 16 levels (`0<17RD`) and STS and PVL (`I1/`, `I4/`)
   are read again.
   Nothing is read by itself otherwise; there is no automatic refresh.
+- One memory store for the Memory and Code pages (decided by Ronny, 22 December 2026,
+  `c/apps/common/nd_memory.c`): a word read or written on one page is known on the other, also
+  on the Code page after a read on the Memory page with nothing sent. Every read puts its words
+  in (OPCOM reads and dumps, the words around P on the Debug page, the speed loader's READ,
+  downloads), and every write once it is taken (a page's edit, a slow upload's deposits, the
+  speed loader put in at 170000, a fast upload's W blocks when ACKed, WAIT at 171100 when the
+  loader is stopped). A read again overwrites. What forgets:
+  - an upload, slow or fast: the words of its range, when it begins (the rest stays);
+  - all words: any start (Run from, break, boot, GO), a step, a master clear, ESC, the start
+    and the stop of the speed loader, and a line typed on the Console page (the tool does not
+    parse it, so it cannot tell what it changed).
+  The store keeps 32 blocks of 64 words (2048 words, 4616 bytes of RAM); when all are in use
+  the block filled longest ago is taken for a new address. Moving a page or giving it a new
+  address shows what the store knows there at once.
 - The speed loader (NDBoot, `src/bootstrap.s` of the NDBoot repository) answers only W, R, G and P.
   To stop it, the tool writes WAIT (151000) at 171100 with W and jumps there with G: with the
   interrupt system off, WAIT stops the CPU and OPCOM answers again (nd100x `src/cpu/cpu_instr.c`,
