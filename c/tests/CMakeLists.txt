@@ -25,6 +25,12 @@ target_include_directories(test_hid_mouse PRIVATE ${RT_SOURCE_ROOT}/ports/rp2350
 target_link_libraries(test_hid_mouse PRIVATE test_support)
 add_test(NAME hid_mouse COMMAND test_hid_mouse)
 
+# The byte ring of the RP2350pc board's lines (ports/rp2350pc/byte_ring.c): plain C.
+add_executable(test_byte_ring test_byte_ring.c ${RT_SOURCE_ROOT}/ports/rp2350pc/byte_ring.c)
+target_include_directories(test_byte_ring PRIVATE ${RT_SOURCE_ROOT}/ports/rp2350pc)
+target_link_libraries(test_byte_ring PRIVATE test_support)
+add_test(NAME byte_ring COMMAND test_byte_ring)
+
 # The left Windows key of the RP2350pc board's USB keyboard (ports/rp2350pc/win_key.c): plain C.
 add_executable(test_win_key test_win_key.c ${RT_SOURCE_ROOT}/ports/rp2350pc/win_key.c)
 target_include_directories(test_win_key PRIVATE ${RT_SOURCE_ROOT}/ports/rp2350pc)
