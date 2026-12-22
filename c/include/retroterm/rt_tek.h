@@ -345,6 +345,8 @@ typedef struct RtTek4014
     int pattern;  /**< line style ESC ` a b c d, 0 to 4: solid, dotted, dot-dash, short, long */
     bool drew;    /**< a vector was drawn since alpha mode was left; CR then goes to margin 1 */
     bool gin;     /**< ESC SUB: waiting for a graphic input pick */
+    bool bypass;  /**< ESC CAN, ENQ or SUB: characters are not drawn (the host's echo) until BEL,
+                       CR, LF, US, ESC FF or ESC ETB (4014 user manual, Table 2-1) */
     int esc;      /**< 1 after ESC */
 } RtTek4014;
 

@@ -223,6 +223,7 @@ static RtTek4014Action escape(RtTek4014 *p, uint8_t byte, uint8_t reply[5])
     case 0x03:
         return RT_TEK4014_LEAVE; /* xterm: back to the VT window */
     case 0x05:
+        p->bypass = true; /* the report's echo is not drawn (Table 2-1, ENQ) */
         status(p, reply);
         return RT_TEK4014_REPLY;
     case 0x0C:
@@ -230,9 +231,21 @@ static RtTek4014Action escape(RtTek4014 *p, uint8_t byte, uint8_t reply[5])
         p->decoder.mode = RT_TEK_ALPHA;
         rt_tek_begin_figure(&p->decoder);
         home(p);
+        p->bypass = false; /* Table 2-1, FF */
+        return RT_TEK4014_NONE;
+    case 0x17:
+        p->bypass = false; /* make copy: no hard copy unit here; "also clears Bypass" (ETB) */
+        return RT_TEK4014_NONE;
+    case 0x18:
+        p->bypass = true; /* Table 2-1, CAN */
         return RT_TEK4014_NONE;
     case 0x1A:
+        /* "sets GIN Mode and starts the crosshair cursor. Clears Graph Mode and activates
+           Bypass Condition" (Table 2-1, SUB) */
         p->gin = true;
+        p->bypass = true;
+        p->decoder.mode = RT_TEK_ALPHA;
+        rt_tek_begin_figure(&p->decoder);
         return RT_TEK4014_NONE;
     default:
         break;
@@ -285,9 +298,20 @@ RtTek4014Action rt_tek4014_feed(RtTek4014 *p, uint8_t byte, uint8_t reply[5])
         p->esc = 1;
         return RT_TEK4014_NONE;
     }
+    if ((byte == 0x07u) || (byte == 0x0Au) || (byte == 0x0Du) || (byte == 0x1Fu))
+    {
+        p->bypass = false; /* BEL, LF, CR and US clear it (Table 2-1) */
+    }
     if (byte == 0x0Du)
     {
         carriage_return(p);
+        return RT_TEK4014_NONE;
+    }
+    if (p->bypass && (byte >= 0x20u) && (byte <= 0x7Eu))
+    {
+        /* What the 4014 drops in bypass is not spelled out beyond "inhibit Terminal response to
+           echoed data" (Table 2-1); the echo is characters, so they go, in any mode, and the
+           control codes still work, or nothing could clear it. */
         return RT_TEK4014_NONE;
     }
     if (p->decoder.mode == RT_TEK_ALPHA)

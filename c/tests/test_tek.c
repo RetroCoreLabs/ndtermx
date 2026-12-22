@@ -792,6 +792,35 @@ static void test_tek4014_cr(void)
     close_fixture(&f);
 }
 
+/* The bypass condition (4014 user manual, Table 2-1 "Control Characters", pages 2-5 to 2-7, REV. B
+   and C of January 1977): ESC CAN, ESC ENQ and ESC SUB set it, "to inhibit Terminal response to
+   echoed data"; BEL, CR, LF, US, ESC FF and ESC ETB clear it. ESC SUB also "Clears Graph Mode".
+   While it is set, the characters that come are not drawn. */
+static void test_tek4014_bypass(void)
+{
+    static const char *const k_clear[] = {"\x07", "\r", "\n", "\x1f", "\x1b\x0c", "\x1b\x17"};
+    char stream[64];
+    const int text = tek4014_dots("\x1b\x0cHELLO");
+
+    CHECK(text > 100);
+    CHECK_INT(tek4014_dots("\x1b\x0c\x1b\x18HELLO"), 0); /* ESC CAN */
+    CHECK_INT(tek4014_dots("\x1b\x0c\x1b\x05HELLO"), 0); /* ESC ENQ: the report's echo */
+    for (size_t i = 0u; i < (sizeof k_clear / sizeof k_clear[0]); i++)
+    {
+        (void)snprintf(stream, sizeof stream, "\x1b\x0c\x1b\x18%sHELLO", k_clear[i]);
+        CHECK(tek4014_dots(stream) > 100); /* drawn again */
+    }
+    /* ESC SUB after a vector: alpha mode, the cross-hair up, and the echoed pick not drawn */
+    CHECK_INT(tek4014_dots(TEK_LINE "\x1b\x1aHELLO"), 33);
+    Fixture f = open_fixture(RT_MODEL_VT100, NULL);
+
+    put(&f, "\x1b[?38h" TEK_LINE "\x1b\x1a");
+    CHECK_INT(rt_term_tek4014(f.t)->decoder.mode, RT_TEK_ALPHA);
+    CHECK(rt_term_gin_waiting(f.t));
+    CHECK(rt_term_tek4014(f.t)->bypass);
+    close_fixture(&f);
+}
+
 /* The line styles ESC ` a b c d (4014 user manual, Table F-4): which of 33 dots are lit. Every
    vector starts with the longest dash (Appendix F, "Written Vectors"). */
 static void test_tek4014_styles(void)
@@ -1329,6 +1358,7 @@ int main(int argc, char **argv)
         {"dot_at", test_dot_at},
         {"tek4014", test_tek4014},
         {"tek4014_cr", test_tek4014_cr},
+        {"tek4014_bypass", test_tek4014_bypass},
         {"tek4014_styles", test_tek4014_styles},
         {"tek4014_paint", test_tek4014_paint},
         {"tek4014_paint_area", test_tek4014_paint_area},
