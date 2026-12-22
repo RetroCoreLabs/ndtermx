@@ -27,9 +27,10 @@ is the screen.
 - After a step, the working registers of all 16 levels (`0<17RD`) and STS and PVL (`I1/`, `I4/`)
   are read again.
   Nothing is read by itself otherwise; there is no automatic refresh.
-- One memory store for the Memory and Code pages (decided by Ronny, 22 December 2026,
+- One memory store for the Memory, Code and Debug pages (decided by Ronny, 22 December 2026,
   `c/apps/common/nd_memory.c`): a word read or written on one page is known on the other, also
-  on the Code page after a read on the Memory page with nothing sent. Every read puts its words
+  on the Code page after a read on the Memory page with nothing sent. The Debug page shows the
+  words around P (P-3 to P+4) from the same store once P is known. Every read puts its words
   in (OPCOM reads and dumps, the words around P on the Debug page, the speed loader's READ,
   downloads), and every write once it is taken (a page's edit, a slow upload's deposits, the
   speed loader put in at 170000, a fast upload's W blocks when ACKed, WAIT at 171100 when the

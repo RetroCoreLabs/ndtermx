@@ -2167,6 +2167,51 @@ static void test_tool_loader_deposit_known(void)
     CHECK(store_has(&s_tool.memory, 0170000u, loader.words[0]));
 }
 
+/* Set P of level 0 as known (STS 0: level 0), as after the Debug page's reads. */
+static void p_set(uint16_t p)
+{
+    s_tool.internal[1] = 0u; /* STS, examine code 1 */
+    s_tool.internal_known[1] = true;
+    s_tool.regs[0][2] = p;
+    s_tool.regs_known[0][2] = true;
+}
+
+/* The Debug page shows the words around P from the one store: words read on the Memory page
+   show there with nothing sent, and words the Debug page read show on the Memory page. */
+static void test_tool_debug_shares_memory(void)
+{
+    tool_reset();
+    p_set(0103u);
+    nd_memory_put(&s_tool.memory, 0103u, 0123456u); /* as a read on the Memory page puts it */
+    tool_page(OPCOM_TOOL_DEBUG);
+    sent_clear();
+    CHECK(opcom_tool_draw(&s_tool, 25, 80, s_draw, sizeof s_draw) > 0u);
+    CHECK(strstr(s_draw, "000103  123456") != NULL);
+    CHECK_INT(s_sent_len, 0);
+
+    tool_reset();
+    tool_page(OPCOM_TOOL_DEBUG);
+    reply("I1/", "000000 ");
+    reply("I4/", "000000 ");
+    reply("0<0RD\r", CRLF_HASH "\r"
+                     "000000 /000051 177777 000103 170400 000011 073567 000001 000002 \r\n"
+                     "000010 /");
+    reply("100<000107\r", "\r\n000100 / 000001 000002 000003 000004 000005 000006 000007 "
+                          "000010 \r\n#");
+    (void)tool_text(" ");
+    for (int i = 0; i < 4; i++)
+    {
+        pump();
+        wait_ms(OPCOM_SETTLE_MS);
+        (void)opcom_tool_tick(&s_tool, s_now, "12:54:00");
+    }
+    CHECK(strstr(s_sent, "100<000107\r") != NULL);
+    s_tool.mem_base = 0100u;
+    tool_page(OPCOM_TOOL_MEMORY);
+    CHECK(mem_known(3));
+    CHECK_INT(mem_word(3), 4);
+}
+
 /* A console line and a step forget every word: the tool cannot tell what they changed. */
 static void test_tool_console_and_step_forget(void)
 {
@@ -2261,6 +2306,7 @@ int main(int argc, char **argv)
         {"tool_fast_block_known", test_tool_fast_block_known},
         {"tool_stop_wait_known", test_tool_stop_wait_known},
         {"tool_loader_deposit_known", test_tool_loader_deposit_known},
+        {"tool_debug_shares_memory", test_tool_debug_shares_memory},
         {"tool_console_and_step_forget", test_tool_console_and_step_forget},
     };
 

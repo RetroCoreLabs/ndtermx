@@ -374,7 +374,6 @@ static void forget_all(OpcomTool *tool)
        may run, so any word of memory may have changed (Ronny, 22 December 2026) */
     nd_memory_forget_all(&tool->memory);
     tool->iox_known = false;
-    tool->around_known = false;
     for (int i = 0; i < OPCOM_TOOL_PAGES; i++)
     {
         tool->read[i] = OPCOM_TOOL_NOT_READ_SINCE_START;
@@ -390,6 +389,21 @@ static void stamp(OpcomTool *tool, OpcomToolPage page)
 static bool sts_known(const OpcomTool *tool)
 {
     return tool->internal_known[STS_CODE];
+}
+
+static int pil(const OpcomTool *tool);
+
+/* The first of the words around P on the Debug page: P-3, so P-3 to P+4 are shown. */
+static uint16_t around_base(const OpcomTool *tool)
+{
+    return (uint16_t)(tool->regs[pil(tool)][2] - 3u);
+}
+
+/* P of the level the CPU is on is known: then the Debug page shows the words around it, from
+   the memory store. */
+static bool p_known(const OpcomTool *tool)
+{
+    return sts_known(tool) && tool->regs_known[pil(tool)][2];
 }
 
 static int pil(const OpcomTool *tool)
@@ -536,7 +550,6 @@ static void after_step(OpcomTool *tool)
     nd_memory_forget_all(&tool->memory);
     tool->internal_known[STS_CODE] = false;
     tool->internal_known[PVL_CODE] = false;
-    tool->around_known = false; /* P moved; the words are read again only by Space */
     read_begin(tool, (OPCOM_REGS * OPCOM_LEVELS) + 2);
     (void)queue_regs(tool, 0, OPCOM_LEVELS - 1, TAG_STEP_REGS); /* 0<17RD */
     /* STS is examine code 1 and PVL code 4 (ND-06.015.02 7.2.3.3.1) */
@@ -552,8 +565,7 @@ static void debug_next(OpcomTool *tool, int tag)
         (void)queue_regs(tool, pil(tool), pil(tool), TAG_DEBUG_REGS);
         return;
     }
-    tool->around_base = (uint16_t)(tool->regs[pil(tool)][2] - 3u); /* P-3 to P+4 */
-    (void)queue_dump(tool, tool->around_base, OPCOM_TOOL_AROUND, TAG_AROUND);
+    (void)queue_dump(tool, around_base(tool), OPCOM_TOOL_AROUND, TAG_AROUND);
 }
 
 static void on_internal(OpcomTool *tool, const Opcom *opcom, int tag, int code)
@@ -713,12 +725,7 @@ static void on_done(void *ctx, const Opcom *opcom, const OpcomCommand *command, 
         nd_memory_put(&tool->memory, command->address, value);
         break;
     case TAG_AROUND:
-        take_dump(tool, opcom); /* words read: the Memory and Code pages know them too */
-        if (opcom->dump_count == OPCOM_TOOL_AROUND)
-        {
-            memcpy(tool->around, opcom->dump, sizeof tool->around);
-            tool->around_known = true;
-        }
+        take_dump(tool, opcom); /* into the one store: the Debug page shows them from there */
         stamp(tool, OPCOM_TOOL_DEBUG);
         break;
     case TAG_STEP:
@@ -1908,7 +1915,6 @@ static void upload_slow(OpcomTool *tool)
     /* the words of the file go over what was there: their range is unknown until read again;
        the CPU stays stopped, so the rest stays as read */
     nd_memory_forget_range(&tool->memory, tool->file.load, tool->file.count);
-    tool->around_known = false;
     tool->job_words = s_file.words;
     tool->job_load = tool->file.load;
     job_start(tool, JOB_SLOW, (int)tool->file.count);
@@ -3362,12 +3368,15 @@ static int debug_page(const OpcomTool *tool, char lines[][LINE_MAX])
     for (int i = 0; i < OPCOM_TOOL_AROUND; i++)
     {
         char v[8];
-        const uint16_t address = (uint16_t)(tool->around_base + (unsigned)i);
-        const bool at_p =
-            tool->around_known && sts_known(tool) && (address == tool->regs[pil(tool)][2]);
+        const bool have_p = p_known(tool);
+        const uint16_t address = (uint16_t)(around_base(tool) + (unsigned)i);
+        uint16_t value = 0u;
+        /* from the one memory store: words read on the Memory or Code page show here too */
+        const bool known = have_p && nd_memory_get(&tool->memory, address, &value);
+        const bool at_p = have_p && (i == 3); /* P-3 is word 0 */
 
-        value_text(tool->around_known, tool->around[i], v, sizeof v);
-        if (tool->around_known)
+        value_text(known, value, v, sizeof v);
+        if (have_p)
         {
             (void)snprintf(lines[7 + i], LINE_MAX, " %s%06o  %s", at_p ? ">" : " ",
                            (unsigned)address, v);

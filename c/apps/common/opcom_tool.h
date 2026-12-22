@@ -126,9 +126,6 @@ typedef struct
     NdMemory memory;
     uint16_t mem_base;  /**< Memory: the address of its first word */
     uint16_t code_base; /**< Code: the address of its first line */
-    uint16_t around_base;
-    uint16_t around[OPCOM_TOOL_AROUND];
-    bool around_known;
     /* Where the user is on each page. */
     int reg_level;    /**< Registers: the level row, 0 to 15 */
     int reg_col;      /**< Registers: the column, 0 to 7 in the order P X T A D L S B */
