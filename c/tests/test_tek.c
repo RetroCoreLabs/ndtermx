@@ -718,7 +718,7 @@ static void test_tek4014(void)
     /* vttest's screen size: home (ESC FF), BS, ESC ENQ: the right edge */
     put(&f, "\x1b\x0c\x08\x1b\x05");
     CHECK_INT((int)strlen(f.sent), 5);
-    CHECK_INT(f.sent[0], 0x68);
+    CHECK_INT(f.sent[0], 0x35); /* alpha, margin 1 (4014 manual, Status Byte Definition) */
     const int width = ((f.sent[1] & 0x1F) << 5) | (f.sent[2] & 0x1F);
 
     CHECK(width > 1000); /* 1024 less one cell */
@@ -790,6 +790,35 @@ static void test_tek4014_cr(void)
     put(&f, "\r");
     CHECK(!rt_term_gin_waiting(f.t));
     close_fixture(&f);
+}
+
+/* The status byte of ESC ENQ (4014 user manual, "Status Byte Definition", REV. C January 1977):
+   35h in alpha, 37h at margin 2, 39h in graph mode; never 68h, which breaks "bit 7 always 0". */
+static void test_tek4014_status_byte(void)
+{
+    static const struct
+    {
+        const char *stream;
+        int byte;
+    } k_cases[] = {
+        {"\x1b\x0c", 0x35},                    /* alpha, margin 1 */
+        {"\x1b\x0c" TEK_LINE, 0x39},           /* graph mode */
+        {"\x1b\x0c\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n"
+         "\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n", 0x37}, /* past the bottom: margin 2 */
+    };
+
+    for (size_t i = 0u; i < (sizeof k_cases / sizeof k_cases[0]); i++)
+    {
+        Fixture f = open_fixture(RT_MODEL_VT100, NULL);
+
+        put(&f, "\x1b[?38h");
+        put(&f, k_cases[i].stream);
+        f.sent[0] = '\0';
+        put(&f, "\x1b\x05");
+        CHECK_INT((int)strlen(f.sent), 5);
+        CHECK_INT(f.sent[0], k_cases[i].byte);
+        close_fixture(&f);
+    }
 }
 
 /* The bypass condition (4014 user manual, Table 2-1 "Control Characters", pages 2-5 to 2-7, REV. B
@@ -1359,6 +1388,7 @@ int main(int argc, char **argv)
         {"tek4014", test_tek4014},
         {"tek4014_cr", test_tek4014_cr},
         {"tek4014_bypass", test_tek4014_bypass},
+        {"tek4014_status_byte", test_tek4014_status_byte},
         {"tek4014_styles", test_tek4014_styles},
         {"tek4014_paint", test_tek4014_paint},
         {"tek4014_paint_area", test_tek4014_paint_area},

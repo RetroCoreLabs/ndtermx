@@ -6,7 +6,7 @@
  * Copyright (c) 2026 RetroTerm Contributors
  *
  * Sources: RetroTerm's decisions of 10 December 2026 (one 4014 screen, text in the picture in
- * four sizes, erase only on PAGE, GS BEL draws, ESC ENQ answers 68h and the position, GIN reports
+ * four sizes, erase only on PAGE, GS BEL draws, ESC ENQ answers the status byte and the position, GIN reports
  * X first; c/docs/tektronix.md), the 4110/4120 reference 070-5141-01 (4010 status report p.7-338,
  * GIN p.7-335, BEL p.7-13), the C# Tek4014Emulator (character sizes 74x35, 81x38, 121x58,
  * 133x64; margin 2 at the middle after a line feed on the last row) and vttest 2.7 tek4014.c,
@@ -200,15 +200,32 @@ static RtTek4014Action alpha(RtTek4014 *p, uint8_t byte)
     return RT_TEK4014_NONE;
 }
 
-/* The 4010 status report: status byte, then the beam X first (070-5141-01 p.7-338). The byte is
-   68h as RetroTerm decided; the manual gives a byte whose high bits are 01 (20h-3Fh) and xterm
-   and Tek4010 disagree on it (c/docs/tektronix.md): open. No end mark, as xterm. */
+/* The 4010 status report: status byte, then the beam X first (070-5141-01 p.7-338). No end mark,
+   as xterm.
+   The status byte, 4014 user manual "Status Byte Definition" (REV. C, January 1977), bits
+   numbered 1 (lowest) to 8: bit 8 strap (0 here), bit 7 always 0, bit 6 always 1, bit 5 hard
+   copy unit (0 = ready; none here), bit 4 vector (1 in graph mode), bit 3 graph mode (0 = graph
+   mode), bit 2 margin 2, bit 1 auxiliary unit (0 = connected; none here). So 35h in alpha, 37h at
+   margin 2, 39h in graph mode. The TD720 board ROM (routine 07BA) sends 35h in text mode too.
+   Before 22 December 2026 this was 68h, an example from an analysis of the ND test program
+   graphic-term-b00 with its bits counted from 0; that program only stores the byte (Ronny's
+   decision, 22 December 2026). */
+static uint8_t status_byte(const RtTek4014 *p)
+{
+    const bool graph = (p->decoder.mode != RT_TEK_ALPHA);
+    uint8_t b = 0x20u | 0x10u | 0x01u; /* bit 6, no hard copy unit, no auxiliary unit */
+
+    b |= graph ? 0x08u : 0x04u;         /* vector bit, or "not graph mode" */
+    b |= (p->margin != 0) ? 0x02u : 0u; /* margin 2 */
+    return b;
+}
+
 static void status(const RtTek4014 *p, uint8_t reply[5])
 {
     const int x = (p->decoder.mode == RT_TEK_ALPHA) ? p->alpha_x : p->last_x;
     const int y = (p->decoder.mode == RT_TEK_ALPHA) ? p->alpha_y : p->last_y;
 
-    reply[0] = 0x68u;
+    reply[0] = status_byte(p);
     reply[1] = (uint8_t)(0x20u | (((unsigned)x >> 5u) & 0x1Fu));
     reply[2] = (uint8_t)(0x20u | ((unsigned)x & 0x1Fu));
     reply[3] = (uint8_t)(0x20u | (((unsigned)y >> 5u) & 0x1Fu));

@@ -299,11 +299,9 @@ never copied. Research in `c/docs/research/tektronix/`.
 3. [ ] The 4014 parts the C# lacks, from the manual: Extra byte (4096 x 4096), special point plot
        and intensity, beam modes, write-through; unit tests with the page of each rule.
 4. [x] Replies: TD720 identify, ESC ENQ status, GIN with the caller's position and key; tests.
-       Open, Ronny decides: the 4014 status byte. The manual ("Status Byte Definition", REV. C,
-       January 1977) gives bit 6 = 1, bit 7 = 0, bit 5 hard copy (0 = ready), bit 4 graph mode,
-       bit 3 graph mode (0 = graph), bit 2 margin 2, bit 1 auxiliary unit (0 = connected): 35h in
-       alpha here, 37h at margin 2, 39h in graph mode. The C# and the C send 68h (decision of
-       10 December 2026, `c/docs/tektronix.md`).
+       The 4014 status byte: done 22 December 2026 (Ronny: the manual, in C and C#). 35h alpha,
+       37h margin 2, 39h graph mode, test tek4014_status_byte. The C# RetroTerm still sends 68h:
+       written in its docs/BUGS.md for that work.
 5. [ ] Pixel drawer into `RtSurface`: built (`rt_td720_paint`, `rt_tek4014_paint`). Stored pictures
        of the corpus to compare with: not built.
 6. [-] `rt_tek_encode` and the round-trip test: dropped (Ronny, 22 December 2026). The 4014 code
@@ -442,8 +440,8 @@ Order: bugs first, then cleanup, then new work.
        Ronny tries CR with SINTRAN on the line.
 3. [ ] By hand (Ronny): the keys changed on 14 December 2026 (Ctrl with RETURN, LF, DEL, HOME
        and the arrows), FUNK on the left Windows key, PC Tab, Backspace, HJELP, SLUTT, PUSH.
-4. [ ] Phase 8 items not built (bypass and ESC SUB done 22 December 2026, 615ff43): the 4014 status byte
-       (68h here); stored pictures to compare with; 1b memory per program; 3 the 4014's finer
+4. [ ] Phase 8 items not built (bypass, ESC SUB and the status byte done 22 December 2026):
+       stored pictures to compare with; 1b memory per program; 3 the 4014's finer
        points and beam modes (4096 points for later); 9 tek2plot; 12 drawing for new programs; 13 pictures
        in ndterm's shell window (Ronny chooses how first).
 5. [x] ESC A to ESC L (TDV, Extended Control on): the next character is drawn as ROM picture

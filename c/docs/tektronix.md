@@ -55,8 +55,9 @@ RetroTerm's `docs/TEKTRONIX-NOTES.md`; open defects there in `docs/BUGS.md` B69,
 - One Tektronix 4014 screen model, built as the real storage tube: vectors and alpha text (four
   sizes, ESC 8 to ESC ;) stay on the one picture until PAGE (ESC FF) erases both. Line styles
   ESC ` a b c d (EK-VT3XX-GP-002 p.215; in Tektronix mode ESC c is a line style, not a reset).
-  GS BEL xy draws (070-5141-01 p.7-13), but not on the TDV 2200 board. ESC ENQ answers 68h and
-  the position. GIN: ESC SUB raises the cross-hair, one pick, the key then the position.
+  GS BEL xy draws (070-5141-01 p.7-13), but not on the TDV 2200 board. ESC ENQ answers the
+  status byte and the position. The status byte was 68h until 22 December 2026; since then it is
+  the 4014 manual's (35h alpha, 37h margin 2, 39h graph mode; Ronny's decision, see below). GIN: ESC SUB raises the cross-hair, one pick, the key then the position.
 - Position reports are X first: HiX LoX HiY LoY, each (value >> 5) + 20h and (value & 1Fh) +
   20h (070-5141-01 p.7-335; vttest and the TD720 light-pen report agree). The ND graphic
   terminal's seven-byte answer is still Y first in RetroTerm and not verified: not copied.
@@ -112,8 +113,12 @@ C# test file sin.tek40xx) and vttest 2.7 in `~/rt-vttest/vttest-20251205`, menu 
 - The C# code draws pixels while it decodes and composites every plane after every byte
   (csharp.md section 2). That part is not ported: the C library keeps a list of steps.
 - xterm and Tek4010 disagree on the ESC ENQ status byte (0x34 against 0x20) and on the end of a
-  reply (oracles.md); the C# sends 0x68. The 4014 manual page 3-30 decides for the 4014; the TD720
-  ROM routine 07BA decides for the TDV and has not been read (analysis, section 2).
+  reply (oracles.md). Decided 22 December 2026 (Ronny): the 4014 manual's "Status Byte
+  Definition" (bits numbered 1 to 8): 35h in alpha, 37h at margin 2, 39h in graph mode. The TD720
+  ROM routine 07BA sends 35h in text mode as well (C# RetroTerm docs/spec/TDV2200/
+  TDV2200-GRAPHIC-OPTION-TD720.md). The old 68h came from an example in the C# repository's
+  docs/spec/Tektronix/nd-graphic-terminal-analysis.md with its bits counted from 0; the ND test
+  program graphic-term-b00 it analyses only stores the byte.
 - GPGS draws text, dashes, markers and circles from short lines by default (gpgs.md section 2):
   the list must take many short vectors cheaply.
 - NOTIS-BG refuses to draw without the TD720 identify answer (analysis, section 2). The answer is
