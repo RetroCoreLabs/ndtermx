@@ -38,10 +38,10 @@ static void line_feed(RtTerm *t)
    Measured on the TDV 2200/9 S firmware on 23 December 2026 (RetroCore Tdv2200MarginBellTests): one
    ring on the 72nd character, none after CSI 54 h. A double-width line is not built: the 2215
    manual 7.8.7 says position 32 and the 2200 firmware notes cell 65, neither measured (RetroTerm
-   BUGS.md B85). */
+   BUGS.md B85). The Bell set-up Off stops it too (2215 4.2.2). */
 static void margin_bell(RtTerm *t)
 {
-    if (!t->margin_bell || (t->col != 71) || (rt_last_col(t, t->row) < (t->cols - 1)))
+    if (t->sw.bell_off || !t->margin_bell || (t->col != 71) || (rt_last_col(t, t->row) < (t->cols - 1)))
     {
         return;
     }
@@ -189,7 +189,7 @@ void rt_tdv_execute(RtTerm *t, uint8_t control)
         rt_set_lamp(t, control - 0x05, RT_LAMP_ON);
         break;
     case 0x07:
-        if (t->cb.bell != NULL)
+        if (!t->sw.bell_off && (t->cb.bell != NULL)) /* Bell set-up 5F16 (2508) */
         {
             t->cb.bell(t->cb.ctx);
         }

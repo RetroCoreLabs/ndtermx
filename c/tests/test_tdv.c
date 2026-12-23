@@ -92,6 +92,33 @@ static void test_margin_bell(void)
     close_fixture(&f);
 }
 
+/* The Bell set-up (5F16, On / Off) set to Off: BEL rings nothing (9 S firmware findings, 07 BEL:
+   "bell ..., unless the Bell set-up says off") and neither does the margin bell (TDV 2215 manual 4.2.2:
+   "In the OFF state the BEL code will be ignored, and the margin bell will be disabled regardless of
+   the Margin Bell Switch setting"). */
+static void test_bell_setup_off(void)
+{
+    /* The defaults with only the Bell set-up changed: all switches zero is TDV 2115 operation
+       (Extended Control off), which rings no BEL either, so this check would pass for the
+       wrong reason. */
+    RtSwitches bell_off = rt_term_default_switches(RT_MODEL_TDV2200);
+    char at[64];
+
+    bell_off.bell_off = true;
+    Fixture f = open_fixture(RT_MODEL_TDV2200, &bell_off);
+
+    put(&f, "\x07");
+    CHECK_INT(f.bells, 0);
+    (void)margin_rings(&f, at, sizeof at);
+    CHECK_STR(at, "");
+    close_fixture(&f);
+
+    f = open_fixture(RT_MODEL_TDV2200, NULL);
+    put(&f, "\x07");
+    CHECK_INT(f.bells, 1); /* On, the default */
+    close_fixture(&f);
+}
+
 /* CSI i prints the screen (U93 3526, U32 9923): CR, then each row and CR LF. With no printer
    the terminal reads no host bytes until CLEAR, as the real one waits on its printer. */
 static void test_print_screen(void)
@@ -1409,6 +1436,7 @@ int main(int argc, char **argv)
         {"who_are_you", test_who_are_you},
         {"read_cell", test_read_cell},
         {"margin_bell", test_margin_bell},
+        {"bell_setup_off", test_bell_setup_off},
         {"printer_relay", test_printer_relay},
         {"print_screen", test_print_screen},
         {"print_screen_bytes", test_print_screen_bytes},

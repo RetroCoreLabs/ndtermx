@@ -167,6 +167,9 @@ typedef struct
                               does, ESC [ ? 1 ; 2 c, so vttest finds a terminal. An EXTRA: the
                               real 9 S stays silent (host-sequences.json B-esc-Z, B-csi-c). Off
                               by default (Ronny, 12 December 2026). */
+    bool bell_off;       /**< TDV 2200: set-up Bell (5F16) is Off: BEL rings nothing (firmware
+                              2508) and neither does the margin bell (2215 4.2.2). False, the
+                              default, is On. */
     uint8_t printer_form_feed; /**< TDV 2200: set-up Printer Form-feed (5F2F): 0 None, 1 Before,
                                     2 After, 3 Both; print screen sends a form feed before the
                                     screen when bit 0 is set and after it when bit 1 is set
