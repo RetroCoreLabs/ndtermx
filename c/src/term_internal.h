@@ -118,6 +118,7 @@ struct RtTerm
     bool reverse_screen;
     bool video_on;
     bool auto_repeat;
+    bool key_click; /* TDV mode 53 KC */
     bool margin_bell; /* TDV mode 54 MB: on by default, RM on and SM off (2215 8.7.1) */
     bool smooth_scroll;
 

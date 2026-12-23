@@ -92,6 +92,24 @@ static void test_margin_bell(void)
     close_fixture(&f);
 }
 
+/* Mode 53, Key Click: RM is ON and SM is OFF (2215 8.7.1); it starts On (2215 5.3, the factory list:
+   "Key Click On"; the 2200 set-up 5F14 lists On first). */
+static void test_mode_53_key_click(void)
+{
+    Fixture f = open_fixture(RT_MODEL_TDV2200, NULL);
+    RtState state;
+
+    rt_term_state(f.t, &state);
+    CHECK(state.key_click);
+    put(&f, "\x1b[53h");
+    rt_term_state(f.t, &state);
+    CHECK(!state.key_click);
+    put(&f, "\x1b[53l");
+    rt_term_state(f.t, &state);
+    CHECK(state.key_click);
+    close_fixture(&f);
+}
+
 /* The Bell set-up (5F16, On / Off) set to Off: BEL rings nothing (9 S firmware findings, 07 BEL:
    "bell ..., unless the Bell set-up says off") and neither does the margin bell (TDV 2215 manual 4.2.2:
    "In the OFF state the BEL code will be ignored, and the margin bell will be disabled regardless of
@@ -1463,6 +1481,7 @@ int main(int argc, char **argv)
         {"who_are_you", test_who_are_you},
         {"read_cell", test_read_cell},
         {"margin_bell", test_margin_bell},
+        {"mode_53_key_click", test_mode_53_key_click},
         {"mode_72_printer_form_feed", test_mode_72_printer_form_feed},
         {"bell_setup_off", test_bell_setup_off},
         {"printer_relay", test_printer_relay},

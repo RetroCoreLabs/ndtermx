@@ -51,6 +51,7 @@ static bool is_same_state(const RtState *a, const RtState *b)
            (a->video_on == b->video_on) && (a->app_cursor == b->app_cursor) &&
            (a->app_keypad == b->app_keypad) && (a->new_line == b->new_line) &&
            (a->extended == b->extended) && (a->auto_repeat == b->auto_repeat) &&
+           (a->key_click == b->key_click) &&
            (a->smooth_scroll == b->smooth_scroll) && (a->grm == b->grm) &&
            (a->national == b->national);
 }
@@ -399,6 +400,7 @@ void rt_term_reset(RtTerm *term)
     t->video_on = true;
     t->auto_repeat = true;
     t->margin_bell = true;
+    t->key_click = true; /* 2215 5.3: Key Click On */
     t->smooth_scroll = false;
     memset(t->sets, 0, sizeof t->sets);
     if (rt_model_is_tdv(t->model))
@@ -633,6 +635,7 @@ void rt_term_state(const RtTerm *term, RtState *state)
     state->new_line = term->new_line;
     state->extended = term->sw.extended;
     state->auto_repeat = term->auto_repeat;
+    state->key_click = term->key_click;
     state->smooth_scroll = term->smooth_scroll;
     state->grm = term->sw.grm;
     state->national = term->sw.national;

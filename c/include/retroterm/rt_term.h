@@ -406,6 +406,8 @@ typedef struct
     bool new_line;       /**< LNM: the Return key sends CR LF */
     bool extended;       /**< EC, 2215 3.1 */
     bool auto_repeat;    /**< DECARM, or AR of the 2215 */
+    bool key_click;      /**< TDV mode 53 KC: the keyboard clicks (the program that shows the
+                              terminal makes the sound) */
     bool smooth_scroll;  /**< DECSCLM, or RT of the 2215 */
     RtGrm grm;
     RtNational national;
