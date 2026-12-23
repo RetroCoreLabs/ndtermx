@@ -745,8 +745,15 @@ export class VirtualKeyboard {
       effectiveShift, this._ctrlActive,
     );
 
+    // A key whose legend is not the character it types: D54 (legend a space sign) sends 20, and
+    // nothing with CTRL (spec/tdv2200/keys.json, measured on the 2200/9 S firmware). As the text
+    // of the key in c/src/keys_table.c.
+    const typed = TDV2200KeyRegistry.getTypedText(gridPos);
+
     if (seq !== null) {
       this.sendSequence(seq);
+    } else if (typed !== null) {
+      if (!this._ctrlActive) this.sendSequence(typed);
     } else if (label) {
       // No escape sequence -- fall back to ASCII based on label and shift state
       let ch: string | null = null;

@@ -97,11 +97,16 @@ export class TDVKeyboardMapper implements IKeyboardMapper {
     const grid = ctrlTarget
       ?? ((modifiers & KeyModifiers.Alt) ? null : TDV2200KeyRegistry.getGridForVK(keyCode));
     if (grid !== null) {
-      // 3. Simple codes
+      // 3. Simple codes. With Extended Control Mode off the real 2200/9 S (EPROMs U93/U32,
+      // keyboard ROM 965313, measured 6 December 2026, spec/tdv2200/keys.json) sends the plain
+      // code with SHIFT held too (F47 and A49 09, D47 06, D99 07), and a key without a plain
+      // code sends nothing (G52 SKRIV, G53 HJELP, G54 SLUTT), with or without SHIFT: neither
+      // SHIFT nor the lack of a plain code picks the extended code. As rt_keys_tdv_host in
+      // c/src/keys_tdv.c. CTRL still goes on to the registry (it is checked against keys.json in
+      // the C tests, not here).
       const isSimple = !this.extendedControlMode || !!(terminalModes & TerminalModes.TDV2115Mode);
-      if (isSimple && modifiers === KeyModifiers.None) {
-        const simple = TDV2200KeyRegistry.getSequence(grid, false, false);
-        if (simple !== null) return simple;
+      if (isSimple && (modifiers & ~KeyModifiers.Shift) === KeyModifiers.None) {
+        return TDV2200KeyRegistry.getSequence(grid, false, false);
       }
 
       // 4. Registry lookup

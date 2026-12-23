@@ -10,7 +10,8 @@
  *   G47 G48 G49 G51 E47 E48 E49, mode off   TS has no code
  *   B48 HOME, mode off                      1D; TS has 10
  *   B54 ENTER, pad in Function mode         CSI 81 _; TS has CR
- *   D54                                     types nothing; TS types the label
+ *   D54                                     types a space (keys.json: 20); TS the same since
+ *                                           23 December 2026 (before, its legend)
  *   B0 to B9, host codes                    the PC key with the same label; TS is one key off
  *   D54, host code                          none; TS has the space bar's
  *   G11, name                               AVSN; TS has AVSH

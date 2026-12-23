@@ -82,6 +82,8 @@ const _vkToGrid = new Map<number, string>();
 const _nameToGrid = new Map<string, string>();
 const _defaultAltMap = new Map<number, string>();
 const _defaultAltShiftMap = new Map<number, string>();
+/** Keys whose legend is not the character they type, and that character (getTypedText). */
+const _typedText = new Map<string, string>([['D54', ' ']]);
 
 export const LANGUAGE_CODES = ['no', 'dk', 'sv', 'de', 'us', 'fr', 'sds', 'fao', 'en', 'ch', 'fi', 'is'] as const;
 export type LanguageCode = typeof LANGUAGE_CODES[number];
@@ -124,7 +126,9 @@ function initializeKeys(): void {
     reg(`G${i}`, `P${i}`, TDVKeyColor.Brown, TDVKeyFlags.IsProgrammable, 0, null, null, null, null, null);
   }
 
-  reg('G9', 'MERK', TDVKeyColor.Orange, TDVKeyFlags.None, 0, '\x1B[00_', '\x1B[01_', null, null, null);
+  // Extended Control Mode off: 0E, with and without SHIFT (spec/tdv2200/keys.json, measured on the
+  // 2200/9 S firmware); until 23 December 2026 it had none.
+  reg('G9', 'MERK', TDVKeyColor.Orange, TDVKeyFlags.None, 0, '\x1B[00_', '\x1B[01_', null, '\x0E', null);
   reg('G10', 'FELT', TDVKeyColor.Orange, TDVKeyFlags.None, 0, '\x1B[02_', '\x1B[03_', null, '\x02', null);
   reg('G11', 'AVSN', TDVKeyColor.Orange, TDVKeyFlags.None, 0, '\x1B[04_', '\x1B[05_', null, '\x01', null);
   reg('G12', 'SETN', TDVKeyColor.Orange, TDVKeyFlags.None, 0, '\x1B[06_', '\x1B[07_', null, '\x03', null);
@@ -148,7 +152,8 @@ function initializeKeys(): void {
   reg('F49', 'REPLACE', TDVKeyColor.Orange, TDVKeyFlags.None, 0, '\x1B[20_', '\x1B[21_', null, '\x14', null);
   reg('F51', 'F1', TDVKeyColor.Orange, TDVKeyFlags.None, 112, '\x1B[50_', '\x1B[51_', null, '\x1E', null);
   reg('F52', 'F2', TDVKeyColor.Orange, TDVKeyFlags.None, 113, '\x1B[52_', '\x1B[53_', '\x1B[54_', '\x1F', null);
-  reg('F53', 'F3', TDVKeyColor.Orange, TDVKeyFlags.None, 114, '\x1B[55_', '\x1B[56_', '\x1B[57_', '\x18', null);
+  // Extended Control Mode off: 1B, not 18 (spec/tdv2200/keys.json, measured on the 2200/9 S firmware)
+  reg('F53', 'F3', TDVKeyColor.Orange, TDVKeyFlags.None, 114, '\x1B[55_', '\x1B[56_', '\x1B[57_', '\x1B', null);
   reg('F54', 'F4', TDVKeyColor.Orange, TDVKeyFlags.None, 115, '\x1B[58_', '\x1B[59_', null, null, null);
 
   // E-row (number row)
@@ -176,7 +181,8 @@ function initializeKeys(): void {
   // Function area
   reg('E51', 'F5', TDVKeyColor.Orange, TDVKeyFlags.None, 116, '\x1B[60_', '\x1B[61_', null, '000', null);
   reg('E52', 'F6', TDVKeyColor.Orange, TDVKeyFlags.None, 117, '\x1B[62_', '\x1B[63_', null, '00', null);
-  reg('E53', 'F7', TDVKeyColor.Orange, TDVKeyFlags.None, 118, '\x1B[64_', '\x1B[65_', null, '0', null);
+  // Extended Control Mode off: 3D '=', not '0' (spec/tdv2200/keys.json, measured on the 2200/9 S firmware)
+  reg('E53', 'F7', TDVKeyColor.Orange, TDVKeyFlags.None, 118, '\x1B[64_', '\x1B[65_', null, '=', null);
   reg('E54', 'F8', TDVKeyColor.Orange, TDVKeyFlags.None, 119, '\x1B[66_', '\x1B[67_', null, '+', null);
 
   // D-row (QWERTY)
@@ -643,6 +649,15 @@ export class TDV2200KeyRegistry {
 
   static getLabel(gridPosition: string, langCode: string): TDVKeyLabel | null {
     return _labels.get(gridPosition + '_' + langCode) ?? null;
+  }
+
+  /**
+   * The character a key types where its legend is not that character (D54, legend a space sign,
+   * types a space: spec/tdv2200/keys.json); null for every other key, which types its legend.
+   * As the text column of c/src/keys_table.c.
+   */
+  static getTypedText(gridPosition: string): string | null {
+    return _typedText.get(gridPosition) ?? null;
   }
 
   static getGridForVK(vkCode: number): string | null {

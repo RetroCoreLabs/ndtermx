@@ -71,7 +71,10 @@ describe('TDVKeyboardMapper', () => {
     // Keys of the PC map Ronny decided (spec/tdv2200/pc-keymap.json): Tab = tab right (A49),
     // PageUp = ROLLUP (D47), Delete = DEL (E14), Insert = INNS (D99).
     [9, '\x09'], [33, '\x06'], [46, '\x7f'], [45, '\x07'],
-    [120, '\x1b[46_'], // F9 = HJELP (G53): no simple code, the extended one
+    // F9 = HJELP (G53): no plain code, so nothing with Extended Control Mode off (measured on the
+    // 2200/9 S firmware, spec/tdv2200/keys.json G53 state A: nothing); until 23 December 2026
+    // this pinned the extended code.
+    [120, null],
   ])('key %i in 2115 mode', (vk, code) => {
     const mapper = new TDVKeyboardMapper();
     expect(mapper.mapKey(vk, NONE, TerminalModes.TDV2115Mode)).toBe(code);
@@ -79,9 +82,12 @@ describe('TDVKeyboardMapper', () => {
     expect(mapper.mapKey(vk, NONE, TerminalModes.None)).toBe(code);
   });
 
-  it('a modifier in 2115 mode gives the extended code', () => {
+  // SHIFT does not pick the extended code with Extended Control Mode off: Shift+PageUp is ROLLUP
+  // (D47) with SHIFT, which sends 06 (measured on the 2200/9 S firmware, spec/tdv2200/keys.json D47
+  // state A shift: 06). Until 23 December 2026 this pinned CSI 29 _.
+  it('SHIFT in 2115 mode gives the plain code', () => {
     const mapper = new TDVKeyboardMapper();
-    expect(mapper.mapKey(33, SHIFT, TerminalModes.TDV2115Mode)).toBe('\x1b[29_'); // Shift+PageUp
+    expect(mapper.mapKey(33, SHIFT, TerminalModes.TDV2115Mode)).toBe('\x06'); // Shift+PageUp
   });
 
   // GetISO646ForLanguage: the characters at 23 40 5B 5C 5D 5E 60 7B 7C 7D 7E, _ where ASCII.
