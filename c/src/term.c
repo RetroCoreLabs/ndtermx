@@ -425,6 +425,8 @@ void rt_term_reset(RtTerm *term)
     t->message_shown = false;
     t->waiting_count = 0u;
     t->print_waiting = false;
+    t->relay_on = false;
+    t->relay_held = 0u;
     t->unhandled = 0u;
     rt_touch_all(t);
     note_state(t);

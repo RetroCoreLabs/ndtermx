@@ -635,6 +635,11 @@ void rt_parse(RtTerm *t, uint8_t byte)
         keep_waiting(t, byte);
         return;
     }
+    if (t->relay_on)
+    {
+        rt_tdv_relay_byte(t, byte); /* CSI 5 i: the terminal is a wire to the printer */
+        return;
+    }
     if (t->dle_left > 0)
     {
         rt_tdv_dle_byte(t, byte);

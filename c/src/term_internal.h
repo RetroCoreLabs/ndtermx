@@ -170,6 +170,8 @@ struct RtTerm
     uint8_t waiting[RT_RECEIVE_BUFFER];
     size_t waiting_count;
     bool print_waiting; /* TDV 2200: the printer took nothing; host bytes wait for CLEAR */
+    bool relay_on;      /* TDV 2200: CSI 5 i, every host byte goes to the printer until ESC [ 4 i */
+    uint8_t relay_held; /* how much of ESC [ 4 i has arrived, 0 to 3 */
 
     uint32_t unhandled;
 };
@@ -233,6 +235,7 @@ void rt_vt_sgr(RtTerm *t);
 /* tdv2200.c */
 void rt_tdv_execute(RtTerm *t, uint8_t control);
 void rt_tdv_print(RtTerm *t, uint32_t codepoint);
+void rt_tdv_relay_byte(RtTerm *t, uint8_t byte);
 /* An attribute cell from a byte 20h-7Eh, as between SO and SI with GRM ATTR (tdv2200.c). */
 void rt_tdv_attribute(RtTerm *t, uint32_t y);
 /* A host byte in graphics mode, after US (tdv2200.c). */

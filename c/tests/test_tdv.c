@@ -152,6 +152,38 @@ static void add_text(char *text, size_t size, const char *more)
     text[used] = '\0';
 }
 
+/*
+ * CSI 5 i, relay to the printer: "data received from line transfers directly to printer without
+ * affecting screen", CSI 4 i stops it (TDV 2215 manual 8.7, MC, the same text as the TDV 2115 manual;
+ * 9 S firmware findings: "5 printer relay until exactly ESC [ 4 i"). The ESC [ 4 i is not printed and
+ * a part of it that does not go on to match is printed (2215 firmware read, ghidra-command-lists.md,
+ * printer_passthrough_byte 35AE), as RetroTerm's PrinterControllerFilter.
+ */
+static void test_printer_relay(void)
+{
+    static Paper paper;
+    const RtCallbacks callbacks = {.ctx = &paper, .print = paper_take};
+    RtTerm *t = rt_term_create(RT_MODEL_TDV2200, NULL, &callbacks);
+    static const char k_in[] = "\x1b[5iAB\x1b[1;5H\x1b[x\x1b[4iC";
+    static const char k_paper[] = "AB\x1b[1;5H\x1b[x";
+    char got[64];
+
+    paper.length = 0u;
+    CHECK(t != NULL);
+    if (t == NULL)
+    {
+        return;
+    }
+    rt_term_feed(t, (const uint8_t *)k_in, sizeof k_in - 1u);
+    memcpy(got, paper.bytes, paper.length);
+    got[paper.length] = '\0';
+    CHECK_STR(got, k_paper);
+    CHECK(rt_cell_unicode(&rt_term_row(t, 0)[0]) == 0x43u); /* C, on the screen, at column 1 */
+    CHECK(rt_cell_unicode(&rt_term_row(t, 0)[1]) == 0x20u); /* nothing relayed reached the screen */
+    CHECK(rt_cell_unicode(&rt_term_row(t, 0)[4]) == 0x20u);
+    rt_term_destroy(t);
+}
+
 /* The bytes printed for a screen whose row 1 is "first" and every other row is empty. */
 static void check_paper(const Paper *paper, const char *before, const char *first,
                         const char *after, int line)
@@ -1021,10 +1053,13 @@ static void test_unhandled(void)
 {
     Fixture f = open_fixture(RT_MODEL_TDV2200, NULL);
 
-    /* CSI U with no number is 0, which the firmware stores as FFh (U93 34FD): not read, so
+    /* CSI 3 i: media copy takes only 0, 4 and 5 (TDV 2115 manual, MC: "Parameters other than 0,
+       5 and default will cause the command to be ignored"). CSI 5 i used to stand here, until
+       the relay to the printer was built.
+       CSI U with no number is 0, which the firmware stores as FFh (U93 34FD): not read, so
        reported. ESC _ is not a string on the TDV (host-sequences.json B-esc-5F): ESC _ and ESC \\ are
        ignored, "hello" is text. */
-    put(&f, "\x1b[5i\x1b[U\x1b_hello\x1b\\\x1b[?40h\x1b[1;2`");
+    put(&f, "\x1b[3i\x1b[U\x1b_hello\x1b\\\x1b[?40h\x1b[1;2`");
     CHECK_INT(f.unhandled, 4);
     CHECK_INT((int)rt_term_unhandled(f.t), 4);
     CHECK_STR(f.last_unhandled, "CSI 1;2`");
@@ -1374,6 +1409,7 @@ int main(int argc, char **argv)
         {"who_are_you", test_who_are_you},
         {"read_cell", test_read_cell},
         {"margin_bell", test_margin_bell},
+        {"printer_relay", test_printer_relay},
         {"print_screen", test_print_screen},
         {"print_screen_bytes", test_print_screen_bytes},
         {"national_set", test_national_set},

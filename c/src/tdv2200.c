@@ -856,6 +856,41 @@ static bool printed_byte(const RtTerm *t, const RtCell *cell, uint8_t *byte)
 }
 
 /*
+ * One host byte while CSI 5 i is in force. The relay ends on exactly ESC [ 4 i (9 S firmware
+ * findings, CSI p i), which is not printed; bytes that began to match and then did not are printed
+ * after all (2215 firmware read, printer_passthrough_byte 35AE), as RetroTerm's
+ * PrinterControllerFilter. A printer that takes nothing holds the host bytes as print screen does.
+ */
+void rt_tdv_relay_byte(RtTerm *t, uint8_t byte)
+{
+    static const uint8_t k_end[4] = {0x1Bu, 0x5Bu, 0x34u, 0x69u};
+
+    if (byte == k_end[t->relay_held])
+    {
+        t->relay_held++;
+        if (t->relay_held == sizeof k_end)
+        {
+            t->relay_on = false;
+            t->relay_held = 0u;
+        }
+        return;
+    }
+    if (t->relay_held > 0u)
+    {
+        const uint8_t held = t->relay_held;
+
+        t->relay_held = 0u;
+        (void)print_bytes(t, k_end, held);
+    }
+    if (byte == k_end[0])
+    {
+        t->relay_held = 1u;
+        return;
+    }
+    (void)print_bytes(t, &byte, 1u);
+}
+
+/*
  * CSI i and CSI 0 i: print the screen, U93 3526 -> U32 9923 (read in the ROM 22 December 2026).
  * A form feed when bit 0 of set-up Printer Form-feed (5F2F) is set, CR, then rows 1 to 25, each
  * with CR LF after it (994B), and a form feed when bit 1 is set (993E). Blanks are held back and
@@ -868,8 +903,18 @@ static void print_command(RtTerm *t)
     static const uint8_t k_ff = 0x0Cu;
     const int what = rt_param(t, 0, 0);
 
+    if (what == 5)
+    {
+        /* Relay to the printer (2215 8.7 MC: "data received from line transfers directly to
+           printer without affecting screen"); rt_tdv_relay_byte takes every byte from here. */
+        t->relay_on = true;
+        t->relay_held = 0u;
+        return;
+    }
     if (what != 0)
     {
+        /* 4 outside a relay among them: "The parameter 4 is accepted for termination of a relay
+           command (parameter 5) only" (TDV 2115 manual, MC). */
         rt_report_sequence(t, "CSI", 'i');
         return;
     }
