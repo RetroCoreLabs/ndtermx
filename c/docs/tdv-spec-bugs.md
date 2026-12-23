@@ -17,6 +17,12 @@ pc-keymap.json         117 run,   117 passed,     0 failed
 differs on purpose: B-esc-23-36 (still differs)
 ```
 
+## Open: not settled by any source
+
+| case | what is missing |
+|---|---|
+| CTRL with a key of the numeric pad (A51 to D54, or the PC pad) in Numeric Pad Function Mode | The C library (`function_code` in `c/src/keys_tdv.c`) and TypeScript (`getSequence` in `src/keyboard/TDV2200KeyRegistry.ts`) both send the key's function code (A51: CSI 68 _), the same as without CTRL, so `c/tests/test_keys.c` sees no difference. Nothing measured says so: `spec/tdv2200/keys.json` measured states A and B only, without Function mode. The 4580 keyboard ROM 965313 has no CTRL code for these keys (keys.json `rom.ctrl` empty, and in states A and B they send nothing with CTRL), which suggests that the keyboard sends the terminal nothing and so the terminal sends nothing in Function mode too; whether the terminal changes what the keyboard sends in Function mode is not known. Needs: the case measured on the 9 S firmware (CTRL with A51 with Function mode on). Found 23 December 2026. |
+
 ## Differs on purpose
 
 | id | why |

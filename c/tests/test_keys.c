@@ -19,25 +19,26 @@
 #define ROWS(table) ((int)(sizeof(table) / sizeof((table)[0])))
 
 /*
- * Answers that differ from TypeScript, each counted (counted on 9 December 2026). With CTRL the
- * answers are not compared at all: they belong to spec/tdv2200/keys.json (want_spec_control).
+ * Every answer of the C library is compared with the TypeScript one, and any difference fails
+ * by name (key, modifiers, modes, C bytes, TypeScript bytes). There is no count of tolerated
+ * differences (Ronny, 23 December 2026: a gate that tolerates a number of failures is not
+ * allowed). With CTRL the answers are not compared: they belong to spec/tdv2200/keys.json and
+ * test_tdv_spec.c (want_spec_control).
  *
- * DIFFER_TDV, PC keys with Extended Control Mode off (modes 0 and 2) or on:
- *   96  the PC pad in Function mode: KeyboardMapper.cs gives the PC pad its text;
- *   30  SHIFT with the mode off: TypeScript sends the extended code, the 2200/9 S the plain code
- *       or nothing (want_tdv_host, measured 6 December 2026), and with the mode off End, PrtSc,
- *       F9, F11 and F12 send nothing, as their keys have no plain code. Listed on 9 December
- *       2026 by PC key: Tab, PageUp, PageDown, End, PrtSc, Insert, F9-F12. Both sides use
- *       the PC map of spec/tdv2200/pc-keymap.json (c/tools/gen-pc-keymap.mjs).
- *    2  Ctrl+Shift+Tab with the mode off, which is F47 with SHIFT: the same reason as the 30.
- * DIFFER_GRID, TDV keys with the mode off, without CTRL: G9 MERK 0E, F3 1B, F7 3D (want_grid).
- * DIFFER_PRESS, the virtual keyboard: D54 sends 20 (TypeScript its label), and a character
- *   without a 7-bit code is one byte.
+ * The differences that were counted until 23 December 2026, and where each went:
+ *   - the PC pad in Numeric Pad Function Mode (96): the C library typed the digits, as
+ *     KeyboardMapper.cs; it now sends the function codes of the 4580 pad keys the PC pad
+ *     presses (pc-keymap.json, 2200/9 9.2), as TypeScript did;
+ *   - SHIFT with Extended Control Mode off, and keys without a plain code (32): TypeScript sent
+ *     the extended code; it now sends the plain code or nothing, as measured (keys.json);
+ *   - G9 MERK 0E, F53 F3 1B, E53 F7 3D with the mode off (12): TypeScript had none, 18 and 30;
+ *     now as measured (keys.json);
+ *   - D54 on the screen keyboard (48): TypeScript sent its legend; now 20 (keys.json);
+ *   - a character without a 7-bit code (28): the same character on both sides; TypeScript
+ *     hands the host a character, the C library its byte on the 8-bit TDV line. Compared as
+ *     that byte (same_press).
  */
-#define DIFFER_TDV   (96 + 30 + 2)
-#define DIFFER_VT    0
-#define DIFFER_GRID  (4 + 4 + 4)
-#define DIFFER_PRESS 76
+#define NO_DIFFERENCES 0
 
 static int g_checks;
 static int g_failures;
@@ -88,6 +89,14 @@ static Want want_ctrl_clear(void)
     return want;
 }
 
+/* One answer that is not the same as the TypeScript one: it fails by name. */
+static void report_difference(const char *what, const char *detail, int a, int b,
+                              const char *c_text, int length, const char *ts)
+{
+    printf("DIFFERS %s %s (%d, %d): C %s (%d), TypeScript %s\n", what, detail, a, b, c_text,
+           length, (ts != NULL) ? ts : "nothing");
+}
+
 static void check(bool ok, const char *what, const char *detail, int a, int b)
 {
     g_checks++;
@@ -134,6 +143,23 @@ static bool check_answer(int length, const uint8_t *out, Want want, const char *
         check(length == want.error, what, detail, a, b);
     }
     return is_code ? ((ts != NULL) && (strcmp(ts, text) == 0)) : ts == NULL;
+}
+
+/* check_answer, and an answer that is not the same as the TypeScript one is printed by name. */
+static bool compare_answer(int length, const uint8_t *out, Want want, const char *ts,
+                           const char *what, const char *detail, int a, int b)
+{
+    const bool same = check_answer(length, out, want, ts, what, detail, a, b);
+
+    if (!same)
+    {
+        char text[(2 * RT_KEYS_MAX) + 1];
+        const bool is_code = (length > 0) && (length <= RT_KEYS_MAX);
+
+        to_hex(out, is_code ? length : 0, text);
+        report_difference(what, detail, a, b, is_code ? text : "-", length, ts);
+    }
+    return same;
 }
 
 static const GridCase *grid_case(const char *grid)
@@ -224,7 +250,7 @@ static void test_grid(void)
         {
             const RtKeyModes modes = modes_of((bits & 8) != 0, (bits & 4) != 0, 0);
             const int length = rt_keys_tdv_code(key, (unsigned)bits & 3u, &modes, out, sizeof out);
-            if (!check_answer(length, out, want_grid(row, bits), row->codes[bits], "grid",
+            if (!compare_answer(length, out, want_grid(row, bits), row->codes[bits], "grid",
                               row->grid, bits, length))
             {
                 differ++;
@@ -232,7 +258,7 @@ static void test_grid(void)
         }
     }
     printf("grid: %d keys, %d answers differ from TypeScript\n", ROWS(s_grid_cases), differ);
-    check(differ == DIFFER_GRID, "grid", "number of differences", differ, DIFFER_GRID);
+    check(differ == NO_DIFFERENCES, "grid", "answers that differ (listed above)", differ, 0);
 }
 
 static const char *alt_target(int vk, bool shift)
@@ -310,8 +336,13 @@ static Want want_tdv_host(int vk, int mods, int modes)
        spec/tdv2200/keys.json in test_tdv_spec.c. */
     /* nor does the lack of a plain code: those keys send nothing with the mode off */
     const bool picks = mode_on || ((mods & ~3) != 0);
+    /* The PC pad presses the keys of the 4580 pad (A51 to D54, spec/tdv2200/pc-keymap.json, PC
+       Shift and Ctrl pass through), so in Numeric Pad Function Mode it sends what those keys
+       send there (2200/9 9.2: A51 CSI 68 _). Only with Extended Control Mode on, as
+       rt_keys_tdv_code and TypeScript (numericPadFuncMode && !isSimple) both have it. */
+    const bool pad = mode_on && ((modes & 2) != 0);
 
-    return want_grid(row, (mods & 3) | (picks ? 8 : 0));
+    return want_grid(row, (mods & 3) | (picks ? 8 : 0) | (pad ? 4 : 0));
 }
 
 /* The Alt keys a user can change are the same in C (c/src/keymap.c) and on the web
@@ -359,7 +390,7 @@ static void test_tdv_host(void)
         const RtKeyModes modes = modes_of((bits & 1) != 0, (bits & 2) != 0, 0);
         const int length = rt_keys_tdv_host(vk, (unsigned)mods, &modes, out, sizeof out).bytes;
         const Want want = want_tdv_host(vk, mods, bits);
-        if (!check_answer(length, out, want, ts, "tdv host", "", vk, (mods * 4) + bits))
+        if (!compare_answer(length, out, want, ts, "tdv host", "", vk, (mods * 4) + bits))
         {
             differ++;
         }
@@ -367,7 +398,7 @@ static void test_tdv_host(void)
     }
     check(next == ROWS(s_tdv_cases), "tdv host", "all TypeScript answers used", next, 0);
     printf("tdv host: %d cases, %d TypeScript answers, %d differ\n", cases, next, differ);
-    check(differ == DIFFER_TDV, "tdv host", "number of differences", differ, DIFFER_TDV);
+    check(differ == NO_DIFFERENCES, "tdv host", "answers that differ (listed above)", differ, 0);
 }
 
 static void test_vt_host(void)
@@ -404,11 +435,11 @@ static void test_vt_host(void)
         }
         check((want.code != NULL) || (length == RT_KEYS_E_UNKNOWN) || (length == RT_KEYS_E_TEXT),
               "vt host", "error", vk, length);
-        differ += check_answer(length, out, want, ts, "vt host", "", vk, mods) ? 0 : 1;
+        differ += compare_answer(length, out, want, ts, "vt host", "", vk, mods) ? 0 : 1;
     }
     check(next == ROWS(s_vt_cases), "vt host", "all TypeScript answers used", next, 0);
     printf("vt100 host: %d cases, %d TypeScript answers, %d differ\n", 256 * 32, next, differ);
-    check(differ == DIFFER_VT, "vt host", "number of differences", differ, DIFFER_VT);
+    check(differ == NO_DIFFERENCES, "vt host", "answers that differ (listed above)", differ, 0);
 }
 
 static void test_lookups(void)
@@ -578,6 +609,22 @@ static const char *eight_bit(const char *code, char byte[3])
     return byte;
 }
 
+/*
+ * The TypeScript answer as bytes on the 8-bit TDV line. TypeScript hands the host a character
+ * (VirtualKeyboard.sendSequence), which keys_expected.h holds in UTF-8; a character from A0 to FF
+ * (two UTF-8 bytes, lead C2 or C3) is one byte on the line, as the C library sends it
+ * (rt_keys_encoding: RT_ENCODING_8BIT for the TDV 2200). Everything else is compared as it is.
+ */
+static const char *same_press(const char *ts, char byte[3])
+{
+    if ((ts != NULL) && (strlen(ts) == 4u) && ((strncmp(ts, "c2", 2u) == 0) ||
+                                               (strncmp(ts, "c3", 2u) == 0)))
+    {
+        return eight_bit(ts, byte);
+    }
+    return ts;
+}
+
 /* VirtualKeyboardPanel.OnKeyPressed. */
 static Want want_press(const PressCase *row, int bits, char byte[3])
 {
@@ -634,9 +681,10 @@ static void press_row(const PressCase *row, int language, int *differ)
         const RtKeyPress press =
             rt_vkeyboard_press(&keyboard, vkey_index(row->grid), 0u, out, sizeof out);
         char byte[3];
+        char ts_byte[3];
         const Want want = want_press(row, bits, byte);
-        *differ += check_answer(press.bytes, out, want, row->codes[bits], "press", row->grid,
-                                language, bits)
+        *differ += compare_answer(press.bytes, out, want, same_press(row->codes[bits], ts_byte),
+                                "press", row->grid, language, bits)
                        ? 0
                        : 1;
         check(!keyboard.shift && !keyboard.ctrl && (keyboard.caps == ((bits & 4) != 0)), "press",
@@ -662,7 +710,7 @@ static void test_presses(void)
         }
     }
     printf("virtual keyboard: %d presses, %d differ from TypeScript\n", cases, differ);
-    check(differ == DIFFER_PRESS, "press", "number of differences", differ, DIFFER_PRESS);
+    check(differ == NO_DIFFERENCES, "press", "answers that differ (listed above)", differ, 0);
 }
 
 static void test_layout(void)

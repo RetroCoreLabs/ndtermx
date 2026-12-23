@@ -377,7 +377,12 @@ RtKeyPress rt_keys_tdv_host(int host, unsigned mods, const RtKeyModes *modes, ui
     }
     RtKeyModes used = *modes;
 
-    used.app_keypad = false;
+    /* The PC pad presses the keys of the 4580 pad (spec/tdv2200/pc-keymap.json: NumPad0 is A51,
+       PC Shift and Ctrl pass through), so in Numeric Pad Function Mode it sends their function
+       codes (2200/9 9.2: A51 CSI 68 _), as the screen keyboard does. Until 23 December 2026 the
+       PC pad typed its digits here, as KeyboardMapper.cs of the C# emulator does; no source
+       said so. Function mode only with Extended Control Mode on, as rt_keys_tdv_code. */
+    used.app_keypad = modes->app_keypad && modes->extended;
     /* With Extended Control Mode off, the real 2200/9 S (EPROMs U93/U32, keyboard ROM 965313,
        measured 6 December 2026) sends the plain code with Shift held (F47 and A49 09, E13 08,
        G9 0E, G10 02). Ctrl sends nothing for the keys without a Ctrl code in the keyboard ROM
