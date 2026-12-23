@@ -17,9 +17,13 @@ void rt_tdv_erase_page(RtTerm *t)
     rt_vt_home(t);
 }
 
-/* 2215 4.2.8: on the bottom line the page rolls, or nothing happens. */
+static void log_row(RtTerm *t);
+
+/* 2215 4.2.8: on the bottom line the page rolls, or nothing happens. Log mode prints the row
+   first (U93 257F calls U32 9587 before it moves). */
 static void line_feed(RtTerm *t)
 {
+    log_row(t);
     if (t->row == t->bottom)
     {
         if (!t->sw.page_mode)
@@ -138,6 +142,7 @@ static bool execute_movement(RtTerm *t, uint8_t control)
         rt_move_to(t, t->row + 1, t->col);
         return true;
     case 0x0C:
+        log_row(t); /* U93 259A: 9587, then the roll */
         rt_roll_up(t, t->top, t->bottom);
         return true;
     case 0x0D:
@@ -891,6 +896,50 @@ void rt_tdv_relay_byte(RtTerm *t, uint8_t byte)
 }
 
 /*
+ * One row as print screen sends it, U32 994F-999A: the cells by printed_byte, blanks held back and
+ * sent only before the next printed character, then CR LF. Print screen sends every row this way and
+ * Log mode sends the cursor's row (9918 enters the same loop for one row). False when the printer
+ * took nothing.
+ */
+static bool print_row(RtTerm *t, int row)
+{
+    uint8_t line[(RT_MAX_COLS * 2) + 2];
+    int used = 0;
+    int blanks = 0;
+
+    for (int col = 0; col < t->cols; col++)
+    {
+        uint8_t byte = 0u;
+
+        if (!printed_byte(t, rt_cell_at(t, row, col), &byte))
+        {
+            blanks++;
+            continue;
+        }
+        for (; blanks > 0; blanks--)
+        {
+            line[used++] = (uint8_t)' ';
+        }
+        line[used++] = byte;
+    }
+    line[used++] = 0x0Du;
+    line[used++] = 0x0Au;
+    return print_bytes(t, line, (size_t)used);
+}
+
+/*
+ * Printer Mode Log: the cursor's row goes to the printer before LF, CR with the CRLF set-up, FF and
+ * the end-of-line wrap move on (U93 257F, 25A8, 259A -> U32 9587 -> 9918).
+ */
+static void log_row(RtTerm *t)
+{
+    if (t->sw.printer_mode == 2u)
+    {
+        (void)print_row(t, t->row);
+    }
+}
+
+/*
  * CSI i and CSI 0 i: print the screen, U93 3526 -> U32 9923 (read in the ROM 22 December 2026).
  * A form feed when bit 0 of set-up Printer Form-feed (5F2F) is set, CR, then rows 1 to 25, each
  * with CR LF after it (994B), and a form feed when bit 1 is set (993E). Blanks are held back and
@@ -903,6 +952,10 @@ static void print_command(RtTerm *t)
     static const uint8_t k_ff = 0x0Cu;
     const int what = rt_param(t, 0, 0);
 
+    if (t->sw.printer_mode == 2u)
+    {
+        return; /* Log: every CSI i is ignored (U93 3BAC, 5F28 = 2) */
+    }
     if (what == 5)
     {
         /* Relay to the printer (2215 8.7 MC: "data received from line transfers directly to
@@ -928,28 +981,7 @@ static void print_command(RtTerm *t)
     }
     for (int row = 0; row < t->rows; row++)
     {
-        uint8_t line[(RT_MAX_COLS * 2) + 2];
-        int used = 0;
-        int blanks = 0;
-
-        for (int col = 0; col < t->cols; col++)
-        {
-            uint8_t byte = 0u;
-
-            if (!printed_byte(t, rt_cell_at(t, row, col), &byte))
-            {
-                blanks++;
-                continue;
-            }
-            for (; blanks > 0; blanks--)
-            {
-                line[used++] = (uint8_t)' ';
-            }
-            line[used++] = byte;
-        }
-        line[used++] = 0x0Du;
-        line[used++] = 0x0Au;
-        if (!print_bytes(t, line, (size_t)used))
+        if (!print_row(t, row))
         {
             return;
         }

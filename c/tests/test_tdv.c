@@ -277,6 +277,31 @@ static void test_mode_72_printer_form_feed(void)
 }
 
 /*
+ * Mode 69, Printer Mode (5F28: Local/Rem., Remote, Log; CSI 69 h steps, table 91BA). In LOG, LF, CR with
+ * the CRLF set-up and FF print the cursor's row before they move (U93 257F, 25A8, 259A call U32 9587,
+ * which calls 9918: the row with print screen's cell rules, then CR LF; read 23 December 2026), and
+ * every CSI i is ignored (U93 3BAC, 5F28 = 2), CSI 5 i too (TDV 2115 manual, MC: "The command will be
+ * ignored in the LOG mode"). 2215 4.2.14: "data will be transferred to the printer on a line-by-line
+ * basis. The printing is started when the cursor advances to the next line."
+ */
+static void test_mode_69_printer_log(void)
+{
+    static Paper paper;
+    char got[256];
+
+    print_screen_of(NULL, "\x1b[69h\x1b[69hfirst\r\nsecond\x1b[i\x1b[5iZ\x0c", &paper);
+    memcpy(got, paper.bytes, paper.length);
+    got[paper.length] = '\0';
+    CHECK_STR(got, "first\r\nsecondZ\r\n");
+
+    /* Remote (one step) and Local/Rem. (RM) print nothing line by line. */
+    print_screen_of(NULL, "\x1b[69hfirst\r\n", &paper);
+    CHECK_INT((int)paper.length, 0);
+    print_screen_of(NULL, "\x1b[69h\x1b[69h\x1b[69lfirst\r\n", &paper);
+    CHECK_INT((int)paper.length, 0);
+}
+
+/*
  * What print screen sends, U32 9923 (read in the ROM, 22 December 2026; firmware findings
  * "Printing the screen"): a form feed first when bit 0 of Printer Form-feed (5F2F) is set, CR,
  * each of rows 1 to 25 and CR LF, a form feed last when bit 1 is set (993E). Per cell (994F-9989):
@@ -1481,6 +1506,7 @@ int main(int argc, char **argv)
         {"who_are_you", test_who_are_you},
         {"read_cell", test_read_cell},
         {"margin_bell", test_margin_bell},
+        {"mode_69_printer_log", test_mode_69_printer_log},
         {"mode_53_key_click", test_mode_53_key_click},
         {"mode_72_printer_form_feed", test_mode_72_printer_form_feed},
         {"bell_setup_off", test_bell_setup_off},

@@ -170,6 +170,9 @@ typedef struct
     bool bell_off;       /**< TDV 2200: set-up Bell (5F16) is Off: BEL rings nothing (firmware
                               2508) and neither does the margin bell (2215 4.2.2). False, the
                               default, is On. */
+    uint8_t printer_mode; /**< TDV 2200: set-up Printer Mode (5F28): 0 Local/Rem., 1 Remote, 2 Log.
+                               In Log every row is printed as the cursor leaves it and CSI i
+                               is ignored (U32 9587, U93 3BAC); the PRINT key is the program's. */
     uint8_t printer_form_feed; /**< TDV 2200: set-up Printer Form-feed (5F2F): 0 None, 1 Before,
                                     2 After, 3 Both; print screen sends a form feed before the
                                     screen when bit 0 is set and after it when bit 1 is set
