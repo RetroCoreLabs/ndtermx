@@ -483,6 +483,8 @@ export class Terminal {
       if (this._renderer) {
         this._renderer.syncCharacterSetVariant(this._emulator.characterSetVariant);
         this._renderer.invalidate();
+        // STX and ETX on the TDV 2200 put its video off and on; the other emulators have no such switch
+        this._renderer.videoOn = this._emulator instanceof TDV2200Emulator ? this._emulator.videoOn : true;
         this._renderer.render(
           this._emulator.buffer,
           this._emulator.cursor,

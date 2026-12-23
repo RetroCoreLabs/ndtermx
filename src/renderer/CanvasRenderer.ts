@@ -52,6 +52,7 @@ export class CanvasRenderer {
   /** Callback fired after every render() completes — used by the host to
    *  force browser repaints or synchronize with external UI. */
   private _onRender: (() => void) | null = null;
+  private _videoOn: boolean = true;
 
   constructor(
     container: HTMLElement,
@@ -114,6 +115,20 @@ export class CanvasRenderer {
   set onFitReady(cb: (() => void) | null) { this._onFitReady = cb; }
   /** Set callback fired after every render() completes */
   set onRender(cb: (() => void) | null) { this._onRender = cb; }
+
+  /**
+   * The video of the terminal: false after STX on the TDV 2200, true again after ETX. While it is
+   * off the whole picture is the background, no character and no cursor; the screen memory is
+   * kept and comes back as it was. As the C renderer, c/src/render.c draw_row and next_state.
+   * Measured on the TDV 2200/9 S firmware on 23 December 2026 (case 3 of
+   * docs/spec/TDV1200/ROM/measured-open-cases-2026-12-23.txt in the C# RetroTerm repository).
+   */
+  get videoOn(): boolean { return this._videoOn; }
+  set videoOn(on: boolean) {
+    if (this._videoOn === on) return;
+    this._videoOn = on;
+    this._renderState.markAllDirty();
+  }
   get charWidth(): number {
     if (this._useBitmapFont && this._bitmapFontRenderer) {
       return this._bitmapFontRenderer.charWidth;
@@ -183,6 +198,13 @@ export class CanvasRenderer {
     } else {
       ctx.fillStyle = bg;
       ctx.fillRect(0, 0, this._canvas.width, this._canvas.height);
+    }
+
+    // The video off: the background alone, as c/src/render.c draw_row fills each row
+    if (!this._videoOn) {
+      this._renderState.clearDirty();
+      if (this._onRender) this._onRender();
+      return;
     }
 
     // Render each cell
@@ -289,7 +311,7 @@ export class CanvasRenderer {
     searchManager?: ScrollbackSearch,
     scrollOffset: number = 0,
   ): void {
-    if (this._renderState.isFullDirty) {
+    if (this._renderState.isFullDirty || !this._videoOn) {
       this.render(buffer, cursor, selectionManager, searchManager, scrollOffset);
       return;
     }
