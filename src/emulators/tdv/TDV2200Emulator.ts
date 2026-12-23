@@ -52,6 +52,13 @@ export class TDV2200Emulator extends TDVEmulatorBase {
    */
   crIsCrlf: boolean = false;
 
+  /**
+   * Graphic Rendition Mode: 0 Attribute, 1 Underline, 2 SGR; CSI 62 h steps it up, CSI 62 l sets
+   * 0, as the C library's tdv_modes.c. Only state B (SGR) is modelled here, so it starts at 2, and
+   * only the erase that a change brings is carried out: the renditions of modes 0 and 1 are not.
+   */
+  private _grm = 2;
+
   constructor(width: number = 80, height: number = 24, maxScrollback: number = 1000) {
     super(width, height, maxScrollback);
     this._iso646Handler = new TDVISO646VariantHandler();
@@ -107,6 +114,7 @@ export class TDV2200Emulator extends TDVEmulatorBase {
     this._invokedCharacterSet = 0;
     if (this._iso646Handler) this._iso646Handler.reset();
     this._nationalChoice = 0;
+    this._grm = 2;
     if (this._characterSetManager) this._characterSetManager.reset();
     if (this._compatibilityHandler) this._compatibilityHandler.reset();
     if (this._dcsHandler) this._dcsHandler.reset();
@@ -136,6 +144,13 @@ export class TDV2200Emulator extends TDVEmulatorBase {
       case 0x0D: // CR, and with the CRLF set-up a line feed after it (log (b))
         this.cursor.carriageReturn();
         if (this.crIsCrlf) this.handleLineFeed();
+        return;
+      case 0x02: // STX: the video off, the whole picture blank; screen memory and cursor kept
+      case 0x03: // ETX: the video on. Measured on the 9 S firmware, 23 December 2026, case 3
+        this._compatibilityHandler.setVideoOn(control === 0x03);
+        return;
+      case 0x16: // SYN: lamps 1 to 3 out, lamp 4 kept (Clear Lamps as booted), case 5
+        for (let lamp = 1; lamp <= 3; lamp++) this.messageLEDs.setState(lamp, TDVMessageLampState.Off);
         return;
       case 0x0E: // SO — Shift Out to G1
         this._invokedCharacterSet = 1;
@@ -207,6 +222,17 @@ export class TDV2200Emulator extends TDVEmulatorBase {
   protected override handleStandardMode(parser: EscapeSequenceParser, enable: boolean): void {
     for (let i = 0; i < parser.paramCount; i++) {
       if (parser.getRawParam(i) === 32) this.crIsCrlf = enable;
+      if (parser.getRawParam(i) === 62) {
+        // A change of Graphic Rendition Mode erases the screen and puts the cursor home: CSI 62 l
+        // in state B, measured on the 9 S firmware on 23 December 2026 (case 4 of
+        // measured-open-cases-2026-12-23.txt in the C# RetroTerm repository)
+        const was = this._grm;
+        this._grm = enable ? Math.min(this._grm + 1, 2) : 0;
+        if (this._grm !== was) {
+          this.erasePage();
+          this.cursorHome();
+        }
+      }
     }
     super.handleStandardMode(parser, enable);
   }

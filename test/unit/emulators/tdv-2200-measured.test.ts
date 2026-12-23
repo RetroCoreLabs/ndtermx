@@ -122,3 +122,76 @@ describe('TDV 2200 CR and LF (log (b), (c), (d))', () => {
     expect(cursor(e)).toEqual([0, 3]);
   });
 });
+
+/*
+ * Measured on the TDV 2200/9 S firmware on 23 December 2026, state B
+ * (docs/spec/TDV1200/ROM/measured-open-cases-2026-12-23.txt in the C# RetroTerm repository); the
+ * C library's c/tests/test_crlf.c (measured_control_after_parameter_state_b, measured_cr_on_row_25)
+ * and c/tests/test_tdv.c (measured_stx_etx, measured_grm_change, measured_clear_lamps). Page mode
+ * (CSI 47 h) and the Clear Lamps set-up (CSI 61 h) are not modelled here.
+ */
+describe('TDV 2200 measured 23 December 2026 (state B)', () => {
+  it.each([
+    [false, 'AB\x1b[1\rmA'], [false, 'AB\x1b[1\nmA'], [false, 'AB\x1b[1;\rmA'],
+    [true, 'AB\x1b[1\rmA'], [true, 'AB\x1b[1\nmA'], [true, 'AB\x1b[1;\rmA'],
+  ])('CR or LF after a parameter inside ESC [ ends the sequence, the final is text (CRLF %s, %j)', (crlf, text) => {
+    const { e, sent } = make(crlf);
+    put(e, text);
+    expect(row(e, 0)).toBe('ABmA');
+    expect(row(e, 1)).toBe('');
+    expect(cursor(e)).toEqual([0, 4]);
+    expect(sent()).toBe('');
+  });
+
+  it.each([true, false])('CR on row 25 with set-up CRLF %s', (crlf) => {
+    const { e } = make(crlf);
+    put(e, '\x1b[1;1HROW1TEXT\x1b[25;1HROW25XYZ\x1b[25;5HA\r');
+    expect(cursor(e)).toEqual([24, 0]);
+    put(e, 'B');
+    expect(cursor(e)).toEqual([24, 1]);
+    if (crlf) {
+      expect(row(e, 0)).toBe('');
+      expect(row(e, 23)).toBe('ROW2AXYZ');
+      expect(row(e, 24)).toBe('B');
+    } else {
+      expect(row(e, 0)).toBe('ROW1TEXT');
+      expect(row(e, 24)).toBe('BOW2AXYZ');
+    }
+  });
+
+  it('STX puts the video off and keeps the screen and the cursor, ETX puts it on', () => {
+    const { e } = make();
+    put(e, 'HELLO');
+    expect(e.videoOn).toBe(true);
+    put(e, '\x02');
+    expect(e.videoOn).toBe(false);
+    expect(row(e, 0)).toBe('HELLO');
+    expect(cursor(e)).toEqual([0, 5]);
+    put(e, '\x03');
+    expect(e.videoOn).toBe(true);
+    expect(row(e, 0)).toBe('HELLO');
+    expect(cursor(e)).toEqual([0, 5]);
+  });
+
+  it('CSI 62 l erases the screen and puts the cursor home', () => {
+    const { e } = make();
+    put(e, 'HELLO\x1b[62l');
+    for (let r = 0; r < e.height; r++) expect(row(e, r)).toBe('');
+    expect(cursor(e)).toEqual([0, 0]);
+    put(e, 'X');
+    expect(row(e, 0)).toBe('X');
+    expect(cursor(e)).toEqual([0, 1]);
+  });
+
+  it('SYN puts lamps 1 to 3 out and leaves lamp 4 (Clear Lamps as booted)', () => {
+    const { e, sent } = make();
+    put(e, '\x1b[1;2;3;4S');
+    for (let lamp = 1; lamp <= 4; lamp++) expect(e.messageLEDs.getState(lamp)).toBe(1);
+    put(e, '\x16');
+    expect(e.messageLEDs.getState(1)).toBe(0);
+    expect(e.messageLEDs.getState(2)).toBe(0);
+    expect(e.messageLEDs.getState(3)).toBe(0);
+    expect(e.messageLEDs.getState(4)).toBe(1);
+    expect(sent()).toBe('');
+  });
+});

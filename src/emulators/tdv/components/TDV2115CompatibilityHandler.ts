@@ -37,6 +37,8 @@ export class TDV2115CompatibilityHandler {
 
   get is2115CompatibilityMode(): boolean { return this._is2115CompatibilityMode; }
   get videoOn(): boolean { return this._videoOn; }
+  /** STX (false) and ETX (true) outside the 2115 mode too: the TDV 2200/9 S does it in state B. */
+  setVideoOn(on: boolean): void { this._videoOn = on; }
   get leds(): boolean[] { return this._leds; }
   get isDLEMode(): boolean { return this._isDLEMode; }
 
