@@ -287,7 +287,9 @@ jobs:
 
   release:
     name: Publish the GitHub release
-    needs: [build-linux, build-windows, build-macos, build-bsd, build-rp2350pc]
+    # build-macos is left out (Ronny, 23 December 2026): GitHub gave the macOS job no machine on
+    # three runs in a row, and the release must not wait for it. Its file is added when it was built.
+    needs: [build-linux, build-windows, build-bsd, build-rp2350pc]
     runs-on: ubuntu-latest
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     permissions:
