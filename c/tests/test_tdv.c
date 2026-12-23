@@ -34,6 +34,26 @@ static void test_who_are_you(void)
     close_fixture(&f);
 }
 
+/* ESC P T A ESC \ and ESC P T C ESC \ (read the cell at the cursor): the real 9 S answers nothing
+   and changes nothing. U32 8C72 reads the cell, then waits for ESC with 21F1, which only ordinary
+   characters reach, so the check at 8C8D always fails and the digits (8B8C) are never sent.
+   Measured 23 December 2026 on the firmware in RetroCore (Tdv2200ReadCellTests). */
+static void test_read_cell(void)
+{
+    static const RtSwitches k_extended = {.extended = true, .grm = RT_GRM_SGR};
+    Fixture f = open_fixture(RT_MODEL_TDV2200, &k_extended);
+
+    int next_before;
+
+    put(&f, "Q\b");
+    next_before = (int)rt_cell_unicode(&rt_term_row(f.t, 0)[1]);
+    put(&f, "\x1bPTA\x1b\\\x1bPTC\x1b\\");
+    CHECK_STR(f.sent, "");
+    CHECK_INT((int)rt_cell_unicode(&rt_term_row(f.t, 0)[0]), 0x51); /* Q */
+    CHECK_INT((int)rt_cell_unicode(&rt_term_row(f.t, 0)[1]), next_before);
+    close_fixture(&f);
+}
+
 /* CSI i prints the screen (U93 3526, U32 9923): CR, then each row and CR LF. With no printer
    the terminal reads no host bytes until CLEAR, as the real one waits on its printer. */
 static void test_print_screen(void)
@@ -1314,6 +1334,7 @@ int main(int argc, char **argv)
         {"attribute_mode", test_attribute_mode},
         {"extended_control", test_extended_control},
         {"who_are_you", test_who_are_you},
+        {"read_cell", test_read_cell},
         {"print_screen", test_print_screen},
         {"print_screen_bytes", test_print_screen_bytes},
         {"national_set", test_national_set},
