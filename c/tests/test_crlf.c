@@ -386,6 +386,68 @@ static void test_measured_return_and_echo(void)
     }
 }
 
+/* State B: CR or LF after a parameter inside ESC [ does not act and ends the sequence; the final
+   byte that follows is text. 41 42 1B 5B 31 0D 6D 41, the same with 0A, and 41 42 1B 5B 31 3B 0D
+   6D 41 show A B m A with the cursor in column 5 (from 1), with set-up CR and CRLF alike.
+   Measured 23 December 2026 on the 9 S firmware (measured-open-cases-2026-12-23.txt, cases 1.0
+   to 1.5, in the RetroTerm repository, docs/spec/TDV1200/ROM). */
+static void test_measured_control_after_parameter_state_b(void)
+{
+    static const char *const k_streams[] = {"AB\x1b[1\rmA", "AB\x1b[1\nmA", "AB\x1b[1;\rmA"};
+
+    for (int crlf = 0; crlf < 2; crlf++)
+    {
+        for (size_t s = 0u; s < (sizeof k_streams / sizeof k_streams[0]); s++)
+        {
+            Fixture f = measured_fixture(true, crlf != 0);
+
+            put(&f, k_streams[s]);
+            CHECK_ROW(&f, 0, "ABmA");
+            CHECK_ROW(&f, 1, "");
+            CHECK_CURSOR(&f, 0, 4);
+            CHECK_STR(f.sent, "");
+            close_fixture(&f);
+        }
+    }
+}
+
+/* CR on row 25 in state B: CSI 25;5 H, A, CR, B. Set-up CRLF and Roll: the screen rolls one row
+   (row 25 goes to row 24, row 1 is lost) and B is in column 1 of row 25. Set-up CRLF after
+   CSI 47 h (Page): nothing rolls, B goes over column 1 of row 25. Set-up CR: no roll either.
+   Measured 23 December 2026 on the 9 S firmware (measured-open-cases-2026-12-23.txt, cases 2.0
+   to 2.2). */
+static void test_measured_cr_on_row_25(void)
+{
+    for (int c = 0; c < 3; c++)
+    {
+        const bool crlf = (c != 2);
+        const bool page = (c == 1);
+        Fixture f = measured_fixture(true, crlf);
+
+        if (page)
+        {
+            put(&f, "\x1b[47h");
+        }
+        put(&f, "\x1b[1;1HROW1TEXT\x1b[25;1HROW25XYZ\x1b[25;5HA\r");
+        CHECK_CURSOR(&f, 24, 0);
+        put(&f, "B");
+        CHECK_CURSOR(&f, 24, 1);
+        if (crlf && !page)
+        {
+            CHECK_ROW(&f, 0, "");
+            CHECK_ROW(&f, 23, "ROW2AXYZ");
+            CHECK_ROW(&f, 24, "B");
+        }
+        else
+        {
+            CHECK_ROW(&f, 0, "ROW1TEXT");
+            CHECK_ROW(&f, 23, "");
+            CHECK_ROW(&f, 24, "BOW2AXYZ");
+        }
+        close_fixture(&f);
+    }
+}
+
 int main(int argc, char **argv)
 {
     static const TestCase k_tests[] = {
@@ -397,6 +459,9 @@ int main(int argc, char **argv)
         {"measured_control_in_csi_state_b", test_measured_control_in_csi_state_b},
         {"measured_control_after_esc_state_a", test_measured_control_after_esc_state_a},
         {"measured_return_and_echo", test_measured_return_and_echo},
+        {"measured_control_after_parameter_state_b",
+         test_measured_control_after_parameter_state_b},
+        {"measured_cr_on_row_25", test_measured_cr_on_row_25},
     };
 
     return run_tests(k_tests, sizeof k_tests / sizeof k_tests[0], (argc > 1) ? argv[1] : NULL);
