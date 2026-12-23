@@ -298,9 +298,10 @@ const char *rt_keys_language_code(RtLanguage language);
 int rt_keys_label(int key, RtLanguage language, RtKeyLabel *label);
 
 /**
- * @brief Tell what the terminal itself does with a key, 2200/9 4.1 and 8. The keys with CTRL send
- *        their code too, as the C# emulator has it: RT_KEYS_E_LOCAL is given only for SHIFT, CTRL,
- *        CAPS, LOCK and LOCAL.
+ * @brief Tell what the terminal itself does with a key, 2200/9 4.1 and 8. rt_keys_tdv_code gives
+ *        RT_KEYS_E_LOCAL for SHIFT, CTRL, CAPS, LOCK and LOCAL, and for CTRL and CLEAR, which
+ *        sends nothing to the host and is the terminal's own CLEAR (measured on the 9 S firmware
+ *        on 23 December 2026). The other CTRL functions are given here, not by rt_keys_tdv_code.
  * @param key  Key from 0.
  * @param mods RT_MOD_ bits.
  * @return RT_LOCAL_NONE when the key is for the host.

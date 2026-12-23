@@ -76,6 +76,18 @@ static Want want_spec_control(void)
     return want;
 }
 
+/* CTRL and CLEAR: nothing to the host, the terminal's own CLEAR (RT_KEYS_E_LOCAL). Measured on
+   the 9 S firmware on 23 December 2026 (RetroTerm repository,
+   docs/spec/TDV1200/ROM/measured-open-cases-2026-12-23.txt, case 5). Counted as a CTRL answer:
+   not compared with TypeScript. */
+#define WANT_CTRL_CLEAR 2
+
+static Want want_ctrl_clear(void)
+{
+    const Want want = {NULL, WANT_CTRL_CLEAR};
+    return want;
+}
+
 static void check(bool ok, const char *what, const char *detail, int a, int b)
 {
     g_checks++;
@@ -106,6 +118,11 @@ static bool check_answer(int length, const uint8_t *out, Want want, const char *
     if ((want.code == NULL) && (want.error == WANT_SPEC_CONTROL))
     {
         check(is_code || (length == RT_KEYS_E_NOTHING), what, detail, a, b);
+        return true;
+    }
+    if ((want.code == NULL) && (want.error == WANT_CTRL_CLEAR))
+    {
+        check(length == RT_KEYS_E_LOCAL, what, detail, a, b);
         return true;
     }
     if (want.code != NULL)
@@ -149,6 +166,10 @@ static Want want_grid(const GridCase *row, int bits)
     }
     const bool has_code = (row->codes[8] != NULL) || (row->codes[9] != NULL); /* extended */
 
+    if (((bits & 2) != 0) && (strcmp(row->grid, "F54") == 0))
+    {
+        return want_ctrl_clear();
+    }
     if (((bits & 2) != 0) && has_code && ((row->flags & 4) == 0)) /* not a push key (P1-P8) */
     {
         return want_spec_control();
@@ -870,6 +891,7 @@ static void test_errors(void)
     refuse("D51", RT_MOD_CTRL, false, RT_KEYS_E_NOTHING);
     refuse("G51", RT_MOD_CTRL, false, RT_KEYS_E_NOTHING);
     refuse("G54", RT_MOD_CTRL, false, RT_KEYS_E_NOTHING);
+    refuse("F54", RT_MOD_CTRL, false, RT_KEYS_E_LOCAL); /* CTRL and CLEAR, measured 23 Dec 2026 */
     refuse("D54", RT_MOD_CTRL, false, RT_KEYS_E_NOTHING); /* keys.json: pad with CTRL */
     refuse("Z9", 0u, false, RT_KEYS_E_UNKNOWN);
     check((rt_keys_tdv_code(rt_keys_find_grid("G53"), 0u, &modes, out, 4u) == RT_KEYS_E_SPACE) &&

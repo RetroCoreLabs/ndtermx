@@ -254,7 +254,7 @@ RtKeyPress rt_vkeyboard_press(RtVKeyboard *keyboard, int index, unsigned mods, u
     press.bytes = rt_keys_tdv_press(vkey.key, press.mods, &modes, out, cap);
     if (press.bytes == RT_KEYS_E_LOCAL)
     {
-        press.local = rt_keys_local(vkey.key, 0u);
+        press.local = rt_keys_local(vkey.key, press.mods); /* CTRL and CLEAR is CLEAR */
     }
     if (press.bytes == RT_KEYS_E_PUSH)
     {

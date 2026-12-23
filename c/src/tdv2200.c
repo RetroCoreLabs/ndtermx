@@ -930,6 +930,16 @@ void rt_tdv_escape(RtTerm *t, uint8_t final)
     case 'X':
     case '_':
         break; /* two bytes on the TDV, no string: host-sequences.json B-esc-5D, -58, -5F */
+    case 'M':
+        /* RI. On the ND-1200 with page mode set and the cursor on the first line within the
+           cursor boundary, "the sequence is ignored and a parameter error occurs"
+           (ND-12054-1 5.62); in scroll mode it rolls down. */
+        if ((t->model == RT_MODEL_ND1200) && t->sw.page_mode && (t->row == t->top))
+        {
+            break;
+        }
+        rt_vt_escape(t, final);
+        break;
     default:
         if ((final >= 'A') && (final <= 'L'))
         {

@@ -118,6 +118,15 @@ int rt_keys_tdv_code(int key, unsigned mods, const RtKeyModes *modes, uint8_t *o
     {
         return RT_KEYS_E_LOCAL;
     }
+    /* CTRL and CLEAR (keyboard byte FB) sends nothing to the host and puts the lamps out by the
+       Clear Lamps set-up: measured on the 9 S firmware on 23 December 2026 (RetroTerm
+       repository, docs/spec/TDV1200/ROM/measured-open-cases-2026-12-23.txt, case 5). The other
+       keys of s_ctrl_local (G51 to G54) also send nothing with CTRL (keys.json), but whether the
+       9 S does anything with them itself was not measured, so they stay RT_KEYS_E_NOTHING. */
+    if (rt_keys_local(key, mods & (unsigned)RT_MOD_CTRL) == RT_LOCAL_CLEAR)
+    {
+        return RT_KEYS_E_LOCAL;
+    }
     if (((flags & RT_KEY_TYPEWRITER) != 0u) || (((flags & RT_KEY_PAD) != 0u) && !pad_function))
     {
         return RT_KEYS_E_TEXT;
@@ -384,8 +393,10 @@ RtKeyPress rt_keys_tdv_host(int host, unsigned mods, const RtKeyModes *modes, ui
     press.bytes = rt_keys_tdv_code(press.key, mods, &used, out, cap);
     if (press.bytes == RT_KEYS_E_LOCAL)
     {
-        /* Kept with Ctrl too: Ctrl+HJELP is MODE, a function of the terminal itself. */
-        press.local = rt_keys_local(press.key, 0u);
+        /* Kept with Ctrl too: Ctrl+HJELP is MODE, a function of the terminal itself. The CTRL
+           of the 4580 was taken out of mods above when it chose the key; when it is still in,
+           it picks the CTRL function (Ctrl+CLEAR is CLEAR). */
+        press.local = rt_keys_local(press.key, mods);
     }
     return press;
 }

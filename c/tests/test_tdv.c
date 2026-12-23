@@ -9,8 +9,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "retroterm/rt_keys.h"
 #include "retroterm/rt_render.h"
 #include "retroterm/rt_screen.h"
+#include "retroterm/rt_vkeyboard.h"
 #include "test_support.h"
 
 static const RtSwitches k_wrap = {.end_wrap = true, .extended = true, .grm = RT_GRM_SGR};
@@ -769,6 +771,169 @@ static void test_csi_lamps(void)
     close_fixture(&f);
 }
 
+/* The set-ups of measured-open-cases-2026-12-23.txt (RetroTerm repository, docs/spec/TDV1200/ROM),
+   measured on the TDV 2200/9 S firmware on 23 December 2026: state A is the factory set-up,
+   state B the same with Extended Control on and SGR. */
+static Fixture measured_open_case(bool state_b)
+{
+    const RtSwitches sw = {.extended = state_b,
+                           .grm = state_b ? RT_GRM_SGR : RT_GRM_ATTR,
+                           .national = RT_NATIONAL_NORWEGIAN};
+
+    return open_fixture(RT_MODEL_TDV2200, &sw);
+}
+
+/* STX puts the video off: the whole picture is blank, the screen memory and the cursor are kept.
+   ETX puts it on again. The same in state A and B (case 3: control port 2 bit 3 set after STX,
+   clear after ETX, row 1 still HELLO, cursor column 6 from 1). */
+static void test_measured_stx_etx(void)
+{
+    for (int b = 0; b < 2; b++)
+    {
+        Fixture f = measured_open_case(b != 0);
+        RtState state;
+
+        put(&f, "HELLO");
+        rt_term_state(f.t, &state);
+        CHECK(state.video_on);
+        put(&f, "\x02");
+        rt_term_state(f.t, &state);
+        CHECK(!state.video_on);
+        CHECK_ROW(&f, 0, "HELLO");
+        CHECK_CURSOR(&f, 0, 5);
+        put(&f, "\x03");
+        rt_term_state(f.t, &state);
+        CHECK(state.video_on);
+        CHECK_ROW(&f, 0, "HELLO");
+        CHECK_CURSOR(&f, 0, 5);
+        CHECK_STR(f.sent, "");
+        close_fixture(&f);
+    }
+}
+
+/* CSI 62 l in state B (SGR to Attribute mode): the screen is erased and the cursor goes home; the
+   next character is drawn in row 1 column 1. In state A ESC [ is no sequence and 62h is text
+   (case 4). */
+static void test_measured_grm_change(void)
+{
+    Fixture f = measured_open_case(true);
+
+    put(&f, "HELLO\x1b[62l");
+    for (int row = 0; row < rt_term_rows(f.t); row++)
+    {
+        CHECK_ROW(&f, row, "");
+    }
+    CHECK_CURSOR(&f, 0, 0);
+    put(&f, "X");
+    CHECK_ROW(&f, 0, "X");
+    CHECK_CURSOR(&f, 0, 1);
+    close_fixture(&f);
+
+    f = measured_open_case(false);
+    put(&f, "HELLO\x1b[62hX");
+    CHECK_ROW(&f, 0, "HELLO[62hX");
+    CHECK_CURSOR(&f, 0, 10);
+    close_fixture(&f);
+}
+
+/* The CLEAR key, F54, as the library gives it in state B: plain and with SHIFT a code for the
+   host, with CTRL nothing for the host and the terminal's own CLEAR. */
+static void check_clear_key(int key)
+{
+    const RtKeyModes modes = {.extended = true, .language = RT_LANG_NORWEGIAN};
+    uint8_t bytes[RT_KEYS_MAX];
+    int n = rt_keys_tdv_press(key, 0u, &modes, bytes, sizeof bytes);
+
+    CHECK_INT(n, 5);
+    CHECK(memcmp(bytes, "\x1b[58_", 5u) == 0);
+    n = rt_keys_tdv_press(key, RT_MOD_SHIFT, &modes, bytes, sizeof bytes);
+    CHECK_INT(n, 5);
+    CHECK(memcmp(bytes, "\x1b[59_", 5u) == 0);
+    n = rt_keys_tdv_press(key, RT_MOD_CTRL, &modes, bytes, sizeof bytes);
+    CHECK_INT(n, RT_KEYS_E_LOCAL);
+    CHECK_INT(rt_keys_local(key, RT_MOD_CTRL), RT_LOCAL_CLEAR);
+
+    /* the key drawn on the screen keyboard, pressed with its own CTRL */
+    for (int i = 0; i < rt_vkeyboard_count(); i++)
+    {
+        RtVKey vkey;
+
+        if ((rt_vkeyboard_key(i, &vkey) < 0) || (vkey.key != key))
+        {
+            continue;
+        }
+        RtVKeyboard drawn = {.extended = true, .language = RT_LANG_NORWEGIAN};
+        const RtKeyPress press = rt_vkeyboard_press(&drawn, i, RT_MOD_CTRL, bytes, sizeof bytes);
+
+        CHECK_INT(press.bytes, RT_KEYS_E_LOCAL);
+        CHECK_INT(press.local, RT_LOCAL_CLEAR);
+    }
+}
+
+/* The lamps and the Clear Lamps set-up (CSI 61 h steps it: Both, Key, Syn), state B, lamps 1 to 4
+   on with CSI 1;2;3;4 S (case 5). The CLEAR key plain (keyboard byte 9B) sends ESC [ 5 8 _ and
+   with SHIFT (BF) ESC [ 5 9 _, and neither puts a lamp out. CTRL and CLEAR (FB) sends nothing and
+   puts lamps 1 to 3 out with Both and Key, not with Syn. The host's SYN puts lamps 1 to 3 out with
+   Both and Syn, not with Key. Lamp 4 is never put out by either. */
+static void test_measured_clear_lamps(void)
+{
+    const int key = rt_keys_find_grid("F54");
+
+    CHECK(key >= 0);
+    check_clear_key(key);
+    for (int cll = 0; cll < 3; cll++)
+    {
+        for (int by_key = 0; by_key < 2; by_key++)
+        {
+            Fixture f = measured_open_case(true);
+
+            for (int i = 0; i < cll; i++)
+            {
+                put(&f, "\x1b[61h");
+            }
+            put(&f, "\x1b[1;2;3;4S");
+            check_lamps(&f, RT_LAMP_ON, RT_LAMP_ON, RT_LAMP_ON, RT_LAMP_ON);
+            bool cleared;
+            if (by_key != 0)
+            {
+                rt_term_clear_key(f.t);
+                cleared = (cll != 2);
+            }
+            else
+            {
+                put(&f, "\x16");
+                cleared = (cll != 1);
+            }
+            const int lit = cleared ? RT_LAMP_OFF : RT_LAMP_ON;
+            check_lamps(&f, lit, lit, lit, RT_LAMP_ON);
+            CHECK_STR(f.sent, "");
+            close_fixture(&f);
+        }
+    }
+}
+
+/* ND-12054-1 5.62, RI (ESC M), on the ND-1200: "If page mode is set, the sequence is ignored" when
+   the cursor is on the first line within the cursor boundary. In scroll mode it rolls down. */
+static void test_nd1200_reverse_index_in_page_mode(void)
+{
+    Fixture f = open_fixture(RT_MODEL_ND1200, NULL);
+
+    put(&f, "top\x1b[2;1Hsecond\x1b[1;2H\x1bM");
+    CHECK_ROW(&f, 0, "");
+    CHECK_ROW(&f, 1, "top");
+    CHECK_CURSOR(&f, 0, 1);
+    close_fixture(&f);
+
+    f = open_fixture(RT_MODEL_ND1200, NULL);
+    put(&f, "\x1b[47htop\x1b[2;1Hsecond\x1b[1;2H\x1bM");
+    CHECK_ROW(&f, 0, "top");
+    CHECK_ROW(&f, 1, "second");
+    CHECK_CURSOR(&f, 0, 1);
+    put(&f, "\x1b[2;3H\x1bM"); /* not on the first line: up one row, as in scroll mode */
+    CHECK_CURSOR(&f, 0, 2);
+    close_fixture(&f);
+}
+
 /* DCS L n s ST at 8B9E of the same firmware: lamp n, 1 to 4, off, on or blinking. */
 static void test_dcs_lamps(void)
 {
@@ -1166,6 +1331,10 @@ int main(int argc, char **argv)
         {"privacy_message", test_privacy_message},
         {"csi_lamps", test_csi_lamps},
         {"dcs_lamps", test_dcs_lamps},
+        {"measured_stx_etx", test_measured_stx_etx},
+        {"measured_grm_change", test_measured_grm_change},
+        {"measured_clear_lamps", test_measured_clear_lamps},
+        {"nd1200_reverse_index_in_page_mode", test_nd1200_reverse_index_in_page_mode},
         {"unhandled", test_unhandled},
         {"versions", test_versions},
         {"copy", test_copy},

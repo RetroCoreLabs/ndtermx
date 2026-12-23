@@ -52,8 +52,21 @@ void rt_tdv_mode(RtTerm *t, int mode, bool set)
         t->tdv.cll = step(t->tdv.cll, 2, set);
         break;
     case 62:
+    {
+        const RtGrm was = t->sw.grm;
+
         rt_tdv_set_grm(t, (RtGrm)step((int)t->sw.grm, (int)RT_GRM_SGR, set));
+        if (t->sw.grm != was)
+        {
+            /* The change erases the screen and the cursor goes home: CSI 62 l in state B,
+               measured on the 9 S firmware on 23 December 2026 (RetroTerm repository,
+               docs/spec/TDV1200/ROM/measured-open-cases-2026-12-23.txt, case 4). A change of
+               Extended Control (CSI 66 l) also erases, through rt_tdv_set_grm; where its
+               cursor goes was not measured. */
+            rt_vt_home(t);
+        }
         break;
+    }
     case 66:
         rt_tdv_set_extended(t, set);
         break;
