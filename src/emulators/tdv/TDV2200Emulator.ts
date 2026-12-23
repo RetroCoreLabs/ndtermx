@@ -53,6 +53,18 @@ export class TDV2200Emulator extends TDVEmulatorBase {
   crIsCrlf: boolean = false;
 
   /**
+   * The Roll/Page set-up switch (5F29): false is Roll, true is Page. CSI 47 h sets Page and
+   * CSI 47 l Roll; on the TDV 2200 mode 47 is this switch, not an alternate screen. In Page a line
+   * feed on the bottom row, also the one a CR makes with the CRLF set-up, does not roll the page,
+   * and a character in the last column of the bottom row does not wrap. Measured on the TDV
+   * 2200/9 S firmware on 23 December 2026 (case 2.1 of measured-open-cases-2026-12-23.txt in the
+   * C# RetroTerm repository: CSI 47 h sets 5F29 to 01, CR on row 25 with CRLF does not roll); the
+   * C library's sw.page_mode in c/src/tdv_modes.c and line_feed and cursor_right in
+   * c/src/tdv2200.c.
+   */
+  pageMode: boolean = false;
+
+  /**
    * Graphic Rendition Mode: 0 Attribute, 1 Underline, 2 SGR; CSI 62 h steps it up, CSI 62 l sets
    * 0, as the C library's tdv_modes.c. Only state B (SGR) is modelled here, so it starts at 2, and
    * only the erase that a change brings is carried out: the renditions of modes 0 and 1 are not.
@@ -222,6 +234,7 @@ export class TDV2200Emulator extends TDVEmulatorBase {
   protected override handleStandardMode(parser: EscapeSequenceParser, enable: boolean): void {
     for (let i = 0; i < parser.paramCount; i++) {
       if (parser.getRawParam(i) === 32) this.crIsCrlf = enable;
+      if (parser.getRawParam(i) === 47) this.pageMode = enable;
       if (parser.getRawParam(i) === 62) {
         // A change of Graphic Rendition Mode erases the screen and puts the cursor home: CSI 62 l
         // in state B, measured on the 9 S firmware on 23 December 2026 (case 4 of
@@ -490,6 +503,29 @@ export class TDV2200Emulator extends TDVEmulatorBase {
     } else if (this.autoWrapMode) {
       this.cursor.wrapPending = true;
     }
+  }
+
+  /** 2215 4.2.8: on the bottom row the page rolls in Roll, nothing happens in Page (line_feed). */
+  protected override handleLineFeed(): void {
+    if (this.pageMode && this.cursor.row === this.scrollBottom) {
+      this.cursor.wrapPending = false;
+      return;
+    }
+    super.handleLineFeed();
+  }
+
+  /**
+   * In Page a character in the last column of the bottom row or of the last row does not wrap:
+   * the cursor stays there and the next character takes the same place (cursor_right in
+   * c/src/tdv2200.c).
+   */
+  protected override resolveWrap(): void {
+    if (this.pageMode && this.cursor.wrapPending
+      && (this.cursor.row === this.scrollBottom || this.cursor.row === this.height - 1)) {
+      this.cursor.wrapPending = false;
+      return;
+    }
+    super.resolveWrap();
   }
 
   // --- TDV2200-specific operation handlers ---

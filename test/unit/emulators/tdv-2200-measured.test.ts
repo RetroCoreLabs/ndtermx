@@ -195,3 +195,77 @@ describe('TDV 2200 measured 23 December 2026 (state B)', () => {
     expect(sent()).toBe('');
   });
 });
+
+describe('TDV 2200 CSI 47 h is Page, CSI 47 l Roll (5F29; measured-open-cases-2026-12-23.txt case 2)', () => {
+  // CSI 1;1 H ROW1TEXT, CSI 25;1 H ROW25XYZ, then CSI 25;5 H and 41 0D 42 on row 25
+  function rowCase(e: TDV2200Emulator): void {
+    put(e, '\x1b[1;1HROW1TEXT\x1b[25;1HROW25XYZ\x1b[25;5HA\rB');
+  }
+
+  it('case 2.0: CRLF set-up, Roll as booted: CR on row 25 rolls the page up', () => {
+    const { e } = make(true);
+    rowCase(e);
+    expect(row(e, 0)).toBe('');
+    expect(row(e, 23)).toBe('ROW2AXYZ');
+    expect(row(e, 24)).toBe('B');
+    expect(cursor(e)).toEqual([24, 1]);
+  });
+
+  it('case 2.1: CRLF set-up, after CSI 47 h: CR on row 25 does not roll, the cursor stays on row 25', () => {
+    const { e } = make(true);
+    put(e, '\x1b[47h');
+    expect(e.pageMode).toBe(true);
+    rowCase(e);
+    expect(row(e, 0)).toBe('ROW1TEXT');
+    expect(row(e, 23)).toBe('');
+    expect(row(e, 24)).toBe('BOW2AXYZ');
+    expect(cursor(e)).toEqual([24, 1]);
+  });
+
+  it('case 2.2: CR set-up, Roll: CR goes to column 1 and nothing rolls', () => {
+    const { e } = make(false);
+    rowCase(e);
+    expect(row(e, 0)).toBe('ROW1TEXT');
+    expect(row(e, 24)).toBe('BOW2AXYZ');
+  });
+
+  it('Page: LF on row 25 does not roll and keeps the column (c/src/tdv2200.c line_feed, 2215 4.2.8)', () => {
+    const { e } = make();
+    put(e, '\x1b[47h\x1b[1;1HTOP\x1b[25;3HX\n');
+    expect(row(e, 0)).toBe('TOP');
+    expect(row(e, 24)).toBe('  X');
+    expect(cursor(e)).toEqual([24, 3]);
+  });
+
+  it('CSI 47 l goes back to Roll: LF on row 25 rolls again', () => {
+    const { e } = make();
+    put(e, '\x1b[47h\x1b[47l\x1b[1;1HTOP\x1b[25;3HX\n');
+    expect(e.pageMode).toBe(false);
+    expect(row(e, 0)).toBe('');
+    expect(row(e, 23)).toBe('  X');
+  });
+
+  it('CSI 47 h is not the alternate screen: the text stays', () => {
+    const { e } = make();
+    put(e, 'KEEP\x1b[47h');
+    expect(e.buffer.isUsingAlternateBuffer).toBe(false);
+    expect(row(e, 0)).toBe('KEEP');
+  });
+});
+
+describe('TDV 2200 Page: no wrap at the end of the bottom row (c/src/tdv2200.c cursor_right)', () => {
+  it('two characters at column 80 of row 25: the second takes the same place, nothing rolls', () => {
+    const { e } = make();
+    put(e, '\x1b[47h\x1b[1;1HTOP\x1b[25;80HXY');
+    expect(row(e, 0)).toBe('TOP');
+    expect(e.buffer.getCell(24, 79).getString()).toBe('Y');
+    expect(cursor(e)).toEqual([24, 79]);
+  });
+
+  it('in Roll the same bytes wrap and roll', () => {
+    const { e } = make();
+    put(e, '\x1b[1;1HTOP\x1b[25;80HXY');
+    expect(row(e, 0)).toBe('');
+    expect(row(e, 24)).toBe('Y');
+  });
+});
