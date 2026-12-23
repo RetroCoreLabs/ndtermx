@@ -240,11 +240,18 @@ export class TDV2200Emulator extends TDVEmulatorBase {
 
   // --- CSI Sequence Handling ---
 
+  /**
+   * The Margin Bell switch (mode 54 MB): on by default, CSI 54 l on and CSI 54 h off (2215 8.7.1),
+   * as measured on the TDV 2200/9 S firmware on 23 December 2026.
+   */
+  marginBell = true;
+
   /** SM / RM: mode 32 is the CR / CRLF set-up switch (log (c)); the rest as the base. */
   protected override handleStandardMode(parser: EscapeSequenceParser, enable: boolean): void {
     for (let i = 0; i < parser.paramCount; i++) {
       if (parser.getRawParam(i) === 32) this.crIsCrlf = enable;
       if (parser.getRawParam(i) === 47) this.pageMode = enable;
+      if (parser.getRawParam(i) === 54) this.marginBell = !enable; // 2215 8.7.1: RM on, SM off
       if (parser.getRawParam(i) === 61) this.clearLamps = enable ? Math.min(this.clearLamps + 1, 2) : 0;
       if (parser.getRawParam(i) === 62) {
         // A change of Graphic Rendition Mode erases the screen and puts the cursor home: CSI 62 l
@@ -507,6 +514,11 @@ export class TDV2200Emulator extends TDVEmulatorBase {
     cell.fontNumber = fontNumber;
     cell.characterSet = this.characterSets[this.activeCharacterSet];
     cell.tdvNationalByte = paged ? -1 : this.nationalStoredByte(codepoint, shift, fontNumber);
+
+    // The margin bell, after every character written (U32 94C8 -> 9542): the 72nd position of a
+    // single-width line, while the Margin Bell switch is on. Measured on the 9 S firmware on
+    // 23 December 2026; as margin_bell in c/src/tdv2200.c. Double width not built (B85).
+    if (this.marginBell && this.cursor.column === 71 && !cell.doubleWidth) this.onBell.fire();
 
     // Advance cursor
     if (this.cursor.column < this.width - 1) {

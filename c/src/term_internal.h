@@ -118,6 +118,7 @@ struct RtTerm
     bool reverse_screen;
     bool video_on;
     bool auto_repeat;
+    bool margin_bell; /* TDV mode 54 MB: on by default, RM on and SM off (2215 8.7.1) */
     bool smooth_scroll;
 
     int sets[4]; /* VT100: 0 ASCII, 1 UK, 2 line drawing. TDV: TDVCharacterSetType of TS */

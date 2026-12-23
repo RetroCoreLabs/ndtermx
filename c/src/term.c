@@ -398,6 +398,7 @@ void rt_term_reset(RtTerm *term)
     t->reverse_screen = false;
     t->video_on = true;
     t->auto_repeat = true;
+    t->margin_bell = true;
     t->smooth_scroll = false;
     memset(t->sets, 0, sizeof t->sets);
     if (rt_model_is_tdv(t->model))

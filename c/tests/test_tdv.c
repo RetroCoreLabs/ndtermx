@@ -54,6 +54,44 @@ static void test_read_cell(void)
     close_fixture(&f);
 }
 
+/* Margin bell: rings once, on the 72nd character of a single-width line; CSI 54 h stops it and
+   CSI 54 l brings it back. Measured on the TDV 2200/9 S firmware on 23 December 2026 (RetroCore
+   Tdv2200MarginBellTests); 2215 8.7.1 mode 54 MB, RM on, SM off. */
+static int margin_rings(Fixture *f, char *at, size_t cap)
+{
+    size_t used = 0u;
+
+    at[0] = 0;
+    for (int n = 1; n <= 80; n++)
+    {
+        const int before = f->bells;
+
+        put(f, "a");
+        if ((f->bells != before) && (used + 4u < cap))
+        {
+            used += (size_t)snprintf(at + used, cap - used, "%d ", n);
+        }
+    }
+    return (int)used;
+}
+
+static void test_margin_bell(void)
+{
+    static const RtSwitches k_extended = {.extended = true, .grm = RT_GRM_SGR};
+    char at[64];
+    Fixture f = open_fixture(RT_MODEL_TDV2200, &k_extended);
+
+    (void)margin_rings(&f, at, sizeof at);
+    CHECK_STR(at, "72 ");
+    put(&f, "\x1b[54h\r\n");
+    (void)margin_rings(&f, at, sizeof at);
+    CHECK_STR(at, "");
+    put(&f, "\x1b[54l\r\n");
+    (void)margin_rings(&f, at, sizeof at);
+    CHECK_STR(at, "72 ");
+    close_fixture(&f);
+}
+
 /* CSI i prints the screen (U93 3526, U32 9923): CR, then each row and CR LF. With no printer
    the terminal reads no host bytes until CLEAR, as the real one waits on its printer. */
 static void test_print_screen(void)
@@ -1335,6 +1373,7 @@ int main(int argc, char **argv)
         {"extended_control", test_extended_control},
         {"who_are_you", test_who_are_you},
         {"read_cell", test_read_cell},
+        {"margin_bell", test_margin_bell},
         {"print_screen", test_print_screen},
         {"print_screen_bytes", test_print_screen_bytes},
         {"national_set", test_national_set},

@@ -39,6 +39,9 @@ void rt_tdv_mode(RtTerm *t, int mode, bool set)
     case 47:
         t->sw.page_mode = set;
         break;
+    case 54:
+        t->margin_bell = !set; /* 2215: RM is ON, SM is OFF; measured on the 9 S, 23 December 2026 */
+        break;
     case 55:
         t->auto_repeat = !set; /* 2215: RM is ON, SM is OFF */
         break;

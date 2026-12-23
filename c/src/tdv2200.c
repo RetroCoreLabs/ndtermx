@@ -33,6 +33,24 @@ static void line_feed(RtTerm *t)
     }
 }
 
+/* The margin bell, after every character written (U32 94C8 -> 9542): it rings when the character
+   was written in the 72nd position of a single-width line and the Margin Bell switch is on.
+   Measured on the TDV 2200/9 S firmware on 23 December 2026 (RetroCore Tdv2200MarginBellTests): one
+   ring on the 72nd character, none after CSI 54 h. A double-width line is not built: the 2215
+   manual 7.8.7 says position 32 and the 2200 firmware notes cell 65, neither measured (RetroTerm
+   BUGS.md B85). */
+static void margin_bell(RtTerm *t)
+{
+    if (!t->margin_bell || (t->col != 71) || (rt_last_col(t, t->row) < (t->cols - 1)))
+    {
+        return;
+    }
+    if (t->cb.bell != NULL)
+    {
+        t->cb.bell(t->cb.ctx);
+    }
+}
+
 /* Cursor right, also after a character is written (2215 4.2.7 and 4.2.8). */
 static void cursor_right(RtTerm *t)
 {
@@ -429,6 +447,7 @@ void rt_tdv_attribute(RtTerm *t, uint32_t y)
     attribute_bytes(cell, y);
     t->fields_dirty = true;
     rt_touch(t, t->row);
+    margin_bell(t); /* a mark goes through 94C8 like a character */
     cursor_right(t);
 }
 
@@ -574,6 +593,7 @@ void rt_tdv_print(RtTerm *t, uint32_t codepoint)
     *rt_cell_at(t, t->row, t->col) = cell;
     t->fields_dirty = true;
     rt_touch(t, t->row);
+    margin_bell(t);
     cursor_right(t);
 }
 
