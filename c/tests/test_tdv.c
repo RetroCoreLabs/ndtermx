@@ -232,6 +232,33 @@ static void check_paper(const Paper *paper, const char *before, const char *firs
 }
 
 /*
+ * CSI 72 h and l, the Printer Form-feed set-up (5F2F: None, Before, After, Both; table 91BA, 9 S
+ * firmware findings). Like every mode of that table with more than two choices, SM steps one choice
+ * up and stays at the last, RM goes back to the first (2215 8.7 SM; measured for 61 and 62 on the
+ * 9 S on 23 December 2026, docs/spec/TDV1200/ROM/measured-open-cases-2026-12-23.txt in the RetroTerm
+ * repository). Print screen sends FF before when bit 0 is set and after when bit 1 is (U32 9923).
+ */
+static void test_mode_72_printer_form_feed(void)
+{
+    static const char *const k_steps[] = {
+        "first\x1b[72h\x1b[i",
+        "first\x1b[72h\x1b[72h\x1b[i",
+        "first\x1b[72h\x1b[72h\x1b[72h\x1b[i",
+        "first\x1b[72h\x1b[72h\x1b[72h\x1b[72h\x1b[i",
+        "first\x1b[72h\x1b[72h\x1b[72l\x1b[i",
+    };
+    static const char *const k_before[] = {"\f", "", "\f", "\f", ""};
+    static const char *const k_after[] = {"", "\f", "\f", "\f", ""};
+    static Paper paper;
+
+    for (size_t i = 0u; i < (sizeof k_steps / sizeof k_steps[0]); i++)
+    {
+        print_screen_of(NULL, k_steps[i], &paper);
+        check_paper(&paper, k_before[i], "first", k_after[i], __LINE__);
+    }
+}
+
+/*
  * What print screen sends, U32 9923 (read in the ROM, 22 December 2026; firmware findings
  * "Printing the screen"): a form feed first when bit 0 of Printer Form-feed (5F2F) is set, CR,
  * each of rows 1 to 25 and CR LF, a form feed last when bit 1 is set (993E). Per cell (994F-9989):
@@ -1436,6 +1463,7 @@ int main(int argc, char **argv)
         {"who_are_you", test_who_are_you},
         {"read_cell", test_read_cell},
         {"margin_bell", test_margin_bell},
+        {"mode_72_printer_form_feed", test_mode_72_printer_form_feed},
         {"bell_setup_off", test_bell_setup_off},
         {"printer_relay", test_printer_relay},
         {"print_screen", test_print_screen},

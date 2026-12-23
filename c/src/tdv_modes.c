@@ -81,6 +81,10 @@ void rt_tdv_mode(RtTerm *t, int mode, bool set)
            spec; the renderer's half second is used. */
         t->cursor_style = set ? RT_CURSOR_BLOCK : RT_CURSOR_BLINK_UNDERLINE;
         break;
+    case 72:
+        /* Printer Form-feed (5F2F): None, Before, After, Both (table 91BA, 9 S findings) */
+        t->sw.printer_form_feed = (uint8_t)step(t->sw.printer_form_feed, 3, set);
+        break;
     case 80:
         t->app_keypad = set;
         break;
