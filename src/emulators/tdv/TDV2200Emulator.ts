@@ -65,6 +65,16 @@ export class TDV2200Emulator extends TDVEmulatorBase {
   pageMode: boolean = false;
 
   /**
+   * The Clear Lamps set-up (5F20): 0 Both, 1 Key, 2 Syn. CSI 61 h steps it up and stays at Syn,
+   * CSI 61 l sets Both (step() and mode 61 in c/src/tdv_modes.c). SYN puts lamps 1 to 3 out with
+   * Both or Syn, the CLEAR key (clearKey) with Both or Key; lamp 4 is never put out. Measured on
+   * the TDV 2200/9 S firmware on 23 December 2026 (case 5 of measured-open-cases-2026-12-23.txt
+   * in the C# RetroTerm repository; it boots at Both, 5F20 = 00). A set-up switch, so a reset
+   * keeps it, as crIsCrlf.
+   */
+  clearLamps: number = 0;
+
+  /**
    * Graphic Rendition Mode: 0 Attribute, 1 Underline, 2 SGR; CSI 62 h steps it up, CSI 62 l sets
    * 0, as the C library's tdv_modes.c. Only state B (SGR) is modelled here, so it starts at 2, and
    * only the erase that a change brings is carried out: the renditions of modes 0 and 1 are not.
@@ -161,8 +171,8 @@ export class TDV2200Emulator extends TDVEmulatorBase {
       case 0x03: // ETX: the video on. Measured on the 9 S firmware, 23 December 2026, case 3
         this._compatibilityHandler.setVideoOn(control === 0x03);
         return;
-      case 0x16: // SYN: lamps 1 to 3 out, lamp 4 kept (Clear Lamps as booted), case 5
-        for (let lamp = 1; lamp <= 3; lamp++) this.messageLEDs.setState(lamp, TDVMessageLampState.Off);
+      case 0x16: // SYN: lamps 1 to 3 out with Clear Lamps Both or Syn, lamp 4 kept, case 5
+        if (this.clearLamps !== 1) this.lampsOneToThreeOut(); // Key: only the CLEAR key does it
         return;
       case 0x0E: // SO — Shift Out to G1
         this._invokedCharacterSet = 1;
@@ -235,6 +245,7 @@ export class TDV2200Emulator extends TDVEmulatorBase {
     for (let i = 0; i < parser.paramCount; i++) {
       if (parser.getRawParam(i) === 32) this.crIsCrlf = enable;
       if (parser.getRawParam(i) === 47) this.pageMode = enable;
+      if (parser.getRawParam(i) === 61) this.clearLamps = enable ? Math.min(this.clearLamps + 1, 2) : 0;
       if (parser.getRawParam(i) === 62) {
         // A change of Graphic Rendition Mode erases the screen and puts the cursor home: CSI 62 l
         // in state B, measured on the 9 S firmware on 23 December 2026 (case 4 of
@@ -503,6 +514,21 @@ export class TDV2200Emulator extends TDVEmulatorBase {
     } else if (this.autoWrapMode) {
       this.cursor.wrapPending = true;
     }
+  }
+
+  /**
+   * The terminal's own CLEAR, CTRL and the CLEAR key (F54, keyboard byte FB): nothing goes to the
+   * host, lamps 1 to 3 go out with Clear Lamps Both or Key. Measured on the 9 S firmware on
+   * 23 December 2026, case 5; rt_term_clear_key in c/src/term.c. The C function also ends a
+   * message line and releases a waiting print; this emulator has neither, so there is nothing
+   * more to do here.
+   */
+  clearKey(): void {
+    if (this.clearLamps !== 2) this.lampsOneToThreeOut(); // Syn: only the SYN code does it
+  }
+
+  private lampsOneToThreeOut(): void {
+    for (let lamp = 1; lamp <= 3; lamp++) this.messageLEDs.setState(lamp, TDVMessageLampState.Off);
   }
 
   /** 2215 4.2.8: on the bottom row the page rolls in Roll, nothing happens in Page (line_feed). */

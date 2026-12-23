@@ -708,6 +708,15 @@ export class VirtualKeyboard {
       if (ev.ctrlKey) this._ctrlActive = true;
     }
 
+    // CTRL and CLEAR: the terminal's own CLEAR, nothing to the host (rt_vkeyboard_press)
+    if (TDV2200KeyRegistry.isLocalClear(gridPos, this._ctrlActive)) {
+      this._shiftActive = false;
+      this._ctrlActive = false;
+      this.updateModifierVisuals();
+      this._activeTerminal.pressClearKey();
+      return;
+    }
+
     // Determine effective shift state.
     // TDV labels store uppercase as primary for letter keys (CAPS-as-default),
     // so we must distinguish letter keys from other keys.

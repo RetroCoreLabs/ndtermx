@@ -267,6 +267,17 @@ export class Terminal {
   }
 
   /** Register a key handler (xterm.js compatible) */
+  /**
+   * CTRL and the CLEAR key of the TDV 2200: the terminal's own CLEAR, nothing is sent to the host
+   * (TDV2200Emulator.clearKey). Other emulators have no such key and nothing happens.
+   */
+  pressClearKey(): void {
+    if (this._emulator instanceof TDV2200Emulator) {
+      this._emulator.clearKey();
+      this.scheduleRender();
+    }
+  }
+
   onKey(handler: (ev: { key: string; domEvent: KeyboardEvent }) => void): IDisposable {
     return this._onKey.on(handler);
   }

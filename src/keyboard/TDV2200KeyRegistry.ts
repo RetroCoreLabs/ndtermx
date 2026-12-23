@@ -679,6 +679,17 @@ export class TDV2200KeyRegistry {
   }
 
   /**
+   * CTRL and CLEAR (F54) is the terminal's own CLEAR: it sends nothing to the host and the
+   * terminal puts its lamps out (TDV2200Emulator.clearKey). Measured on the TDV 2200/9 S firmware
+   * on 23 December 2026 (case 5 of measured-open-cases-2026-12-23.txt in the C# RetroTerm
+   * repository); RT_LOCAL_CLEAR in c/src/keys_tdv.c. Whether the 9 S does anything itself with
+   * CTRL and G51 to G54 was not measured, so they are not local here.
+   */
+  static isLocalClear(gridPosition: string, ctrl: boolean): boolean {
+    return ctrl && gridPosition === 'F54';
+  }
+
+  /**
    * THE single method for resolving a key press to its escape sequence.
    */
   static getSequence(
@@ -693,6 +704,9 @@ export class TDV2200KeyRegistry {
 
     // Programmable keys have no fixed sequence
     if (key.isProgrammable) return null;
+
+    // CTRL and CLEAR is local, it has no code
+    if (extendedMode && TDV2200KeyRegistry.isLocalClear(gridPosition, ctrl)) return null;
 
     // A key without a plain code (A50) sends nothing unless SHIFT is held
     if (key.shiftOnly && !shift) return null;

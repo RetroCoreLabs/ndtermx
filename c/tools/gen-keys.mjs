@@ -186,7 +186,8 @@ function pressTable() {
   const container = document.createElement('div');
   const keyboard = new ts.VirtualKeyboard(container);
   let sent = null;
-  keyboard.attachTerminal({ _onKey: { fire: (e) => { sent = e.key; } } }, 'test');
+  // CTRL and CLEAR goes to pressClearKey and sends nothing
+  keyboard.attachTerminal({ _onKey: { fire: (e) => { sent = e.key; } }, pressClearKey: () => {} }, 'test');
   const click = (grid) => {
     container.querySelector(`[data-grid="${grid}"]`).dispatchEvent(
       new window.MouseEvent('mousedown', { bubbles: true, cancelable: true }));
