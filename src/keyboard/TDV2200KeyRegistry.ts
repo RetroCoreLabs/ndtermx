@@ -726,6 +726,14 @@ export class TDV2200KeyRegistry {
     // A key without a plain code (A50) sends nothing unless SHIFT is held
     if (key.shiftOnly && !shift) return null;
 
+    // CTRL with a key of the numeric pad sends nothing, in Numeric and in Function mode: measured
+    // 24 December 2026 on the 9 S firmware in RetroCore (RetroCore repository,
+    // Nuget/RetroCore.Machines.TDV2200/tests/Tdv2200NumberPadCtrlTests.cs: 0 to 9, the decimal
+    // point, minus and ENTER; CTRL with A sends 01 in the same rig). The pad keys are the ones with
+    // a function code. The pad's own space key D54 has no PC key in that rig and was not pressed,
+    // so it keeps what it did before. As rt_keys_tdv_code in c/src/keys_tdv.c.
+    if (ctrl && key.numPadFunc !== null && gridPosition !== 'D54') return null;
+
     if (extendedMode) {
       // Numeric pad function mode; before AlwaysSameCode, because pad ENTER has both
       if (numPadFuncMode && key.numPadFunc !== null) return key.numPadFunc;

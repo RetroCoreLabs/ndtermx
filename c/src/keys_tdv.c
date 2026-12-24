@@ -72,8 +72,9 @@ static const char *function_code(const RtKeyDef *def, unsigned mods, const RtKey
     const bool ctrl = (mods & RT_MOD_CTRL) != 0u;
     const bool fixed = (def->info.flags & RT_KEY_FIXED) != 0u;
 
-    /* The application keypad sends the same code with or without SHIFT and CTRL. Not in the
-       spec (it measured states A and B only); kept as it was. */
+    /* The application keypad sends the same code with or without SHIFT. Not in the spec (it
+       measured states A and B only); kept as it was. With CTRL the pad keys send nothing
+       (rt_keys_tdv_code), all but D54, which keeps this code because it was not measured. */
     if (modes->extended && modes->app_keypad && (def->pad_function != NULL))
     {
         return def->pad_function;
@@ -126,6 +127,15 @@ int rt_keys_tdv_code(int key, unsigned mods, const RtKeyModes *modes, uint8_t *o
     if (rt_keys_local(key, mods & (unsigned)RT_MOD_CTRL) == RT_LOCAL_CLEAR)
     {
         return RT_KEYS_E_LOCAL;
+    }
+    /* CTRL with a key of the numeric pad sends nothing in Function mode, as it does in Numeric
+       mode: measured 24 December 2026 on the 9 S firmware in RetroCore (RetroCore repository,
+       Nuget/RetroCore.Machines.TDV2200/tests/Tdv2200NumberPadCtrlTests.cs: 0 to 9, the decimal
+       point, minus and ENTER; CTRL with A sends 01 in the same rig). The pad's own space key D54
+       has no PC key in that rig and was not pressed, so it keeps what it did before. */
+    if (((mods & RT_MOD_CTRL) != 0u) && pad_function && (strcmp(def->info.grid, "D54") != 0))
+    {
+        return RT_KEYS_E_NOTHING;
     }
     if (((flags & RT_KEY_TYPEWRITER) != 0u) || (((flags & RT_KEY_PAD) != 0u) && !pad_function))
     {

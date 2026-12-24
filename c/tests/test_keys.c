@@ -200,6 +200,13 @@ static Want want_grid(const GridCase *row, int bits)
     {
         return want_spec_control();
     }
+    /* CTRL with a pad key in Function mode: nothing, measured 24 December 2026 on the 9 S
+       firmware in RetroCore (Tdv2200NumberPadCtrlTests; test_pad_ctrl below). The pad keys are the
+       ones with a code in Function mode; D54 was not measured. */
+    if (((bits & 14) == 14) && (row->codes[bits & ~2] != NULL) && (strcmp(row->grid, "D54") != 0))
+    {
+        return want_error(RT_KEYS_E_NOTHING);
+    }
     for (int i = 0; (i < ROWS(k_measured)) && ((bits & 8) == 0); i++)
     {
         if (strcmp(row->grid, k_measured[i].grid) == 0)
@@ -925,6 +932,35 @@ static void refuse(const char *grid, unsigned mods, bool pad, int error)
     check(got == error, "error", grid, got, error);
 }
 
+/*
+ * CTRL with a key of the numeric pad sends nothing, in Numeric and in Function mode (Extended
+ * Control on, CSI 80 l and CSI 80 h). Measured 24 December 2026 on the 9 S firmware in RetroCore
+ * (Tdv2200NumberPadCtrlTests, RetroCore repository, Nuget/RetroCore.Machines.TDV2200/tests; the PC
+ * keys pressed are the 4580 keys A51, B51 to B53, C51 to C54, D51 to D53, A53 and B54), with CTRL
+ * and A sending 01 in the same rig. The pad space key D54 was not pressed there, so it is not
+ * checked here.
+ */
+static void test_pad_ctrl(void)
+{
+    static const char *const k_grids[] = {"A51", "B51", "B52", "B53", "C51", "C52", "C53",
+                                          "C54", "D51", "D52", "D53", "A53", "B54"};
+    uint8_t out[RT_KEYS_MAX];
+
+    for (int pad = 0; pad < 2; pad++)
+    {
+        const RtKeyModes modes = modes_of(true, pad != 0, 0);
+        for (int g = 0; g < ROWS(k_grids); g++)
+        {
+            const int key = rt_keys_find_grid(k_grids[g]);
+            const int length = rt_keys_tdv_press(key, RT_MOD_CTRL, &modes, out, sizeof out);
+            check(length == RT_KEYS_E_NOTHING, "pad ctrl", k_grids[g], pad, length);
+        }
+        const int length = rt_keys_tdv_press(rt_keys_find_grid("C1"), RT_MOD_CTRL, &modes, out,
+                                             sizeof out);
+        check((length == 1) && (out[0] == 0x01u), "pad ctrl", "CTRL A", pad, length);
+    }
+}
+
 static void test_errors(void)
 {
     const RtKeyModes modes = modes_of(true, true, 0);
@@ -1035,6 +1071,7 @@ int main(void)
     test_grid();
     test_alt_slots();
     test_tdv_host();
+    test_pad_ctrl();
     test_vt_host();
     test_lookups();
     test_labels();

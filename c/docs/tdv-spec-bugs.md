@@ -21,13 +21,17 @@ differs on purpose: B-esc-23-36 (still differs)
 
 | case | what is missing |
 |---|---|
-| CTRL with a key of the numeric pad (A51 to D54, or the PC pad) in Numeric Pad Function Mode | The C library (`function_code` in `c/src/keys_tdv.c`) and TypeScript (`getSequence` in `src/keyboard/TDV2200KeyRegistry.ts`) both send the key's function code (A51: CSI 68 _), the same as without CTRL, so `c/tests/test_keys.c` sees no difference. Nothing measured says so: `spec/tdv2200/keys.json` measured states A and B only, without Function mode. The 4580 keyboard ROM 965313 has no CTRL code for these keys (keys.json `rom.ctrl` empty, and in states A and B they send nothing with CTRL), which suggests that the keyboard sends the terminal nothing and so the terminal sends nothing in Function mode too; whether the terminal changes what the keyboard sends in Function mode is not known. Needs: the case measured on the 9 S firmware (CTRL with A51 with Function mode on). Found 23 December 2026. |
+| CTRL with the pad's own space key D54 in Numeric Pad Function Mode | The C library and TypeScript still send its function code with CTRL, the same as without. The 24 December 2026 measurement (below) did not press it: D54 has no PC key in the RetroCore rig. Needs: D54 pressed by its keyboard-line code on the 9 S firmware, with and without CTRL. |
 
 ## Differs on purpose
 
 | id | why |
 |---|---|
 | `B-esc-23-36` | ESC # 6. The TDV stores a double-width row as character, space, character, space over all 80 cells, with attribute 0Eh and the cursor column doubled (U93 279A-2845). The library keeps 40 cells and a double-width row flag. On the screen the two look the same, so changing the storage and every screen drawer gains nothing (Ronny, 12 December 2026). |
+
+## Fixed on 24 December 2026, measured on the 9 S firmware
+
+CTRL with a key of the numeric pad (0 to 9, the decimal point, minus and ENTER: A51, B51 to B53, C51 to C54, D51 to D53, A53 and B54) sends nothing in Numeric Pad Function Mode, as it already did in Numeric mode; CTRL with A sends 01 in the same rig. Measured in RetroCore (`Nuget/RetroCore.Machines.TDV2200/tests/Tdv2200NumberPadCtrlTests.cs` in the RetroCore repository, run again here on 24 December 2026; RetroTerm commit d340ff22 has the same change). Until then the C library (`function_code` in `c/src/keys_tdv.c`) and TypeScript (`getSequence` in `src/keyboard/TDV2200KeyRegistry.ts`) sent the key's function code (A51: CSI 68 _), the same as without CTRL. Now `rt_keys_tdv_code` and `getSequence` send nothing; `c/tests/test_keys.c` (`test_pad_ctrl`) and `test/unit/keyboard/tdv2200-pad-ctrl.test.ts` check every measured key. TypeScript also sent CR for CTRL with pad ENTER in Numeric mode; it sends nothing now, as the C library did. D54 stays open, above.
 
 ## Fixed on 12 December 2026, from the firmware
 
