@@ -105,50 +105,18 @@ describe('TDV2200 font banks', () => {
     });
   });
 
-  describe('National variant redirects work', () => {
-    // The positions of RemapNationalGlyph in FontTDV2200.cs; Norwegian and Swedish leave @ ^ ` ~
-    const variantPositions = [0x5B, 0x5C, 0x5D, 0x7B, 0x7C, 0x7D];
-
-    it('fontNum 5 differs from fontNum 0 at Norwegian positions', () => {
-      for (const ch of variantPositions) {
-        const intl = renderer.getGlyphPixels(ch, 0);
-        const norw = renderer.getGlyphPixels(ch, 5);
-        expect(intl).not.toBeNull();
-        expect(norw).not.toBeNull();
-        expect(pixelsDiffer(intl!, norw!)).toBe(true);
-      }
-    });
-
-    it('fontNum 6 differs from fontNum 0 at Swedish positions', () => {
-      for (const ch of variantPositions) {
-        const intl = renderer.getGlyphPixels(ch, 0);
-        const swed = renderer.getGlyphPixels(ch, 6);
-        expect(intl).not.toBeNull();
-        expect(swed).not.toBeNull();
-        expect(pixelsDiffer(intl!, swed!)).toBe(true);
-      }
-    });
-
-    it('fontNum 7 differs from fontNum 0 at German positions', () => {
-      // German has ~ (sharp s) as well
-      const germanPositions = [0x5B, 0x5C, 0x5D, 0x7B, 0x7C, 0x7D, 0x7E];
-      for (const ch of germanPositions) {
-        const intl = renderer.getGlyphPixels(ch, 0);
-        const germ = renderer.getGlyphPixels(ch, 7);
-        expect(intl).not.toBeNull();
-        expect(germ).not.toBeNull();
-        expect(pixelsDiffer(intl!, germ!)).toBe(true);
-      }
-    });
-
-    it('fontNum 5 matches fontNum 0 at non-variant positions', () => {
-      // Standard letters must render identically
-      for (const ch of [0x41, 0x42, 0x4D, 0x5A, 0x30, 0x35, 0x39, 0x61, 0x7A]) {
-        const intl = renderer.getGlyphPixels(ch, 0);
-        const norw = renderer.getGlyphPixels(ch, 5);
-        expect(intl).not.toBeNull();
-        expect(norw).not.toBeNull();
-        expect(pixelsDiffer(intl!, norw!)).toBe(false);
+  describe('Fonts 5 to 7 (ESC % N, S and G) are the main set', () => {
+    // Their national positions are drawn by the stored byte (tdv2200-national.test.ts), never by
+    // the font number, so every position of the font is the main set's own picture.
+    it('fontNum 5, 6 and 7 match fontNum 0 at every printable position', () => {
+      for (let fontNum = 5; fontNum <= 7; fontNum++) {
+        for (let ch = 0x21; ch <= 0x7E; ch++) {
+          const intl = renderer.getGlyphPixels(ch, 0);
+          const national = renderer.getGlyphPixels(ch, fontNum);
+          expect(intl).not.toBeNull();
+          expect(national).not.toBeNull();
+          expect(pixelsDiffer(intl!, national!), `${fontNum} ${ch.toString(16)}`).toBe(false);
+        }
       }
     });
 

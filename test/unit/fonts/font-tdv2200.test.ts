@@ -173,104 +173,13 @@ describe('FontTDV2200', () => {
       }
     });
 
-    it('Norwegian 0x5B should differ from International 0x5B (AE vs [)', () => {
-      const intl = font.getFontBits(0x5B, 0);
-      const norw = font.getFontBits(0x5B, 5);
-      expect(intl).not.toBeNull();
-      expect(norw).not.toBeNull();
-      let differs = false;
-      for (let i = 0; i < 16; i++) {
-        if (intl![i] !== norw![i]) { differs = true; break; }
-      }
-      expect(differs).toBe(true);
-    });
-
-    it('Swedish 0x5C should differ from International 0x5C (O-umlaut vs backslash)', () => {
-      const intl = font.getFontBits(0x5C, 0);
-      const swed = font.getFontBits(0x5C, 6);
-      expect(intl).not.toBeNull();
-      expect(swed).not.toBeNull();
-      let differs = false;
-      for (let i = 0; i < 16; i++) {
-        if (intl![i] !== swed![i]) { differs = true; break; }
-      }
-      expect(differs).toBe(true);
-    });
-
-    it('German 0x7E should differ from International 0x7E (eszett vs tilde)', () => {
-      const intl = font.getFontBits(0x7E, 0);
-      const germ = font.getFontBits(0x7E, 7);
-      expect(intl).not.toBeNull();
-      expect(germ).not.toBeNull();
-      let differs = false;
-      for (let i = 0; i < 16; i++) {
-        if (intl![i] !== germ![i]) { differs = true; break; }
-      }
-      expect(differs).toBe(true);
-    });
-
-    it('non-variant positions should be identical across all fontNums (e.g. 0x41=A)', () => {
-      const intl = font.getFontBits(0x41, 0);
-      const norw = font.getFontBits(0x41, 5);
-      const swed = font.getFontBits(0x41, 6);
-      const germ = font.getFontBits(0x41, 7);
-      expect(intl).not.toBeNull();
-      for (let i = 0; i < 16; i++) {
-        expect(norw![i]).toBe(intl![i]);
-        expect(swed![i]).toBe(intl![i]);
-        expect(germ![i]).toBe(intl![i]);
-      }
-    });
-
-    it('German eszett (0x7E) should have non-zero data and differ from International tilde', () => {
-      const intl = font.getFontBits(0x7E, 0);
-      const germ = font.getFontBits(0x7E, 7);
-      expect(intl).not.toBeNull();
-      expect(germ).not.toBeNull();
-      let hasNonZero = false;
-      let differs = false;
-      for (let i = 0; i < 16; i++) {
-        if (germ![i] !== 0) hasNonZero = true;
-        if (intl![i] !== germ![i]) differs = true;
-      }
-      expect(hasNonZero).toBe(true);
-      expect(differs).toBe(true);
-    });
-
-    it('Norwegian 0x5B should match ROM position 5 (AE ligature)', () => {
-      // Norwegian AE at 0x5B should be the same glyph as ROM position 5
-      const norw5B = font.getFontBits(0x5B, 5);
-      const romPos5 = font.getFontBits(5, 0); // position 5 in glyph array via fontNum 0
-      expect(norw5B).not.toBeNull();
-      expect(romPos5).not.toBeNull();
-      for (let i = 0; i < 16; i++) {
-        expect(norw5B![i]).toBe(romPos5![i]);
-      }
-    });
-
-    it('Swedish 0x5B should match ROM position 1 (A-umlaut)', () => {
-      const swed5B = font.getFontBits(0x5B, 6);
-      const romPos1 = font.getFontBits(1, 0);
-      expect(swed5B).not.toBeNull();
-      expect(romPos1).not.toBeNull();
-      for (let i = 0; i < 16; i++) {
-        expect(swed5B![i]).toBe(romPos1![i]);
-      }
-    });
-
-    // RemapNationalGlyph and the two drawn glyphs of FontTDV2200.cs of the C# emulator
-    const O_DOTS = [0, 0x44, 0, 0x7C, 0x82, 0x82, 0x82, 0x82, 0x82, 0x7C, 0, 0, 0, 0, 0, 0];
-    const SHARP_S = [0, 0x78, 0x48, 0x48, 0x70, 0x48, 0x48, 0x48, 0x70, 0x40, 0x40, 0x40, 0, 0, 0, 0];
-    const variants: [string, number, Record<number, number | number[]>][] = [
-      ['Norwegian', 5, { 0x5B: 5, 0x5C: 6, 0x5D: 2, 0x7B: 16, 0x7C: 29, 0x7D: 22 }],
-      ['Swedish', 6, { 0x5B: 1, 0x5C: O_DOTS, 0x5D: 2, 0x7B: 17, 0x7C: 28, 0x7D: 22 }],
-      ['German', 7, { 0x5B: 1, 0x5C: O_DOTS, 0x5D: 4, 0x7B: 17, 0x7C: 28, 0x7D: 10, 0x7E: SHARP_S }],
-    ];
-    it.each(variants)('%s glyphs at every position as the C# emulator', (_name, fontNum, glyphs) => {
-      for (let pos = 0x21; pos <= 0x7E; pos++) {
-        const want = glyphs[pos] ?? pos;
-        expect(Array.from(font.getFontBits(pos, fontNum)!), pos.toString(16)).toEqual(
-          typeof want === 'number' ? Array.from(font.getFontBits(want, 0)!) : want);
+    it('fonts 5 to 7 are the main set at every position: national cells draw by their stored byte', () => {
+      // tdv2200-national.test.ts draws the national positions of ESC % N, S and G from the ROM
+      for (let fontNum = 5; fontNum <= 7; fontNum++) {
+        for (let pos = 0x21; pos <= 0x7E; pos++) {
+          expect(Array.from(font.getFontBits(pos, fontNum)!), `${fontNum} ${pos.toString(16)}`).toEqual(
+            Array.from(font.getFontBits(pos, 0)!));
+        }
       }
     });
 

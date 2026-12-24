@@ -89,4 +89,25 @@ describe('TDV 2200 national positions drawn from the ROM (web)', () => {
     expect(drawn(2)).toBe(ROM_ROWS[0x02].join());
     expect(drawn(3)).toBe(Array.from(font.glyphs.slice(0x41 * 16, 0x41 * 16 + CELL_H)).join());
   });
+
+  it('draws every position under ESC % N, S and G (fonts 5 to 7) as ROM picture 100h + the stored byte', () => {
+    // national columns 0, 2 and 6 (Norwegian, Swedish, German); the cells are in fonts 5 to 7,
+    // and none of them may be drawn by its font number instead of by its stored byte
+    const wrong: string[] = [];
+    for (const [set, column, fontNumber] of [['N', 0, 5], ['S', 2, 6], ['G', 6, 7]] as const) {
+      const emu = new TDV2200Emulator(80, 25);
+      emu.processData(encoder.encode(`\x1b%${set}${NATIONAL_POSITIONS}`));
+      for (let at = 0; at < 16; at++) {
+        const cell = emu.buffer.getCell(0, at);
+        const picture = 0x100 + NATIONAL_STORE[at][column];
+        const want = Array.from(font.glyphs.slice(picture * 16, picture * 16 + CELL_H));
+        const source = cellGlyphSource(cell);
+        if (cell.fontNumber !== fontNumber) wrong.push(`ESC % ${set} ${NATIONAL_POSITIONS[at]} font ${cell.fontNumber}`);
+        if (dotsOf(renderer, source.code, source.font).join() !== want.join()) {
+          wrong.push(`ESC % ${set} ${NATIONAL_POSITIONS[at]}`);
+        }
+      }
+    }
+    expect(wrong).toEqual([]);
+  });
 });
