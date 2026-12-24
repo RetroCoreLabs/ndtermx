@@ -105,7 +105,7 @@ describe('TDV Areas & Rectangle Operations Rendering', () => {
       term = new Terminal({ rows: 24, cols: 80, emulatorType: 'tdv2200' });
       term.open(container);
       term.write('\x1b[4;6;21;71~');
-      // Interior point (work area uses exclusive boundaries)
+      // Interior point (the corners and edges are inside too, ND-12054-1 5.41)
       expect(emu().workAreas.isInWorkArea(10, 30)).toBe(true);
     });
 

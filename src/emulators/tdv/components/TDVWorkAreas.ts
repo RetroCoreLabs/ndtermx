@@ -43,11 +43,16 @@ export class TDVWorkAreas {
     };
   }
 
-  /** Check if a position is inside the work area. Boundaries are EXCLUSIVE. */
+  /**
+   * Check if a position is inside the work area. The corners and the edges are INSIDE: ND-12054-1
+   * 5.41 NDWA, "l1, c1 and l2, c2 specifies the coordinates of the upper left and lower right corner
+   * of the rectangle", and with Origin Mode "the upper left corner of the work area becomes the home
+   * position with coordinates 1,1".
+   */
   isInWorkArea(row: number, col: number): boolean {
     if (!this._hasWorkArea) return true;
-    return col > this._currentLeft && col < this._currentRight &&
-      row > this._currentTop && row < this._currentBottom;
+    return col >= this._currentLeft && col <= this._currentRight &&
+      row >= this._currentTop && row <= this._currentBottom;
   }
 
   /** Clear the work area definition */
