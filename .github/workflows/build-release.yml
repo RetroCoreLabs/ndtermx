@@ -141,6 +141,9 @@ jobs:
 
   build-macos:
     name: Build macos-arm64
+    # Only on a release tag (Ronny, 24 December 2026): GitHub often gives this job no machine, it is
+    # cancelled after 15 minutes with no steps, and every push then mailed a failed run.
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
