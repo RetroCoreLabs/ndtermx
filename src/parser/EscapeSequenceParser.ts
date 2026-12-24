@@ -350,6 +350,14 @@ export class EscapeSequenceParser {
         this.clearParams();
         return;
       }
+      if (b < 0x20 && this.csiEndingControls !== null && this.csiEndingControls[b]) {
+        // A control that ends the sequence on this terminal, after an intermediate the same as after
+        // a parameter: not carried out, the sequence is dropped. TDV 2200: CR and LF, measured on
+        // the 9 S firmware in RetroCore on 24 December 2026 (Tdv2200CrLfAfterIntermediateTests).
+        this.clearParams();
+        this._state = ParserState.Ground;
+        return;
+      }
       if (b < 0x20) {
         if (this.onExecute) this.onExecute(b);
         // Stay in CsiIntermediate (C0 controls don't exit CSI)

@@ -411,6 +411,31 @@ static void test_measured_control_after_parameter_state_b(void)
     }
 }
 
+/* State B: CR or LF after an intermediate byte inside ESC [ ends the sequence the same way and
+   does not act; the byte that follows is text. HELLO, then ESC [ SP CR, ESC [ SP LF, ESC [ 1 SP CR,
+   ESC [ 1 SP LF or ESC [ ! CR, then X: row 1 is HELLOX with the cursor in row 1 column 7 (from 1).
+   Measured 24 December 2026 on the 9 S firmware in RetroCore (Tdv2200CrLfAfterIntermediateTests,
+   RetroCore repository, Nuget/RetroCore.Machines.TDV2200/tests; RetroTerm commit d340ff22). */
+static void test_measured_control_after_intermediate_state_b(void)
+{
+    static const char *const k_cases[] = {"\x1b[ \r", "\x1b[ \n", "\x1b[1 \r", "\x1b[1 \n",
+                                          "\x1b[!\r"};
+
+    for (size_t c = 0u; c < (sizeof k_cases / sizeof k_cases[0]); c++)
+    {
+        Fixture f = measured_fixture(true, false);
+
+        put(&f, "HELLO");
+        put(&f, k_cases[c]);
+        put(&f, "X");
+        CHECK_ROW(&f, 0, "HELLOX");
+        CHECK_ROW(&f, 1, "");
+        CHECK_CURSOR(&f, 0, 6);
+        CHECK_STR(f.sent, "");
+        close_fixture(&f);
+    }
+}
+
 /* CR on row 25 in state B: CSI 25;5 H, A, CR, B. Set-up CRLF and Roll: the screen rolls one row
    (row 25 goes to row 24, row 1 is lost) and B is in column 1 of row 25. Set-up CRLF after
    CSI 47 h (Page): nothing rolls, B goes over column 1 of row 25. Set-up CR: no roll either.
@@ -461,6 +486,8 @@ int main(int argc, char **argv)
         {"measured_return_and_echo", test_measured_return_and_echo},
         {"measured_control_after_parameter_state_b",
          test_measured_control_after_parameter_state_b},
+        {"measured_control_after_intermediate_state_b",
+         test_measured_control_after_intermediate_state_b},
         {"measured_cr_on_row_25", test_measured_cr_on_row_25},
     };
 

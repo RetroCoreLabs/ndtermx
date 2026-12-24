@@ -143,6 +143,20 @@ describe('TDV 2200 measured 23 December 2026 (state B)', () => {
     expect(sent()).toBe('');
   });
 
+  // Measured 24 December 2026 on the 9 S firmware in RetroCore (Tdv2200CrLfAfterIntermediateTests,
+  // RetroCore repository; RetroTerm commit d340ff22): after an intermediate byte the same as after a
+  // parameter. The C library's measured_control_after_intermediate_state_b in c/tests/test_crlf.c.
+  it.each([
+    ['\x1b[ \r'], ['\x1b[ \n'], ['\x1b[1 \r'], ['\x1b[1 \n'], ['\x1b[!\r'],
+  ])('CR or LF after an intermediate inside ESC [ ends the sequence, the next byte is text (%j)', (seq) => {
+    const { e, sent } = make(false);
+    put(e, 'HELLO' + seq + 'X');
+    expect(row(e, 0)).toBe('HELLOX');
+    expect(row(e, 1)).toBe('');
+    expect(cursor(e)).toEqual([0, 6]);
+    expect(sent()).toBe('');
+  });
+
   it.each([true, false])('CR on row 25 with set-up CRLF %s', (crlf) => {
     const { e } = make(crlf);
     put(e, '\x1b[1;1HROW1TEXT\x1b[25;1HROW25XYZ\x1b[25;5HA\r');
