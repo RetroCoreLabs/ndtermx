@@ -92,21 +92,22 @@ static void test_margin_bell(void)
     close_fixture(&f);
 }
 
-/* Mode 53, Key Click: RM is ON and SM is OFF (2215 8.7.1); it starts On (2215 5.3, the factory list:
-   "Key Click On"; the 2200 set-up 5F14 lists On first). */
+/* Mode 53, Key Click: RM is ON and SM is OFF (2215 8.7.1). A TDV 2200 starts Off: a fresh 9 S
+   terminal unpacks 5F14 as 01, and the menu order is "On, Off" (measured 23 December 2026, RetroCore
+   Tdv2200DefaultSetupTests). The 2215 manual's "Key Click On" (5.3) is for the 2215 only. */
 static void test_mode_53_key_click(void)
 {
     Fixture f = open_fixture(RT_MODEL_TDV2200, NULL);
     RtState state;
 
     rt_term_state(f.t, &state);
-    CHECK(state.key_click);
-    put(&f, "\x1b[53h");
-    rt_term_state(f.t, &state);
     CHECK(!state.key_click);
     put(&f, "\x1b[53l");
     rt_term_state(f.t, &state);
     CHECK(state.key_click);
+    put(&f, "\x1b[53h");
+    rt_term_state(f.t, &state);
+    CHECK(!state.key_click);
     close_fixture(&f);
 }
 

@@ -400,7 +400,9 @@ void rt_term_reset(RtTerm *term)
     t->video_on = true;
     t->auto_repeat = true;
     t->margin_bell = true;
-    t->key_click = true; /* 2215 5.3: Key Click On */
+    /* Key Click: Off on a TDV 2200 (a fresh 9 S unpacks 5F14 as 01, menu "On, Off", measured
+       23 December 2026 in RetroCore), On otherwise (2215 5.3, "Key Click On"). */
+    t->key_click = (t->model != RT_MODEL_TDV2200);
     t->smooth_scroll = false;
     memset(t->sets, 0, sizeof t->sets);
     if (rt_model_is_tdv(t->model))
