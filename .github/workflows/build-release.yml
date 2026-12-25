@@ -38,7 +38,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Compare
         run: |
           set -euo pipefail
@@ -62,7 +62,7 @@ jobs:
           - arch: arm64
             runner: ubuntu-22.04-arm
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: recursive # external/SDL_ttf with its FreeType (ndtermx), external/libssh2 (SSH)
 
@@ -90,7 +90,7 @@ jobs:
           sh c/tools/stage-licences.sh "$STAGE" pc SDL2=/usr/share/doc/libsdl2-dev/copyright
 
       # The folder is uploaded, not a zip: upload-artifact zips it once by itself.
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ndterm-linux-${{ matrix.arch }}
           path: dist/ndterm-linux-${{ matrix.arch }}/
@@ -103,7 +103,7 @@ jobs:
       run:
         shell: msys2 {0}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: recursive # external/SDL_ttf with its FreeType (ndtermx), external/libssh2 (SSH)
 
@@ -162,7 +162,7 @@ jobs:
             done
           done
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ndterm-windows-x64
           path: dist/ndterm-windows-x64/
@@ -177,7 +177,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: recursive # external/SDL_ttf with its FreeType (ndtermx), external/libssh2 (SSH)
 
@@ -229,7 +229,7 @@ jobs:
           done
           tar -C dist -czf dist/ndterm-macos-arm64.tar.gz ndterm-macos-arm64
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ndterm-macos-arm64
           path: dist/ndterm-macos-arm64.tar.gz
@@ -273,7 +273,7 @@ jobs:
     name: Build rp2350pc
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install the Arm compiler
         run: |
@@ -306,7 +306,7 @@ jobs:
             FatFs="$(echo c/build-rp2350pc/fatfs-*/LICENSE.txt)" \
             newlib=/usr/share/doc/libnewlib-arm-none-eabi/copyright
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ndtermx-rp2350pc
           path: dist/ndtermx-rp2350pc/
@@ -322,7 +322,7 @@ jobs:
       matrix:
         os: [freebsd, netbsd, openbsd]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: recursive # external/SDL_ttf with its FreeType (ndtermx), external/libssh2 (SSH)
 
@@ -389,7 +389,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist
 
@@ -421,7 +421,7 @@ jobs:
           sha256sum * > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           files: release/*
           fail_on_unmatched_files: true
