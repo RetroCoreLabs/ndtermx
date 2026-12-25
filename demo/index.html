@@ -74,6 +74,7 @@
       <button id="zoom-reset" title="Reset Zoom">1:1</button>
       <button id="vk-toggle">Virtual Keyboard</button>
       <button id="alt-toggle" title="Give the Alt keys other TDV keys">Alt keys</button>
+      <button id="print-toggle" title="What the TDV 2200 sent to its printer">Printer</button>
       <label>
         VK Layout:
         <select id="vk-layout">
@@ -110,6 +111,19 @@
         RP2350pc board (alt.H = G53); kept in this browser.</p>
       <div id="alt-list"></div>
       <button id="alt-reset">Back to the standard map</button>
+    </div>
+    <div id="print-panel" hidden>
+      <div class="print-head">
+        <span class="print-title">Printer</span>
+        <span id="print-count" class="print-badge">empty</span>
+        <span class="print-spacer"></span>
+        <button id="print-save" title="Save what was printed as a text file" disabled>Save as text file</button>
+        <button id="print-clear" title="Throw away what was printed" disabled>Clear</button>
+      </div>
+      <pre id="print-output" hidden></pre>
+      <p id="print-empty">Nothing printed yet. On the TDV 2200, ESC [ i prints the screen and
+        ESC [ 5 i sends what follows to the printer until ESC [ 4 i. The other terminals have no
+        printer.</p>
     </div>
     <div id="vk-container"></div>
   </main>

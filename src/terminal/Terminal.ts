@@ -60,6 +60,7 @@ export class Terminal {
   private readonly _onKey = new EventEmitter<{ key: string; domEvent: KeyboardEvent }>();
   private readonly _onData = new EventEmitter<Uint8Array>();
   private readonly _onBell = new EventEmitter<void>();
+  private readonly _onPrint = new EventEmitter<Uint8Array>();
   private readonly _onTitleChange = new EventEmitter<string>();
   private _renderFrameId: number = 0;
 
@@ -292,6 +293,16 @@ export class Terminal {
     return this._onBell.on(handler);
   }
 
+  /**
+   * The bytes the TDV 2200 sends to its printer: print screen (CSI i), the relay (CSI 5 i) and
+   * Printer Mode Log. While a handler is registered the printer takes every byte; with none it
+   * takes nothing and the terminal reads no host bytes until the CLEAR key, as the real one waits
+   * on its printer (TDV2200Emulator.printer). The other emulators have no printer.
+   */
+  onPrint(handler: (data: Uint8Array) => void): IDisposable {
+    return this._onPrint.on(handler);
+  }
+
   /** Register a title change handler */
   onTitleChange(handler: (title: string) => void): IDisposable {
     return this._onTitleChange.on(handler);
@@ -343,6 +354,7 @@ export class Terminal {
     this._onKey.clear();
     this._onData.clear();
     this._onBell.clear();
+    this._onPrint.clear();
     this._onTitleChange.clear();
     this._container = null;
   }
@@ -485,6 +497,13 @@ export class Terminal {
     this._emulator.onInvalidated.on(() => {
       this.scheduleRender();
     });
+    if (emulator instanceof TDV2200Emulator) {
+      emulator.printer = (data) => {
+        if (this._onPrint.count === 0) return false;
+        this._onPrint.fire(data.slice());
+        return true;
+      };
+    }
   }
 
   private scheduleRender(): void {

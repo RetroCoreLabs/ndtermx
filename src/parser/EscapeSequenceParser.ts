@@ -119,6 +119,14 @@ export class EscapeSequenceParser {
     }
   }
 
+  /**
+   * One host byte. For a terminal that may stop reading between two bytes: the TDV 2200 waits for
+   * its printer and relays bytes to it (TDV2200Emulator.processData).
+   */
+  processOneByte(b: number): void {
+    this.processByte(b);
+  }
+
   /** Process a single byte */
   private processByte(b: number): void {
     // ESC always transitions to Escape state (except when already there)

@@ -33,6 +33,8 @@ export class TerminalCell {
    *   bits 6-8: fieldAttribute (0-7)
    *   bit 9: a TDV 2200 national position stored on page 1 (tdvNationalByte)
    *   bits 10-17: its stored byte
+   *   bit 18: a TDV 2200 character with the bytes the terminal stores for it (tdvStored)
+   *   bits 19-28: those bytes, the character byte and the top two bits of the attribute byte
    */
   private _flags: number;
 
@@ -99,6 +101,20 @@ export class TerminalCell {
   set tdvNationalByte(value: number) {
     this._flags &= ~(0x1FF << 9);
     if (value >= 0) this._flags |= 0x200 | ((value & 0xFF) << 10);
+  }
+
+  /**
+   * TDV 2200: the bytes the terminal stores for a written character, as store_bytes in the C
+   * library's c/src/tdv2200.c (tdv_char and the top two bits of tdv_page): bits 0-7 the character
+   * byte, bits 8-9 the page (0 the main set, 1 a national position or ESC A to D, 2 ESC E to H,
+   * 3 ESC I to L). -1 for a cell that was cleared or written another way. Print screen reads it.
+   */
+  get tdvStored(): number {
+    return (this._flags & 0x40000) !== 0 ? (this._flags >>> 19) & 0x3FF : -1;
+  }
+  set tdvStored(value: number) {
+    this._flags &= ~(0x7FF << 18);
+    if (value >= 0) this._flags |= 0x40000 | ((value & 0x3FF) << 19);
   }
 
   /** True if this cell has no meaningful content */

@@ -91,6 +91,7 @@
     var theme = themeMap[themeSelect.value];
     if (theme) {
       term.options = Object.assign({}, term.options, { theme: theme });
+      printTheme(theme);
     }
   });
 
@@ -149,6 +150,92 @@
     localStorage.removeItem('retroterm.altKeys');
     term.setAltKeys(altKeys);
     buildAltList();
+  });
+
+  // Printer: what the TDV 2200 sends to its printer (Terminal.onPrint). The bytes are kept as
+  // they came, and saved as they came; the panel shows them with CR left out and a line for
+  // each form feed.
+  var printPanel = document.getElementById('print-panel');
+  var printOutput = document.getElementById('print-output');
+  var printEmpty = document.getElementById('print-empty');
+  var printCount = document.getElementById('print-count');
+  var printSave = document.getElementById('print-save');
+  var printClear = document.getElementById('print-clear');
+  var printToggle = document.getElementById('print-toggle');
+  var printed = [];
+  var printedLength = 0;
+
+  function showPrinted() {
+    printOutput.textContent = '';
+    var line = '';
+    function flush() {
+      if (line) printOutput.appendChild(document.createTextNode(line));
+      line = '';
+    }
+    for (var c = 0; c < printed.length; c++) {
+      var chunk = printed[c];
+      for (var i = 0; i < chunk.length; i++) {
+        var b = chunk[i];
+        if (b === 0x0D) continue;
+        if (b === 0x0C) {
+          flush();
+          var page = document.createElement('span');
+          page.className = 'print-page';
+          page.textContent = 'form feed';
+          printOutput.appendChild(page);
+          continue;
+        }
+        line += (b === 0x0A || (b >= 0x20 && b < 0x7F)) ? String.fromCharCode(b)
+          : (b === 0x1B ? '\u241B' : '\u00B7');
+      }
+    }
+    flush();
+    var has = printedLength > 0;
+    printOutput.hidden = !has;
+    printEmpty.hidden = has;
+    printSave.disabled = !has;
+    printClear.disabled = !has;
+    printCount.textContent = has ? printedLength + ' bytes' : 'empty';
+    printCount.className = 'print-badge' + (has ? ' has-output' : '');
+    printOutput.scrollTop = printOutput.scrollHeight;
+  }
+
+  // The printed text in the colours of the terminal's theme
+  function printTheme(theme) {
+    printOutput.style.color = theme.foreground || '';
+    printOutput.style.background = theme.background || '';
+  }
+  printTheme(term.options.theme || Themes.green);
+
+  term.onPrint(function (data) {
+    printed.push(data);
+    printedLength += data.length;
+    if (printPanel.hidden) {
+      printToggle.classList.add('has-new');
+    } else {
+      showPrinted();
+    }
+  });
+  printToggle.addEventListener('click', function () {
+    printPanel.hidden = !printPanel.hidden;
+    printToggle.classList.remove('has-new');
+    if (!printPanel.hidden) showPrinted();
+    fitAddon.fit();
+  });
+  printSave.addEventListener('click', function () {
+    var blob = new Blob(printed, { type: 'text/plain' });
+    var link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = 'printer-output.txt';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(link.href);
+  });
+  printClear.addEventListener('click', function () {
+    printed = [];
+    printedLength = 0;
+    showPrinted();
   });
 
   // Virtual Keyboard

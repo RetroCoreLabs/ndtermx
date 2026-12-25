@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """gen-tdv-tables.py - write tables of the TDV 2200/9 S program ROMs into c/src/tdv_sets.c, and
-the national store table also into src/emulators/tdv/TDV2200NationalStore.ts (the web version).
+the national store table and the printer table also into src/emulators/tdv/TDV2200NationalStore.ts
+(the web version).
 
 The ROM files are not in this repository: their paths are given on the command line.
 
@@ -55,8 +56,9 @@ def block(u32, u93):
     return BEGIN + '// clang-format off\n' + store + printer + '// clang-format on\n' + END
 
 
-def ts_block(u93):
-    """The national store table, U93 2A2C-2B2B, as the TS constant NATIONAL_STORE."""
+def ts_block(u32, u93):
+    """The national store table, U93 2A2C-2B2B, and the printer table, U32 9A16-9E15, as the TS
+    constants NATIONAL_STORE and PRINTER_TABLE."""
     lines = [TS_BEGIN, '// prettier-ignore\n',
              '/** U93 2A2C-2B2B, the national store table: [position][national column] */\n',
              'export const NATIONAL_STORE: readonly (readonly number[])[] = [\n']
@@ -64,6 +66,15 @@ def ts_block(u93):
         data = u93[0x2A2C + row * 16:0x2A2C + (row + 1) * 16]
         cells = ', '.join('0x%02X' % b for b in data)
         lines.append('  [%s], // %04X\n' % (cells, 0x2A2C + row * 16))
+    lines.append('];\n')
+    lines.append('// prettier-ignore\n')
+    lines.append('/** U32 9A16-9E15, the printer table: [character][national column] */\n')
+    lines.append('export const PRINTER_TABLE: readonly (readonly number[])[] = [\n')
+    start = 0x9A16 - U32_BASE
+    for row in range(64):
+        data = u32[start + row * 16:start + (row + 1) * 16]
+        cells = ', '.join('0x%02X' % b for b in data)
+        lines.append('  [%s], // %04X\n' % (cells, 0x9A16 + row * 16))
     lines.append('];\n')
     lines.append(TS_END)
     return ''.join(lines)
@@ -105,10 +116,10 @@ def main():
     u93 = read(sys.argv[2], U93_SIZE)
     verify = '--verify' in sys.argv[3:]
     same = replace_block(C_FILE, BEGIN, END, block(u32, u93), verify)
-    same_ts = replace_block(TS_FILE, TS_BEGIN, TS_END, ts_block(u93), verify)
+    same_ts = replace_block(TS_FILE, TS_BEGIN, TS_END, ts_block(u32, u93), verify)
     if verify:
         print('c/src/tdv_sets.c %s the ROM tables' % ('matches' if same else 'differs from'))
-        print('src/emulators/tdv/TDV2200NationalStore.ts %s the ROM table' %
+        print('src/emulators/tdv/TDV2200NationalStore.ts %s the ROM tables' %
               ('matches' if same_ts else 'differs from'))
         return 0 if (same and same_ts) else 1
     return 0

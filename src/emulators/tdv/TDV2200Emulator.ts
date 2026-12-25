@@ -18,11 +18,41 @@ import { TDVCharacterSetType, CHARSET_TYPE_TO_FONTNUM } from './components/TDVCh
 import { LINE_SIZE_ATTRIBUTES } from '../TerminalEmulatorBase';
 import { TerminalCell } from '../../buffer/TerminalCell';
 import { PAGE_FONT_FIRST } from '../../fonts/FontTDV2200';
-import { NATIONAL_POSITIONS, NATIONAL_STORE } from './TDV2200NationalStore';
+import { NATIONAL_POSITIONS, NATIONAL_STORE, PRINTER_TABLE } from './TDV2200NationalStore';
+
+/** ESC [ 4 i, the end of the printer relay (9 S firmware findings, CSI p i). */
+const RELAY_END = Uint8Array.of(0x1B, 0x5B, 0x34, 0x69);
 
 export class TDV2200Emulator extends TDVEmulatorBase {
   /** The page of the next character after ESC A to ESC L: 1 to 3, 0 none. */
   private _pendingPage = 0;
+
+  /**
+   * The printer: print screen (CSI i), the relay (CSI 5 i) and Printer Mode Log hand it bytes.
+   * True when it took them. Null, or false, is a printer that takes nothing: the terminal then
+   * reads no host bytes until the CLEAR key, as the real one waits on its printer (U32 99C6).
+   * The C library's print callback (c/include/retroterm/rt_term.h, RtCallbacks).
+   */
+  printer: ((data: Uint8Array) => boolean) | null = null;
+  /**
+   * The Printer Mode set-up (5F28): 0 Local/Rem., 1 Remote, 2 Log. In Log every row is printed as
+   * the cursor leaves it and CSI i is ignored. CSI 69 h steps one choice up and stays at Log,
+   * CSI 69 l goes back to Local/Rem. (table 91BA, 9 S findings; tdv_modes.c mode 69).
+   */
+  printerMode = 0;
+  /**
+   * The Printer Form-feed set-up (5F2F): 0 None, 1 Before, 2 After, 3 Both; print screen sends a
+   * form feed before the screen with bit 0 and after it with bit 1. CSI 72 h steps, CSI 72 l
+   * goes back to None (table 91BA, 9 S findings; tdv_modes.c mode 72).
+   */
+  printerFormFeed = 0;
+  /** The printer took nothing: host bytes wait in _waiting for the CLEAR key (print_waiting). */
+  private _printWaiting = false;
+  private _waiting: number[] = [];
+  /** CSI 5 i is in force: every host byte goes to the printer until ESC [ 4 i (relay_on). */
+  private _relayOn = false;
+  /** How many bytes of ESC [ 4 i the relay has matched so far (relay_held). */
+  private _relayHeld = 0;
   /** What ESC A to ESC L add to the next character's byte: 0, 40h, 80h or C0h. */
   private _pendingPageAdd = 0;
   /**
@@ -136,6 +166,10 @@ export class TDV2200Emulator extends TDVEmulatorBase {
     this._invokedCharacterSet = 0;
     if (this._iso646Handler) this._iso646Handler.reset();
     this._nationalChoice = 0;
+    this._printWaiting = false;
+    this._waiting = [];
+    this._relayOn = false;
+    this._relayHeld = 0;
     this._grm = 2;
     if (this._characterSetManager) this._characterSetManager.reset();
     if (this._compatibilityHandler) this._compatibilityHandler.reset();
@@ -165,8 +199,15 @@ export class TDV2200Emulator extends TDVEmulatorBase {
     switch (control) {
       case 0x0D: // CR, and with the CRLF set-up a line feed after it (log (b))
         this.cursor.carriageReturn();
-        if (this.crIsCrlf) this.handleLineFeed();
+        if (this.crIsCrlf) {
+          this.logRow(); // Printer Mode Log, U93 25A8
+          this.handleLineFeed();
+        }
         return;
+      case 0x0A: // LF and FF: Printer Mode Log prints the row first (U93 257F, 259A -> 9587)
+      case 0x0C:
+        this.logRow();
+        break;
       case 0x02: // STX: the video off, the whole picture blank; screen memory and cursor kept
       case 0x03: // ETX: the video on. Measured on the 9 S firmware, 23 December 2026, case 3
         this._compatibilityHandler.setVideoOn(control === 0x03);
@@ -252,6 +293,8 @@ export class TDV2200Emulator extends TDVEmulatorBase {
       if (parser.getRawParam(i) === 32) this.crIsCrlf = enable;
       if (parser.getRawParam(i) === 47) this.pageMode = enable;
       if (parser.getRawParam(i) === 54) this.marginBell = !enable; // 2215 8.7.1: RM on, SM off
+      if (parser.getRawParam(i) === 69) this.printerMode = enable ? Math.min(this.printerMode + 1, 2) : 0;
+      if (parser.getRawParam(i) === 72) this.printerFormFeed = enable ? Math.min(this.printerFormFeed + 1, 3) : 0;
       if (parser.getRawParam(i) === 61) this.clearLamps = enable ? Math.min(this.clearLamps + 1, 2) : 0;
       if (parser.getRawParam(i) === 62) {
         // A change of Graphic Rendition Mode erases the screen and puts the cursor home: CSI 62 l
@@ -342,6 +385,10 @@ export class TDV2200Emulator extends TDVEmulatorBase {
       case 0x55: // 'U' — national set
         if (parser.privateMarker !== 0) return false;
         this.handleNationalCommand(parser);
+        return true;
+      case 0x69: // 'i' — print the screen, or the printer relay
+        if (parser.privateMarker !== 0) return false;
+        this.printCommand(parser);
         return true;
       case 0x52: // 'R' — lamps off
         return this.handleLamps(parser, TDVMessageLampState.Off);
@@ -440,6 +487,33 @@ export class TDV2200Emulator extends TDVEmulatorBase {
     return stored;
   }
 
+  /**
+   * The two bytes the TDV 2200/9 S stores for a written character, as store_bytes in the C
+   * library's c/src/tdv2200.c (measured, spec/tdv2200/host-sequences.json): the 7-bit byte on the
+   * main page; a national position as its byte in the national store table, on page 1; bit 7 set
+   * after ESC N; 30-4F as 80-9F and 50-6F as 00-1F after ESC O (U93 28D1); after ESC A to ESC L
+   * the byte - 20h + 40h x (n mod 4) on page n / 4 + 1 (select_page). Bits 0-7 the byte, 8-9 the
+   * page; read before handleCharacter clears the page of ESC A to ESC L.
+   */
+  private storedBytes(codepoint: number, shift: number): number {
+    const raw = codepoint < 0x100 ? codepoint : 0x3F;
+    const byte = raw & 0x7F;
+    const at = byte >= 0x20 ? NATIONAL_POSITIONS.indexOf(String.fromCharCode(byte)) : -1;
+    let char = byte;
+    let page = 0;
+    if (at >= 0) {
+      char = NATIONAL_STORE[at][this.nationalColumn()];
+      page = 1;
+    }
+    if (shift === 2) char |= 0x80;
+    if (shift === 3 && byte >= 0x30 && byte <= 0x6F) char = byte < 0x50 ? byte + 0x50 : byte - 0x50;
+    if (this._pendingPage > 0) {
+      char = ((raw - 0x20) + this._pendingPageAdd) & 0xFF;
+      page = this._pendingPage;
+    }
+    return (page << 8) | (char & 0xFF);
+  }
+
   protected override handleCharacter(codepoint: number): void {
     // Save cursor position before writing
     const row = this.cursor.row;
@@ -451,6 +525,7 @@ export class TDV2200Emulator extends TDVEmulatorBase {
     const shift = this._characterSetManager.isSS2Active ? 2
       : this._characterSetManager.isSS3Active ? 3 : 0;
     const paged = this._pendingPage > 0;
+    const stored = this.storedBytes(codepoint, shift);
 
     if (this._pendingPage > 0) {
       // after ESC A to ESC L: the stored byte, in font PAGE_FONT_FIRST + page - 1 (FontTDV2200)
@@ -514,6 +589,7 @@ export class TDV2200Emulator extends TDVEmulatorBase {
     cell.fontNumber = fontNumber;
     cell.characterSet = this.characterSets[this.activeCharacterSet];
     cell.tdvNationalByte = paged ? -1 : this.nationalStoredByte(codepoint, shift, fontNumber);
+    cell.tdvStored = stored;
 
     // The margin bell, after every character written (U32 94C8 -> 9542): the 72nd position of a
     // single-width line, while the Margin Bell switch is on. Measured on the 9 S firmware on
@@ -537,6 +613,157 @@ export class TDV2200Emulator extends TDVEmulatorBase {
    */
   clearKey(): void {
     if (this.clearLamps !== 2) this.lampsOneToThreeOut(); // Syn: only the SYN code does it
+    this.printClear();
+  }
+
+  /**
+   * The host bytes, one at a time as rt_parse in c/src/parser.c takes them: while the printer
+   * took nothing they wait, and while CSI 5 i is in force they go to the printer.
+   */
+  override processData(data: Uint8Array): void {
+    for (let i = 0; i < data.length; i++) {
+      const byte = data[i];
+      if (this._printWaiting) {
+        this._waiting.push(byte);
+      } else if (this._relayOn) {
+        this.relayByte(byte);
+      } else {
+        this.parser.processOneByte(byte);
+      }
+    }
+    this.onInvalidated.fire();
+  }
+
+  // --- The printer (c/src/tdv2200.c) ---
+
+  /**
+   * The CLEAR key while the printer took nothing: the terminal gives up on it (U32 83E0 clears
+   * 5818, which ends the wait at 99C6) and reads the host's bytes again (rt_tdv_print_clear).
+   */
+  private printClear(): void {
+    if (!this._printWaiting) return;
+    this._printWaiting = false;
+    const bytes = Uint8Array.from(this._waiting);
+    this._waiting = [];
+    this.processData(bytes);
+  }
+
+  /** One piece to the printer; false when it took nothing, and the terminal then waits for CLEAR. */
+  private printBytes(data: Uint8Array): boolean {
+    if (this.printer !== null && this.printer(data)) return true;
+    this._printWaiting = true; // U32 99C6: the firmware retries until the printer takes it
+    return false;
+  }
+
+  /**
+   * The byte the printer gets for a character stored on page 1, U32 99E6: 76h is a backslash with
+   * national column 0Bh (Icelandic) and a blank with any other; 40h and up is a blank; below 40h
+   * the printer table at 9A16 by character and national column (printer_byte).
+   */
+  private printerByte(stored: number): number {
+    const column = this.nationalColumn();
+    if (stored === 0x76) return column === 0x0B ? 0x5C : 0x20;
+    if (stored >= 0x40) return 0x20;
+    return PRINTER_TABLE[stored][column];
+  }
+
+  /**
+   * One cell as print screen sees it, U32 994F-997F: the byte to send, or -1 for a blank. Pages 2
+   * and 3 are blanks; page 1 goes through printerByte; page 0 sends the stored character, except
+   * below 21h or from 80h up (printed_byte). A cell with no stored bytes is a cleared one, stored
+   * 00, so a blank. The attribute marks of Graphic Rendition Attr. (stored 0Fh) are not built in
+   * this emulator, so that rule of printed_byte has nothing to act on here.
+   */
+  private printedByte(cell: TerminalCell): number {
+    const stored = cell.tdvStored;
+    if (stored < 0) return -1;
+    const page = stored >>> 8;
+    const byte = stored & 0xFF;
+    if (page >= 2) return -1;
+    if (page === 1) return this.printerByte(byte);
+    if (byte < 0x21 || byte >= 0x80) return -1;
+    return byte;
+  }
+
+  /**
+   * One row as print screen sends it, U32 994F-999A: the cells by printedByte, blanks held back
+   * and sent only before the next printed character, then CR LF. False when the printer took
+   * nothing (print_row).
+   */
+  private printRow(row: number): boolean {
+    const line: number[] = [];
+    let blanks = 0;
+    for (let col = 0; col < this.width; col++) {
+      const byte = this.printedByte(this.buffer.getCellRef(row, col));
+      if (byte < 0) {
+        blanks++;
+        continue;
+      }
+      for (; blanks > 0; blanks--) line.push(0x20);
+      line.push(byte);
+    }
+    line.push(0x0D, 0x0A);
+    return this.printBytes(Uint8Array.from(line));
+  }
+
+  /**
+   * Printer Mode Log: the cursor's row goes to the printer before LF, CR with the CRLF set-up, FF
+   * and the end-of-line wrap move on (U93 257F, 25A8, 259A -> U32 9587 -> 9918; log_row).
+   */
+  private logRow(): void {
+    if (this.printerMode === 2) this.printRow(this.cursor.row);
+  }
+
+  /**
+   * CSI i and CSI 0 i: print the screen, U93 3526 -> U32 9923. A form feed when bit 0 of the
+   * Printer Form-feed set-up is set, CR, then every row with CR LF after it (994B), and a form
+   * feed when bit 1 is set (993E). CSI 5 i starts the relay (3BC6); other numbers are ignored
+   * (3526), 4 among them outside a relay. In Log every CSI i is ignored (U93 3BAC, 5F28 = 2).
+   * The C library's print_command.
+   */
+  private printCommand(parser: EscapeSequenceParser): void {
+    const what = parser.getParam(0, 0);
+    if (this.printerMode === 2) return;
+    if (what === 5) {
+      // 2215 8.7 MC: "data received from line transfers directly to printer without affecting
+      // screen"; processData sends every byte to relayByte from here
+      this._relayOn = true;
+      this._relayHeld = 0;
+      return;
+    }
+    if (what !== 0) return;
+    if ((this.printerFormFeed & 1) !== 0 && !this.printBytes(Uint8Array.of(0x0C))) return;
+    if (!this.printBytes(Uint8Array.of(0x0D))) return;
+    for (let row = 0; row < this.height; row++) {
+      if (!this.printRow(row)) return;
+    }
+    if ((this.printerFormFeed & 2) !== 0) this.printBytes(Uint8Array.of(0x0C));
+  }
+
+  /**
+   * One host byte while CSI 5 i is in force. The relay ends on exactly ESC [ 4 i, which is not
+   * printed; bytes that began to match and then did not are printed after all (2215 firmware,
+   * printer_passthrough_byte 35AE). The C library's rt_tdv_relay_byte.
+   */
+  private relayByte(byte: number): void {
+    if (byte === RELAY_END[this._relayHeld]) {
+      this._relayHeld++;
+      if (this._relayHeld === RELAY_END.length) {
+        this._relayOn = false;
+        this._relayHeld = 0;
+      }
+      return;
+    }
+    if (this._relayHeld > 0) {
+      const held = this._relayHeld;
+      this._relayHeld = 0;
+      this.printBytes(RELAY_END.subarray(0, held));
+    }
+    if (byte === RELAY_END[0]) {
+      this._relayHeld = 1;
+      return;
+    }
+    this.printBytes(Uint8Array.of(byte));
   }
 
   private lampsOneToThreeOut(): void {
@@ -563,6 +790,8 @@ export class TDV2200Emulator extends TDVEmulatorBase {
       this.cursor.wrapPending = false;
       return;
     }
+    // the end-of-line wrap moves on: Printer Mode Log prints the row first (cursor_right, line_feed)
+    if (this.cursor.wrapPending && this.autoWrapMode) this.logRow();
     super.resolveWrap();
   }
 
