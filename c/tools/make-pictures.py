@@ -29,29 +29,47 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 S3 = "c/tests/host/s3-config-type93.bin"
 BAR = "c/tests/tek/notis-bg/notis-bg-ex01-ex02.bin"
 PIE = "c/tests/tek/notis-bg/notis-bg-ex03-ex04.bin"
-GALILEO = "c/assets/tek/GALSPIN.PLT"
+
+# Where NOTIS-BG wipes a page that is full: the form of the chart, then its data. The film stops
+# there, since the operator who read those pages is not in the recording.
+PAGE_ENDS = (b"\x1b[3;1HChart-description: BG-", b"\x1f\x1b\"5;1h")
+PAGE_HOLD = 2.5
+
+
+def pieces(name):
+    """A recording cut where a full page is wiped."""
+    with open(os.path.join(ROOT, name), "rb") as f:
+        data = f.read()
+    cuts = sorted(data.index(end) for end in PAGE_ENDS if end in data)
+    return [data[i:j] for i, j in zip([0] + cuts, cuts + [len(data)])]
+
+
+def length(parts):
+    """How many seconds play() needs for (file, bytes per second, seconds at the end) parts."""
+    return sum(sum(map(len, pieces(name))) / speed + (len(pieces(name)) - 1) * PAGE_HOLD + hold
+               for name, speed, hold in parts)
 
 
 def play(argv):
     """The host side, run by the program on a pseudo terminal: files sent at a number of bytes
-    per second, what the terminal answers thrown away. us=1 puts a plot in graphics mode (US)."""
+    per second, what the terminal answers thrown away."""
     import select
     import tty
     tty.setraw(0)
     out = sys.stdout.buffer
     for part in argv:
-        name, speed, hold, graphics = part.split(",")
-        data = open(os.path.join(ROOT, name), "rb").read()
-        if graphics == "1":
-            data = b"\x1f" + data
-        step = max(1, int(speed) // 50)
-        for i in range(0, len(data), step):
-            out.write(data[i:i + step])
-            out.flush()
-            time.sleep(0.02)
-            while select.select([0], [], [], 0)[0]:
-                os.read(0, 4096)
-        time.sleep(float(hold))
+        name, speed, hold = part.split(",")
+        cut = pieces(name)
+        for number, data in enumerate(cut):
+            start = time.time()
+            step = max(1, int(speed) // 50)
+            for i in range(0, len(data), step):
+                out.write(data[i:i + step])
+                out.flush()
+                time.sleep(max(0.0, start + (i + step) / int(speed) - time.time()))
+                while select.select([0], [], [], 0)[0]:
+                    os.read(0, 4096)
+            time.sleep(float(hold) if number == len(cut) - 1 else PAGE_HOLD)
 
 
 class XImage(ctypes.Structure):
@@ -185,7 +203,7 @@ def run(command, size, seconds, every, keys=()):
 
 def host(*parts):
     return ["python3", os.path.abspath(__file__), "--play"] + [
-        "%s,%d,%g,%d" % (name, speed, hold, graphics) for name, speed, hold, graphics in parts]
+        "%s,%d,%g" % part for part in parts]
 
 
 def save_gif(path, pictures, every):
@@ -215,17 +233,17 @@ def main():
     out = os.path.join(ROOT, a.out)
     os.makedirs(out, exist_ok=True)
     if not a.only or "demo" in a.only:
-        film = run([apps + "/ndtermx", "--exec"] + host((S3, 4000, 2.5, 0), (BAR, 9000, 2, 0),
-                                                       (PIE, 9000, 2, 0)), (1280, 800), 13, 0.2)
+        parts = ((S3, 2000, 3), (BAR, 6000, 4), (PIE, 6000, 4))
+        film = run([apps + "/ndtermx", "--exec"] + host(*parts), (1280, 800), length(parts), 0.2)
         save_gif(out + "/demo.gif", film, 0.2)
     if not a.only or "ndtermx" in a.only:
-        film = run([apps + "/ndtermx", "--exec"] + host((S3, 40000, 30, 0)), (1280, 1000), 4, 1,
+        film = run([apps + "/ndtermx", "--exec"] + host((S3, 40000, 30)), (1280, 1000), 4, 1,
                    [(1, ("Shift_L", "F11"))])
         film[-1].save(out + "/ndtermx.png", optimize=True)
     if not a.only or "ndterm" in a.only:
         film = run(["xterm", "-fa", "DejaVu Sans Mono", "-fs", "11", "-geometry", "84x28",
                     "-bg", "black", "-fg", "gray85", "-e",
-                    apps + "/ndterm", "--exec"] + host((S3, 40000, 30, 0)), (900, 600), 4, 1)
+                    apps + "/ndterm", "--exec"] + host((S3, 40000, 30)), (900, 600), 4, 1)
         film[-1].save(out + "/ndterm.png", optimize=True)
     return 0
 
