@@ -14,6 +14,9 @@ keyboard.**
 
 [The programs](#the-programs) · [Quick start](#quick-start) · [Building](#building-from-source) · [About the TDV 2200](#about-the-tdv-2200)
 
+**ndtermx, the terminal in its own window.** A recorded session with a Norsk Data machine:
+SINTRAN III's configuration program, first its menu, then four of its pages.
+
 ![ndtermx playing back a recorded session with SINTRAN III's configuration program: the menu at the top, then four of its pages one after the other, BACKGROUND, IO-COMM, LAMU and SCSI, in green letters.](docs/images/readme/demo.gif)
 
 A Norsk Data machine expects a TDV 2200 at the other end of its line: the HJELP and SLUTT keys,
@@ -33,11 +36,28 @@ changes nothing about how the terminal behaves.
 | **ndtermx** | The terminal in its own window, drawn in the TDV 2200's ROM font, with the TDV keyboard on screen and the graphics board. | [ndtermx](docs/ndtermx.md) |
 | **ndtermx RP2350pc** | The same terminal as a box of its own: an Olimex RP2350pc board, an HDMI monitor, a USB keyboard and a serial line. No PC needed. | [ndtermx RP2350pc](docs/ndtermx-rp2350pc.md) |
 
+### What they look like
+
+**ndtermx drawing graphics.** The office program NOTIS-BG fills in a form, then draws a bar chart and
+a pie chart on the terminal's graphics board.
+
 ![ndtermx showing the graphics board: a NOTIS-BG form being filled in, then a bar chart of car sales and a round pie chart being drawn line by line in green.](docs/images/readme/charts.gif)
+
+**ndtermx with the keyboard on screen.** The terminal is at the top. Below it is the TDV 2200's own
+keyboard, for the keys a PC keyboard does not have. Click a key to press it; Shift+F11 shows or
+hides the keyboard.
 
 ![ndtermx with the drawn TDV 2200 keyboard under the screen: the configuration menu of SINTRAN III above, every key of the terminal below, with the status lamps, the editing keys and the function keys.](docs/images/readme/ndtermx.png)
 
+**ndterm, the terminal inside a shell window.** The same SINTRAN III menu, in the shell's own letters.
+The two lines at the bottom belong to ndterm: its status and its keys.
+
 ![ndterm in a shell window: the same SINTRAN III configuration menu in the letters of the shell, with the status line and the key bar at the bottom.](docs/images/readme/ndterm.png)
+
+**The web terminal, in a browser.** This is the [web library](docs/web-library.md), for people who want
+the terminal in a web page of their own. The picture shows its demo page: the buttons at the top only
+try things out (terminal type, colours, tests, keyboard language), the terminal is in the middle, and
+the TDV 2200 keyboard is at the bottom.
 
 ![The web library in a browser: the demo page with the same SINTRAN III screen and the TDV 2200 keyboard in Norwegian.](docs/images/readme/web.png)
 

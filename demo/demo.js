@@ -1,5 +1,5 @@
 /**
- * RetroTerm Demo Application
+ * ndtermx web demo
  * Uses the IIFE bundle (global RetroTerm).
  */
 (function () {
@@ -63,7 +63,7 @@
   new ResizeObserver(updateRenderStats).observe(container);
   updateRenderStats();
 
-  term.write('RetroTerm Demo\r\n');
+  term.write('ndtermx web demo\r\n');
   term.write('Select a test from the dropdown and click Run.\r\n');
   term.write('Or select Echo Mode to type interactively.\r\n\r\n');
 
