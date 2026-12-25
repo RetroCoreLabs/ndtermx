@@ -4,7 +4,9 @@ ndtermx is the TDV 2200 terminal in a window of its own (SDL 2), drawn dot for d
 terminal's ROM font, with the TDV keyboard drawn under the screen when you want it and the
 graphics board's pictures on top of the text.
 
-![ndtermx, screens recorded from Norsk Data machines and played back: the SINTRAN III configuration menu, a NOTIS-BG form, a bar chart and a pie chart being drawn.](images/readme/demo.gif)
+![ndtermx playing back a recorded session with SINTRAN III's configuration program: its menu, then the pages BACKGROUND, IO-COMM, LAMU and SCSI.](images/readme/demo.gif)
+
+![The graphics board: a NOTIS-BG form, then a bar chart and a pie chart being drawn.](images/readme/charts.gif)
 
 ![ndtermx with the drawn TDV 2200 keyboard under the screen (Shift+F11).](images/readme/ndtermx.png)
 

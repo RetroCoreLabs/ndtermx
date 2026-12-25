@@ -4,6 +4,9 @@
 
 ### Features
 
+- ndtermx: the TDV 2200's screen has its true shape, near 4:3 as the VT100's: a dot is shown 4 high for
+  3 wide, measured in two NOTIS-BG pictures (a round pie came out flat before). Dots have the same size
+  all over the window at any window size, and the window starts at 984 x 778 in place of 1280 x 756
 - C library: `rt_cell_unicode` gives the Unicode character of the TDV sets 2 and 3, and `rt_screen_text`
   the text of a screen or of its marked part as UTF-8
 - C library: `ctest` compares the 472 byte streams with the C# emulators too (`parity_csharp`); the

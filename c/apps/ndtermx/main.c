@@ -17,12 +17,12 @@
  *                  is as wide as the screen and drawn at the pixels it has in the window, so it
  *                  stays sharp at any window size; its labels are DejaVu Sans (key_font.c).
  *
- * The window can be made any size; the picture is scaled to it, without blur, keeping its
- * shape. F11 makes it fill the PC screen, without the status bar, and back. F12 opens the menu
- * of app.c, drawn over the screen. The menu box and the status bar
- * are not drawn by code of their own: their ANSI text goes into small VT100 terminals of the
- * library (the menu box is made by menu_draw, the same as in ndterm) and those are drawn by
- * rt_render_paint too. Text marked with the mouse is copied to the clipboard.
+ * The window can be made any size; the picture is scaled to it, keeping its shape. A dot of the
+ * TDV font is shown 4 high for 3 wide (TALL below). F11 makes it fill the PC screen, without the
+ * status bar, and back. F12 opens the menu of app.c, drawn over the screen. The menu box and the
+ * status bar are not drawn by code of their own: their ANSI text goes into small VT100 terminals
+ * of the library (the menu box is made by menu_draw, the same as in ndterm) and those are drawn
+ * by rt_render_paint too. Text marked with the mouse is copied to the clipboard.
  */
 #include <SDL.h>
 #include <signal.h>
@@ -47,6 +47,15 @@
 #define PROGRAM      "ndtermx"
 #define WAIT_MS      10 /* longest wait for an event; the line is read this often */
 #define BAR_ROWS     2  /* rows of the status bar */
+#define BORDER       8  /* picture pixels round everything (layout_of) */
+/* The height a number of TDV dots is shown at, in the unit of a dot's width: a dot is 4 high for
+ * 3 wide. Measured in two pictures NOTIS-BG draws on the TDV 2200 (c/tests/tek/notis-bg): the
+ * chart its form calls 270 wide and 190 high is 616 x 290 dots, and a round pie has a radius of
+ * 125 dots across and 84.5 up, on a picture of 720 x 350 for the 640 x 350 of the text. Both
+ * give 1.31 to 1.33. The 640 x 350 screen is then near 4:3, as the 640 x 480 of the VT100, whose
+ * look (rt_render_look) has the shape in it already. */
+#define TALL(dots)   (((dots) * 4) / 3)
+#define DOTS_K       3 /* the bar, the menu and the graphics are sent to SDL this much larger */
 #define COPY_BYTES   16384u
 #define KEY_F11      (RT_HOST_F1 + 10) /* fullscreen; with Shift the keyboard */
 /* The smallest keyboard where every label of every language fits whole in DejaVu Sans, measured
@@ -202,12 +211,60 @@ static SDL_Texture *make_texture(SDL_Renderer *renderer, const RtSurface *surfac
     return texture;
 }
 
+/* A texture for a picture whose dots are sent DOTS_K times larger (send_dots). SDL then mixes
+ * at most the edge of a dot into the next. Made larger from single dots without mixing, some
+ * rows and columns came out a pixel thicker than others at every scale that is not whole. */
+static SDL_Texture *make_dots_texture(SDL_Renderer *renderer, const RtSurface *surface)
+{
+    const RtSurface large = {NULL, surface->width * DOTS_K, surface->height * DOTS_K, 0u,
+                             RT_PIXEL_ARGB32};
+    SDL_Texture *texture = make_texture(renderer, &large);
+
+    if (texture != NULL)
+    {
+        (void)SDL_SetTextureScaleMode(texture, SDL_ScaleModeLinear); /* only looks */
+    }
+    return texture;
+}
+
+/* Send the first rows of a picture to its texture of make_dots_texture; false when SDL fails. */
+static bool send_dots(SDL_Texture *texture, const RtSurface *surface, int rows)
+{
+    const SDL_Rect part = {0, 0, surface->width * DOTS_K, rows * DOTS_K};
+    const size_t row_bytes = (size_t)part.w * sizeof(uint32_t);
+    void *pixels = NULL;
+    int pitch = 0;
+
+    if (SDL_LockTexture(texture, &part, &pixels, &pitch) != 0)
+    {
+        return false;
+    }
+    for (int y = 0; y < rows; y++)
+    {
+        const uint8_t *const from =
+            (const uint8_t *)surface->pixels + ((size_t)y * surface->stride);
+        uint8_t *const to = (uint8_t *)pixels + ((size_t)(y * DOTS_K) * (size_t)pitch);
+
+        for (int x = 0; x < part.w; x++)
+        {
+            memcpy(to + ((size_t)x * sizeof(uint32_t)),
+                   from + ((size_t)(x / DOTS_K) * sizeof(uint32_t)), sizeof(uint32_t));
+        }
+        for (int i = 1; i < DOTS_K; i++)
+        {
+            memcpy(to + ((size_t)i * (size_t)pitch), to, row_bytes);
+        }
+    }
+    SDL_UnlockTexture(texture);
+    return true;
+}
+
 /* A layer drawn from the shared text VT100, and its texture; false without memory or
  * texture. */
 static bool make_layer(SDL_Renderer *renderer, Layer *layer, RtTerm *term)
 {
     layer->texture = text_layer_init(&layer->text, term)
-                         ? make_texture(renderer, &layer->text.surface)
+                         ? make_dots_texture(renderer, &layer->text.surface)
                          : NULL;
     return layer->texture != NULL;
 }
@@ -328,8 +385,10 @@ static bool open_window(Window *w)
     screen_view_look(&w->view, &w->app);
     w->ttf = (key_font_open() == 0); /* without it the labels are in the ROM font */
     (void)screen_view_resize(&w->view, 1); /* no pixels: seen below */
-    w->window = SDL_CreateWindow(PROGRAM, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 640 * 2,
-                                 (350 + (BAR_ROWS * 14)) * 2, SDL_WINDOW_RESIZABLE);
+    /* The TDV's 640 x 350 dots at 1.5 pixels wide, so 2 high: every row has the same height. */
+    w->window = SDL_CreateWindow(
+        PROGRAM, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, ((640 + (2 * BORDER)) * 3) / 2,
+        ((TALL(350) + TALL(BAR_ROWS * 14) + (2 * BORDER)) * 3) / 2, SDL_WINDOW_RESIZABLE);
     if (w->window != NULL)
     {
         set_icon(w->window);
@@ -401,6 +460,7 @@ typedef struct
 {
     int screen_w;
     int screen_h;
+    int dots_h; /* the rows of dots the terminal's screen is drawn in; screen_h is its height */
     int bar_h;
     int keys_h;
     int border; /* room around everything, so the first dots are not on the window's frame */
@@ -420,15 +480,17 @@ static Layout layout_of(const Window *w)
     /* Also in VT100 mode: there it shows where the special characters are (vk_press). */
     const bool keys = w->keyboard_shown;
 
-    rt_render_size(&w->view.screen, &w->view.look, &l.screen_w, &l.screen_h);
+    rt_render_size(&w->view.screen, &w->view.look, &l.screen_w, &l.dots_h);
+    l.screen_h = (w->view.screen.model == RT_MODEL_VT100) ? l.dots_h : TALL(l.dots_h);
     if (w->tek_was_on || w->tek_kept)
     {
         /* the Tektronix 4014 picture is shown: the screen takes its shape, 1024 x 780, as
            xterm gives its Tektronix window its own size (the text screen is covered) */
         l.screen_h = (l.screen_w * RT_TEK4014_HEIGHT) / RT_TEK4014_WIDTH;
     }
+    /* the bar is drawn in the TDV font (text_layer.c), whatever the terminal is */
     l.bar_h =
-        bar_shown(w) ? ((w->bar.text.surface.height / w->bar.text.screen.rows) * BAR_ROWS) : 0;
+        bar_shown(w) ? TALL((w->bar.text.surface.height / w->bar.text.screen.rows) * BAR_ROWS) : 0;
     /* The keyboard is as wide as the screen in the picture, with its own shape. */
     int kw = 0;
     int kh = 0;
@@ -437,7 +499,7 @@ static Layout layout_of(const Window *w)
     l.keys_h = (keys && (kw > 0)) ? ((l.screen_w * kh) / kw) : 0;
     /* 8 picture pixels, one TDV character width, on every side (Ronny, 10 December 2026: the
        first pixels of the text were squeezed into the window frame) */
-    l.border = 8;
+    l.border = BORDER;
     l.width = l.screen_w + (2 * l.border);
     /* The bar is not counted: it is cut to the width of the screen. */
     l.height = l.screen_h + l.bar_h + l.keys_h + (2 * l.border);
@@ -615,7 +677,10 @@ static void mouse(Window *w, int x, int y, bool down, bool move)
         }
         return;
     }
-    if (!rt_render_cell_at(&w->view.screen, &w->view.look, x, y, &row, &col))
+    /* from the height it is shown at to rows of dots; above the screen stays above it */
+    const int dots_y = (y < 0) ? y : ((y * l.dots_h) / l.screen_h);
+
+    if (!rt_render_cell_at(&w->view.screen, &w->view.look, x, dots_y, &row, &col))
     {
         return;
     }
@@ -971,16 +1036,15 @@ static bool size_screen(Window *w, int k)
     if (w->texture != NULL)
     {
         /* Larger than the window by part of a pixel at most: mixed, not dropped. */
-        (void)SDL_SetTextureScaleMode(w->texture,
-                                      (k > 1) ? SDL_ScaleModeLinear : SDL_ScaleModeNearest);
+        (void)SDL_SetTextureScaleMode(w->texture, SDL_ScaleModeLinear);
     }
     return w->texture != NULL;
 }
 
-/* The screen font of the settings (rom, truetype or a file) and the scale it is drawn at: with
- * TrueType the screen is drawn as many whole times larger as the window has room for, so the
- * letters are drawn at the pixels they are seen at; the ROM font stays at scale 1, for SDL to
- * make larger without blur. False when the surface can not be made. */
+/* The screen font of the settings (rom, truetype or a file) and the scale it is drawn at: the
+ * whole number of pixels, rounded up, that a dot is high in the window. SDL then makes the
+ * picture a little smaller, never larger, so the dots of the ROM font stay even and TrueType
+ * letters sharp. False when the surface can not be made. */
 static bool use_screen_font(Window *w)
 {
     const char *font = w->app.session.settings.font;
@@ -993,7 +1057,9 @@ static bool use_screen_font(Window *w)
     }
     const Layout l = layout_of(w);
     const int wide = pixels_wide(w);
-    int k = (w->screen_ttf && (l.screen_w > 0) && (wide > 0)) ? (wide / l.screen_w) : 1;
+    const int high = (l.screen_w > 0) ? ((wide * l.screen_h) / l.screen_w) : 0;
+    /* 95 hundredths, not 99: a window a few pixels over a whole scale keeps that scale */
+    int k = (l.dots_h > 0) ? ((((high * 100) / l.dots_h) + 95) / 100) : 1;
 
     k = (k < 1) ? 1 : ((k > 4) ? 4 : k); /* 4: a 132 column screen on a window of 4224 pixels */
     return (k == w->view.k) || size_screen(w, k);
@@ -1083,8 +1149,8 @@ static int ask_user(void *ctx, RtConnAsk kind, const char *text, char *answer, s
         }
         paint_question(w, text, answer, hidden);
         if (!update(w, SDL_GetTicks()) ||
-            (SDL_UpdateTexture(w->overlay.texture, NULL, w->overlay.text.surface.pixels,
-                               (int)w->overlay.text.surface.stride) != 0) ||
+            !send_dots(w->overlay.texture, &w->overlay.text.surface,
+                       w->overlay.text.surface.height) ||
             !present(w))
         {
             result = -1;
@@ -1191,7 +1257,7 @@ static bool paint_graphics(Window *w)
         {
             return true; /* no memory: the text screen still works */
         }
-        w->graphics_texture = make_texture(w->renderer, &w->graphics_surface);
+        w->graphics_texture = make_dots_texture(w->renderer, &w->graphics_surface);
         if ((w->graphics_texture == NULL) ||
             (SDL_SetTextureBlendMode(w->graphics_texture, SDL_BLENDMODE_BLEND) != 0))
         {
@@ -1206,8 +1272,7 @@ static bool paint_graphics(Window *w)
     }
     rt_td720_paint(board, &w->graphics_surface, (RtRect){0, 0, RT_TD720_WIDTH, RT_TD720_HEIGHT},
                    0xFF000000u | w->view.look.foreground, 0x00000000u);
-    return SDL_UpdateTexture(w->graphics_texture, NULL, w->graphics_surface.pixels,
-                             (int)w->graphics_surface.stride) == 0;
+    return send_dots(w->graphics_texture, &w->graphics_surface, w->graphics_surface.height);
 }
 
 /* The VT100's Tektronix 4014 picture, over the whole screen and opaque: xterm shows its
@@ -1277,13 +1342,13 @@ static bool update(Window *w, uint32_t now_ms)
     ok = ok && paint_graphics(w);
     show_pen(w);
     paint_bar(w, now_ms);
-    ok = ok && (SDL_UpdateTexture(w->bar.texture, NULL, w->bar.text.surface.pixels,
-                                  (int)w->bar.text.surface.stride) == 0);
+    ok = ok && send_dots(w->bar.texture, &w->bar.text.surface,
+                         (w->bar.text.surface.height / w->bar.text.screen.rows) * BAR_ROWS);
     if (app->menu.open)
     {
         paint_menu(w);
-        ok = ok && (SDL_UpdateTexture(w->overlay.texture, NULL, w->overlay.text.surface.pixels,
-                                      (int)w->overlay.text.surface.stride) == 0);
+        ok = ok && send_dots(w->overlay.texture, &w->overlay.text.surface,
+                             w->overlay.text.surface.height);
     }
     /* The keys show the labels of the language and the lamps of the terminal: a change of
        either, or a blinking lamp, draws the keyboard again. */
@@ -1329,23 +1394,24 @@ static bool update(Window *w, uint32_t now_ms)
 static bool present(Window *w)
 {
     const Layout l = layout_of(w);
-    const SDL_Rect screen_part = {0, 0, l.screen_w * w->view.k, l.screen_h * w->view.k};
+    const SDL_Rect screen_part = {0, 0, l.screen_w * w->view.k, l.dots_h * w->view.k};
     const int b = l.border;
     const SDL_Rect screen_at = {b, b, l.screen_w, l.screen_h};
-    const SDL_Rect bar_part = {0, 0,
-                               (l.screen_w < w->bar.text.surface.width) ? l.screen_w
-                                                                        : w->bar.text.surface.width,
-                               l.bar_h};
+    const int bar_w =
+        (l.screen_w < w->bar.text.surface.width) ? l.screen_w : w->bar.text.surface.width;
+    const int bar_dots_h = (w->bar.text.surface.height / w->bar.text.screen.rows) * BAR_ROWS;
+    const SDL_Rect bar_part = {0, 0, bar_w * DOTS_K, bar_dots_h * DOTS_K};
+    const int menu_h = TALL(w->overlay.text.surface.height); /* drawn in the TDV font, as the bar */
     const SDL_Rect overlay_at = {b + ((l.screen_w - w->overlay.text.surface.width) / 2),
-                                 b + ((l.screen_h - w->overlay.text.surface.height) / 2),
-                                 w->overlay.text.surface.width, w->overlay.text.surface.height};
-    const SDL_Rect bar_at = {b, b + l.screen_h, bar_part.w, l.bar_h};
+                                 b + ((l.screen_h - menu_h) / 2), w->overlay.text.surface.width,
+                                 menu_h};
+    const SDL_Rect bar_at = {b, b + l.screen_h, bar_w, l.bar_h};
     const SDL_Rect keys_at = {b, b + l.screen_h + l.bar_h, l.screen_w, l.keys_h};
     const uint32_t ground = w->view.look.background; /* the border is part of the page */
 
     if ((l.width != w->width) || (l.height != w->height))
     {
-        /* The picture keeps its shape in a window of any size, scaled without blur. */
+        /* The picture keeps its shape in a window of any size, whatever size it is. */
         if (SDL_RenderSetLogicalSize(w->renderer, l.width, l.height) != 0)
         {
             return false;

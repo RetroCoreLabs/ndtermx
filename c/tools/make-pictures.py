@@ -27,27 +27,33 @@ from PIL import Image
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 S3 = "c/tests/host/s3-config-type93.bin"
+SCREENS = "c/tests/host/s3-config-screens-type93.bin"
 BAR = "c/tests/tek/notis-bg/notis-bg-ex01-ex02.bin"
 PIE = "c/tests/tek/notis-bg/notis-bg-ex03-ex04.bin"
 
-# Where NOTIS-BG wipes a page that is full: the form of the chart, then its data. The film stops
-# there, since the operator who read those pages is not in the recording.
-PAGE_ENDS = (b"\x1b[3;1HChart-description: BG-", b"\x1f\x1b\"5;1h")
-PAGE_HOLD = 2.5
+# Where the film stops, and for how many seconds, since the operator who read the screens is not in
+# the recordings. Each stop is the bytes the host sent next.
+# NOTIS-BG wipes a page that is full: the form of the chart, then its data.
+CHART_STOPS = {b"\x1b[3;1HChart-description: BG-": 2.5, b"\x1f\x1b\"5;1h": 2.5}
+# S3-CONFIG by the places in its recording (c/tests/host/README.md): the menu before its first page,
+# each page before HOME, and each newly chosen word of the menu before Enter.
+SCREEN_STOPS = {1115: 1.5, 2810: 2.5, 3140: 0.8, 4990: 2.5, 5309: 0.8, 7057: 2.5, 7375: 0.8}
 
 
-def pieces(name):
-    """A recording cut where a full page is wiped."""
+def pieces(name, hold):
+    """A recording cut at its stops: (bytes, seconds to wait after them) pairs, hold after the last."""
     with open(os.path.join(ROOT, name), "rb") as f:
         data = f.read()
-    cuts = sorted(data.index(end) for end in PAGE_ENDS if end in data)
-    return [data[i:j] for i, j in zip([0] + cuts, cuts + [len(data)])]
+    stops = SCREEN_STOPS if name == SCREENS else {
+        data.index(end): seconds for end, seconds in CHART_STOPS.items() if end in data}
+    cuts = sorted(stops)
+    return [(data[i:j], stops.get(j, hold)) for i, j in zip([0] + cuts, cuts + [len(data)])]
 
 
 def length(parts):
     """How many seconds play() needs for (file, bytes per second, seconds at the end) parts."""
-    return sum(sum(map(len, pieces(name))) / speed + (len(pieces(name)) - 1) * PAGE_HOLD + hold
-               for name, speed, hold in parts)
+    return sum(len(data) / speed + seconds
+               for name, speed, hold in parts for data, seconds in pieces(name, hold))
 
 
 def play(argv):
@@ -59,8 +65,7 @@ def play(argv):
     out = sys.stdout.buffer
     for part in argv:
         name, speed, hold = part.split(",")
-        cut = pieces(name)
-        for number, data in enumerate(cut):
+        for data, seconds in pieces(name, float(hold)):
             start = time.time()
             step = max(1, int(speed) // 50)
             for i in range(0, len(data), step):
@@ -69,7 +74,7 @@ def play(argv):
                 time.sleep(max(0.0, start + (i + step) / int(speed) - time.time()))
                 while select.select([0], [], [], 0)[0]:
                     os.read(0, 4096)
-            time.sleep(float(hold) if number == len(cut) - 1 else PAGE_HOLD)
+            time.sleep(seconds)
 
 
 class XImage(ctypes.Structure):
@@ -227,15 +232,19 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--apps", default="c/build-release/apps", help="folder of ndterm and ndtermx")
     ap.add_argument("--out", default="docs/images/readme", help="where the pictures go")
-    ap.add_argument("only", nargs="*", help="demo, ndtermx, ndterm; all when not given")
+    ap.add_argument("only", nargs="*", help="demo, charts, ndtermx, ndterm; all when not given")
     a = ap.parse_args()
     apps = os.path.join(ROOT, a.apps)
     out = os.path.join(ROOT, a.out)
     os.makedirs(out, exist_ok=True)
     if not a.only or "demo" in a.only:
-        parts = ((S3, 2000, 3), (BAR, 6000, 4), (PIE, 6000, 4))
+        parts = ((SCREENS, 3000, 3),)
         film = run([apps + "/ndtermx", "--exec"] + host(*parts), (1280, 800), length(parts), 0.2)
         save_gif(out + "/demo.gif", film, 0.2)
+    if not a.only or "charts" in a.only:
+        parts = ((BAR, 6000, 4), (PIE, 6000, 4))
+        film = run([apps + "/ndtermx", "--exec"] + host(*parts), (1280, 800), length(parts), 0.2)
+        save_gif(out + "/charts.gif", film, 0.2)
     if not a.only or "ndtermx" in a.only:
         film = run([apps + "/ndtermx", "--exec"] + host((S3, 40000, 30)), (1280, 1000), 4, 1,
                    [(1, ("Shift_L", "F11"))])

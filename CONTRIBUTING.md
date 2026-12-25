@@ -81,7 +81,7 @@ The pictures in `docs/images/readme/` are taken from the programs themselves, pl
 of real hosts on a hidden display. After a change to how a screen looks, make them again:
 
 ```bash
-make programs && python3 c/tools/make-pictures.py       # demo.gif, ndtermx.png, ndterm.png (Linux)
+make programs && python3 c/tools/make-pictures.py       # demo.gif, charts.gif, ndtermx.png, ndterm.png (Linux)
 make build && node test/screenshots/make-web-picture.mjs      # web.png
 ```
 
