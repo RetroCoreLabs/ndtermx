@@ -39,7 +39,7 @@ SECTIONS = [
     ("The C library", ["c/README.md", "c/docs/*.md"]),
     ("The RP2350pc board", ["c/ports/rp2350pc/README.md", "c/docs/rp2350pc/*.md"]),
     ("TDV 2200 specification", ["spec/tdv2200/README.md", "spec/tdv2200/*.md"]),
-    ("Project", ["CHANGELOG.md", "CONTRIBUTING.md"]),
+    ("Project", ["CHANGELOG.md", "CONTRIBUTING.md", "SECURITY.md"]),
 ]
 
 # Plans, old designs, research reports and hand-test lists: a reader could take an old plan for how the

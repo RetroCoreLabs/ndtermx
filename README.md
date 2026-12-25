@@ -4,7 +4,9 @@
 
 [![CI](https://github.com/RetroCoreLabs/ndtermx/actions/workflows/ci.yml/badge.svg)](https://github.com/RetroCoreLabs/ndtermx/actions/workflows/ci.yml)
 [![Build & Release](https://github.com/RetroCoreLabs/ndtermx/actions/workflows/build-release.yml/badge.svg)](https://github.com/RetroCoreLabs/ndtermx/actions/workflows/build-release.yml)
+[![release](https://img.shields.io/github/v/release/RetroCoreLabs/ndtermx)](https://github.com/RetroCoreLabs/ndtermx/releases)
 [![licence](https://img.shields.io/github/license/RetroCoreLabs/ndtermx)](LICENSE)
+[![downloads](https://img.shields.io/github/downloads/RetroCoreLabs/ndtermx/total)](https://github.com/RetroCoreLabs/ndtermx/releases)
 
 **ndtermx brings back the Tandberg TDV 2200 terminal of the Norsk Data computers: in a shell
 window, in a desktop window, in a web page, and as a small box of its own with a monitor and a
@@ -66,12 +68,14 @@ differs from the measured terminal on purpose, the test names the case and the r
 
 ## Status
 
+Version 0.2.0, the number in `package.json`, which `ndterm --version` and `ndtermx --version` show.
 No tagged release yet. What works today:
 
 - The TDV 2200 and VT100 terminals in the C library, with all 653 measured host sequences and
   1142 measured key presses passing (one case differs on purpose: ESC # 6 keeps 40 cells).
-- ndterm and ndtermx, built and tested on every push on Linux. The release workflow also builds
-  them for macOS, Windows, FreeBSD, NetBSD and OpenBSD.
+- ndterm and ndtermx, built and tested on every push on Linux (x64 and arm64), Windows, FreeBSD,
+  NetBSD and OpenBSD. macOS is built only for a release tag. On 25 December 2026 all 33 C tests
+  and all 1341 unit tests of the web library passed.
 - ndtermx RP2350pc on the board: HDMI picture, USB keyboard, serial line, F12 menu, files on
   USB stick and microSD card, Kermit, screenshots and BMP pictures.
 
@@ -82,7 +86,7 @@ a real host.
 
 | # | Requirement | Needed for | How to check |
 |---|---|---|---|
-| P1 | CMake and a C11 compiler (gcc or clang) | every C program | `cmake --version` |
+| P1 | CMake 3.16 or newer and a C11 compiler (gcc or clang) | every C program | `cmake --version` |
 | P2 | SDL 2 | ndtermx | `sdl2-config --version` |
 | P3 | OpenSSL (not on Windows, which uses its own crypto) | SSH connections | `openssl version` |
 | P4 | The git submodules (SDL_ttf with FreeType, libssh2) | ndtermx fonts, SSH | `git submodule status` |
@@ -91,9 +95,12 @@ a real host.
 
 ## Quick start
 
+On Ubuntu; the packages have other names elsewhere:
+
 ```bash
-# from the repository root
-git submodule update --init --recursive
+sudo apt install -y build-essential cmake git libsdl2-dev libssl-dev
+git clone --recursive https://github.com/RetroCoreLabs/ndtermx.git
+cd ndtermx
 cmake -S c -B c/build -DCMAKE_BUILD_TYPE=Release
 cmake --build c/build
 c/build/apps/ndterm nd100 23          # telnet to a host named nd100
@@ -107,6 +114,8 @@ F12 opens the menu in every program.
 The C library, the programs and the tests:
 
 ```bash
+# from the repository root
+git submodule update --init --recursive
 cmake -S c -B c/build -DCMAKE_BUILD_TYPE=Debug
 cmake --build c/build
 cd c/build && ctest </dev/null
@@ -124,10 +133,10 @@ The RP2350pc firmware: see [ndtermx RP2350pc](docs/ndtermx-rp2350pc.md). The web
 | `spec/tdv2200/` | The measured TDV 2200/9 S behaviour the tests check against (generated, never edited) |
 | `src/` | The TypeScript web library |
 | `docs/` | These pages |
+| `docs-site/` | What makes the documentation site from the pages and the source |
 
 ## Current limitations
 
-- The C programs have no version number and no release yet.
 - Printing (CSI i) gives the printed screen to the program, which does not yet write it anywhere.
 
 ## About the TDV 2200
@@ -137,7 +146,33 @@ message lamps, and on the 9 S model a graphics board. Norsk Data's operating sys
 SINTRAN III and its programs drive the terminal with escape sequences of their own. The
 manuals of the TDV 2215 and the firmware of a TDV 2200/9 S are the sources this project follows.
 
+## Releases
+
+There is none yet. A tag `v*` makes one, with these files:
+
+| File | For | How it is built |
+|---|---|---|
+| `ndterm-linux-x64.tar.gz`, `ndterm-linux-arm64.tar.gz` | Linux | CMake on Ubuntu 22.04 |
+| `ndterm-windows-x64.zip` | Windows, 64-bit | CMake in MSYS2 MINGW64 |
+| `ndterm-macos-arm64.tar.gz` | macOS on Apple processors | CMake; comes later than the rest, when GitHub has a Mac free |
+| `ndtermx-rp2350pc.zip` | the RP2350pc box | the pico-sdk; holds the `.uf2` file and how to load it |
+| `SHA256SUMS.txt` | all of the above | `sha256sum` |
+
+The Linux, Windows and macOS files hold both ndterm and ndtermx.
+
+To make a release, put the new number in `package.json`, commit it, and push a tag with the same number:
+
+```bash
+git tag v0.2.0
+git push origin v0.2.0
+```
+
+If the tag and `package.json` differ, or a build or test fails, nothing is published.
+
 ## Documentation
+
+All of it, with every function and class of the libraries, is at
+<https://retrocorelabs.github.io/ndtermx/>. The pages:
 
 - [ndterm](docs/ndterm.md) - the shell window program
 - [ndtermx](docs/ndtermx.md) - the window program
@@ -152,7 +187,16 @@ manuals of the TDV 2215 and the firmware of a TDV 2200/9 S are the sources this 
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md). A security problem is reported in private:
+[SECURITY.md](SECURITY.md).
+
+## Acknowledgements
+
+- [SDL 2](https://www.libsdl.org/) and [SDL_ttf](https://github.com/libsdl-org/SDL_ttf) with FreeType draw the window of ndtermx.
+- [libssh2](https://github.com/libssh2/libssh2) makes the SSH connections.
+- The [DejaVu fonts](https://dejavu-fonts.github.io/) are built into ndtermx.
+- The Raspberry Pi [pico-sdk](https://github.com/raspberrypi/pico-sdk) carries the RP2350pc box.
+- The plot files in `c/assets/tek/` have their sources and licences in its [README](c/assets/tek/README.md).
 
 ## Licence
 
