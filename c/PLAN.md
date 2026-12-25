@@ -167,7 +167,7 @@ A step is done only when all of these hold; a step that fails one is not reporte
   (manual section, the C# file and routine, or a measurement).
 - A feature copied from RetroTerm is copied from its code, read first, and the C# file is named
   in the comment. Nothing is drawn or named from memory.
-- Ronny runs the programs; Claude says exactly what to look at.
+- Ronny runs the programs; the session says exactly what to look at.
 
 ## Phase 5 - `ndtermx`
 
@@ -463,7 +463,7 @@ Order: bugs first, then cleanup, then new work.
 
 ## Open outside the phases
 
-Both Claude sessions in this repository work from this one plan (Ronny, 5 December 2026).
+Both work sessions in this repository work from this one plan (Ronny, 5 December 2026).
 
 - [x] The address is written as on the command line (`ndterm --ssh user@host`, `ndterm nd100
       2323`), never as `ssh://` or `telnet://` (Ronny, 5 December 2026). The URL forms are still

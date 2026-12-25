@@ -423,11 +423,12 @@ void rt_tdv_dle_byte(RtTerm *t, uint8_t byte)
 /* Attribute character: the three top bits of Y say which rendition, 2215 figure 4.1. */
 /*
  * The stored bytes of an attribute cell, by the 9 S firmware (U93 25F2, read in Ghidra
- * 10-DEC-2026, E:\Dev\HW\Tandberg\ghidra-command-lists.md open case 3): the byte gives a code by
- * its range, 20h-2Fh 2, 40h-4Fh 1, 50h-5Fh 4, 60h-6Fh 0Fh, 70h-7Eh 0, which is ORed with 10h and
- * stored with page 0Fh (00A9 and 009D). Measured: Y gives 14/0F, B 11/0F, A0h 12/0F, E1h 1F/0F
- * (spec/tdv2200/host-sequences.json A-so-y-si, A-so-si, A-high-*). 30h-3Fh go to 2658, which is
- * not read: those keep page and byte 0 (unknown).
+ * 10-DEC-2026; ghidra-command-lists.md, open case 3, in the Tandberg archive kept outside this
+ * repository): the byte gives a code by its range, 20h-2Fh 2, 40h-4Fh 1, 50h-5Fh 4, 60h-6Fh
+ * 0Fh, 70h-7Eh 0, which is ORed with 10h and stored with page 0Fh (00A9 and 009D). Measured: Y
+ * gives 14/0F, B 11/0F, A0h 12/0F, E1h 1F/0F (spec/tdv2200/host-sequences.json A-so-y-si,
+ * A-so-si, A-high-*). 30h-3Fh go to 2658, which is not read: those keep page and byte 0
+ * (unknown).
  */
 static void attribute_bytes(RtCell *cell, uint32_t y)
 {
