@@ -1,0 +1,102 @@
+# The settings of the docs site, https://retrocorelabs.github.io/ndtermx/
+#
+# Not built from here: gen_docs.py writes build/docs-site/mkdocs.yml, which reads this file with
+# INHERIT and adds the page tree. The pages are in build/docs-site/docs, also written by
+# gen_docs.py: copies of the Markdown files of the repository, and the reference pages it makes
+# from the C headers and the TypeScript source. The commands are in CONTRIBUTING.md,
+# "The documentation site".
+#
+# MkDocs with the Material theme, because the documentation is mainly guides and measured facts;
+# the reference pages come from our own script, which any site builder could publish.
+
+site_name: ndtermx
+site_description: >-
+  The Tandberg TDV 2200 terminal of the Norsk Data computers, in a shell window, a desktop
+  window, a web page and a box of its own.
+site_url: https://retrocorelabs.github.io/ndtermx/
+repo_url: https://github.com/RetroCoreLabs/ndtermx
+repo_name: RetroCoreLabs/ndtermx
+edit_uri: ""
+copyright: >-
+  MIT licence. <a href="https://github.com/RetroCoreLabs/ndtermx">Source on GitHub</a>
+
+theme:
+  name: material
+  language: en
+  logo: c/assets/ndtermx.svg
+  favicon: c/assets/ndtermx.ico
+  icon:
+    repo: fontawesome/brands/github
+  palette:
+    # follows the reader's system setting, with a switch in the header
+    - media: "(prefers-color-scheme)"
+      toggle:
+        icon: material/brightness-auto
+        name: Switch to light mode
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: black
+      accent: indigo
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: black
+      accent: indigo
+      toggle:
+        icon: material/brightness-4
+        name: Switch to system setting
+  features:
+    - navigation.indexes
+    - navigation.path
+    - navigation.top
+    - navigation.footer
+    - search.suggest
+    - search.highlight
+    - toc.follow
+    - content.code.copy
+
+extra_css:
+  - docs-site/extra.css
+
+plugins:
+  - search
+
+markdown_extensions:
+  - toc:
+      permalink: true
+      # the anchors github.com gives, so the same #links work in both places
+      slugify: !!python/object/apply:pymdownx.slugs.slugify
+        kwds:
+          case: lower
+  - tables
+  - attr_list
+  - md_in_html
+  - admonition
+  - footnotes
+  - def_list
+  - pymdownx.details
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.highlight:
+      use_pygments: true
+  - pymdownx.tasklist:
+      custom_checkbox: true
+  # GitHub indents a nested list by two spaces; plain MkDocs would flatten it
+  - mdx_truly_sane_lists:
+      nested_indent: 2
+
+# With --strict every warning fails the build.
+validation:
+  nav:
+    omitted_files: warn
+    not_found: warn
+  links:
+    not_found: warn
+    anchors: warn
+    absolute_links: warn
+    unrecognized_links: warn

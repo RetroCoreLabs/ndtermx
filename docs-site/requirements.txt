@@ -1,0 +1,8 @@
+# The docs site builder, pinned so that a build next month is the same as a build today.
+# Installed by .github/workflows/docs.yml, and for a local build into a venv outside the
+# repository (CONTRIBUTING.md, "The documentation site").
+mkdocs==1.6.1
+mkdocs-material==9.7.7
+pymdown-extensions==12.1
+Markdown==3.10.3
+mdx-truly-sane-lists==1.3

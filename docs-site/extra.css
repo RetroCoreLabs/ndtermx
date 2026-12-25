@@ -1,0 +1,32 @@
+/* The docs site's own rules on top of the Material theme.
+   Most are colours: the theme's small grey text, its dark links and some of its code colours are
+   just under the 4.5 to 1 contrast of WCAG AA (measured with check-contrast.js of the
+   repo-standards repository). */
+
+[data-md-color-scheme="default"] {
+  --md-default-fg-color--light: rgba(0, 0, 0, 0.64);
+}
+
+[data-md-color-scheme="slate"] {
+  --md-default-fg-color--light: hsla(225, 15%, 90%, 0.74);
+  --md-code-hl-number-color: #f09186;
+  --md-code-hl-constant-color: #b3a6f0;
+  /* the boxes of the diagrams are light in both schemes, so their text is dark in both */
+  --md-mermaid-label-fg-color: #000;
+  --md-mermaid-label-bg-color: #e3f2fd;
+}
+
+/* the theme sets the link colour for this pair, so the rule names the pair too */
+[data-md-color-scheme="slate"][data-md-color-primary="black"] {
+  --md-typeset-a-color: #8ab0f2;
+}
+
+[data-md-color-scheme] {
+  --md-footer-fg-color--lighter: rgba(255, 255, 255, 0.64);
+}
+
+/* a name in the first column of a table is not cut in two; the table scrolls when it must */
+.md-typeset td:first-child code {
+  word-break: normal;
+  white-space: nowrap;
+}

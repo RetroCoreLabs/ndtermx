@@ -61,6 +61,28 @@ c/              — The emulators as a C library, with its own tests (see README
 - Run `npm test` before submitting PRs
 - Run `npm run typecheck` to verify type safety
 
+## The documentation site
+
+https://retrocorelabs.github.io/ndtermx/ is built from this repository on every push to `main`
+(`.github/workflows/docs.yml`). To see a change first, from the repository root:
+
+```bash
+npm ci                                            # typedoc reads the TypeScript
+python3 -m venv build/venv              # once
+build/venv/bin/pip install -r docs-site/requirements.txt
+
+python3 docs-site/gen_docs.py                     # writes build/docs-site/
+build/venv/bin/mkdocs serve -f build/docs-site/mkdocs.yml
+```
+
+- A page is a Markdown file of the repository. A new one in `docs/`, `c/docs/`, `c/docs/rp2350pc/`
+  or `spec/tdv2200/` is on the site by itself; the lists of what is on and off are at the top of
+  `docs-site/gen_docs.py`. `git add` a new file first: only files git tracks are used.
+- The reference pages are written from the comments in the C headers and in the TypeScript
+  source. To change a text there, change the comment.
+- Before a push, build as the workflow does: a broken link fails it.
+  `build/venv/bin/mkdocs build --strict -f build/docs-site/mkdocs.yml -d ../site`
+
 ## Pull Requests
 
 1. Fork the repository
