@@ -86,6 +86,8 @@ jobs:
           mkdir -p "$STAGE"
           cp c/build-release/apps/ndterm c/build-release/apps/ndtermx "$STAGE/"
           cp c/README.md "$STAGE/"
+          # OpenSSL is not built in here: the programs use the system's libcrypto.so.3
+          sh c/tools/stage-licences.sh "$STAGE" pc SDL2=/usr/share/doc/libsdl2-dev/copyright
 
       # The folder is uploaded, not a zip: upload-artifact zips it once by itself.
       - uses: actions/upload-artifact@v4
@@ -137,6 +139,13 @@ jobs:
           mkdir -p "$STAGE"
           cp c/build-release/apps/ndterm.exe c/build-release/apps/ndtermx.exe "$STAGE/"
           cp c/README.md "$STAGE/"
+          # MSYS2's SDL2 is sdl2-compat with SDL 3 behind it; both are built in, and so is the
+          # MinGW runtime
+          L=/mingw64/share/licenses
+          sh c/tools/stage-licences.sh "$STAGE" pc \
+            sdl2-compat=$L/sdl2-compat/LICENSE.txt SDL3=$L/SDL3/LICENSE.txt \
+            libgcc=$L/libgcc/COPYING3 libgcc-exception=$L/libgcc/COPYING.RUNTIME \
+            mingw-w64=$L/crt/COPYING.MinGW-w64-runtime.txt winpthreads=$L/libwinpthread/COPYING
 
       # As nd100x: every DLL the programs need must be part of Windows; SDL and the MinGW runtime
       # are built in, so a missing DLL here means that did not happen.
@@ -194,6 +203,8 @@ jobs:
           mkdir -p "$STAGE"
           cp c/build-release/apps/ndterm c/build-release/apps/ndtermx "$STAGE/"
           cp c/README.md "$STAGE/"
+          # SDL is not built in here: Homebrew's package has only the shared library
+          sh c/tools/stage-licences.sh "$STAGE" pc OpenSSL="$(brew --prefix openssl@3)/LICENSE.txt"
           tar -C dist -czf dist/ndterm-macos-arm64.tar.gz ndterm-macos-arm64
 
       - uses: actions/upload-artifact@v4
@@ -267,6 +278,11 @@ jobs:
           mkdir -p "$STAGE"
           cp c/build-rp2350pc/ndtermx_rp2350pc.uf2 "$STAGE/"
           cp c/docs/rp2350pc/flashing.md "$STAGE/"
+          sh c/tools/stage-licences.sh "$STAGE" board pico-sdk="$PICO_SDK_PATH/LICENSE.TXT" \
+            printf="$PICO_SDK_PATH/src/rp2_common/pico_printf/LICENSE" \
+            TinyUSB="$(echo c/build-rp2350pc/tinyusb-*/LICENSE)" \
+            FatFs="$(echo c/build-rp2350pc/fatfs-*/LICENSE.txt)" \
+            newlib=/usr/share/doc/libnewlib-arm-none-eabi/copyright
 
       - uses: actions/upload-artifact@v4
         with:
