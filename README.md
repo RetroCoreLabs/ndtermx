@@ -90,11 +90,12 @@ a real host.
 | # | Requirement | Needed for | How to check |
 |---|---|---|---|
 | P1 | CMake 3.16 or newer and a C11 compiler (gcc or clang) | every C program | `cmake --version` |
-| P2 | SDL 2 | ndtermx | `sdl2-config --version` |
+| P2 | SDL 2 (on Windows `sdl2-compat`, which stands in for it) | ndtermx | `sdl2-config --version` |
 | P3 | OpenSSL (not on Windows, which uses its own crypto) | SSH connections | `openssl version` |
 | P4 | The git submodules (SDL_ttf with FreeType, libssh2) | ndtermx fonts, SSH | `git submodule status` |
 | P5 | The Raspberry Pi pico-sdk, `PICO_SDK_PATH` set | the RP2350pc build | `echo $PICO_SDK_PATH` |
 | P6 | Node.js 20 or 22 | the web library | `node --version` |
+| P7 | On Windows: Windows 10 or later, 64-bit, and [MSYS2](https://www.msys2.org) with its CLANG64 environment | the programs on Windows | `echo $MSYSTEM` says `CLANG64` |
 
 ## Quick start
 
@@ -108,6 +109,19 @@ cmake -S c -B c/build -DCMAKE_BUILD_TYPE=Release
 cmake --build c/build
 c/build/apps/ndterm nd100 23          # telnet to a host named nd100
 c/build/apps/ndtermx --ssh user@host  # the window program, by SSH
+```
+
+On Windows, install [MSYS2](https://www.msys2.org), open "MSYS2 CLANG64" from the Start menu
+(not one of the other MSYS2 windows) and type:
+
+```bash
+pacman -Syu                           # if the window closes, open it again and repeat
+pacman -S --needed git mingw-w64-clang-x86_64-{clang,cmake,ninja,sdl2-compat}
+git clone --recursive https://github.com/RetroCoreLabs/ndtermx.git
+cd ndtermx
+cmake -S c -B c/build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build c/build
+c/build/apps/ndtermx.exe nd100 23
 ```
 
 F12 opens the menu in every program.

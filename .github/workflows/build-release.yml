@@ -4,7 +4,7 @@
 # Built after the workflows of nd100x (.github/workflows/build-release.yml) and the TIKI-100
 # emulator (.github/workflows/release.yml): Linux x64 and arm64 on GitHub's own runners, the
 # Olimex RP2350pc board firmware (.uf2) with the pico-sdk,
-# Windows x64 in MSYS2 MINGW64, macOS with SDL2 from Homebrew. SDL 2 is built into ndtermx
+# Windows x64 in MSYS2 CLANG64, macOS with SDL 2 built from source. SDL 2 is built into ndtermx
 # (c/apps/CMakeLists.txt), so each program is one file. The BSDs have no GitHub runner; each runs in a virtual machine (the vmactions
 # actions) on a Linux runner.
 #
