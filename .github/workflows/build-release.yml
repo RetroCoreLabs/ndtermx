@@ -181,9 +181,12 @@ jobs:
     name: Build macos-arm64
     permissions:
       contents: write # to add its file to the release
-    # Only on a release tag (Ronny, 24 December 2026): GitHub often gives this job no machine, it is
-    # cancelled after 15 minutes with no steps, and every push then mailed a failed run.
-    if: startsWith(github.ref, 'refs/tags/v')
+    # Turned off (Ronny, 25 December 2026): GitHub gave this job no macOS arm64 machine again on
+    # the v0.3.0 release ("capacity constraints"), it was cancelled after 15 minutes with no
+    # steps, and the release run counted as failed. The job is kept as it is; to build macOS
+    # again, put back the line below this comment:
+    #   if: startsWith(github.ref, 'refs/tags/v')
+    if: false
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
