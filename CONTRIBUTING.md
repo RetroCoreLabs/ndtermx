@@ -82,7 +82,7 @@ of real hosts on a hidden display. After a change to how a screen looks, make th
 
 ```bash
 make programs && python3 c/tools/make-pictures.py       # demo.gif, charts.gif, ndtermx.png, ndterm.png (Linux)
-make build && node test/screenshots/make-web-picture.mjs      # web.png
+make build && python3 c/tools/make-pictures.py web       # web.png, needs Node.js too
 ```
 
 ## The documentation site

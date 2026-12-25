@@ -4,6 +4,7 @@ make-pictures.py - the pictures of the README and the guides, taken from the pro
 
     make programs                              # c/build-release/apps
     python3 c/tools/make-pictures.py           # writes docs/images/readme/
+    make build && python3 c/tools/make-pictures.py web    # the web terminal; needs Node.js
 
 Each program runs on an X display of its own that nobody sees (Xvfb), so no desktop is touched.
 What it shows was sent by real hosts: the recordings in c/tests/host and c/tests/tek/notis-bg, and
@@ -183,27 +184,72 @@ class Display:
         self.server.wait(timeout=10)
 
 
-def frame(picture, title, icon):
-    """The picture in a window frame as Windows draws it: a dark title bar with the program's icon
-    and title at the left, the buttons for minimize, maximize and close at the right."""
-    bar, edge, button = 32, 1, 46
-    face, line, ink = (32, 32, 32), (96, 96, 96), (240, 240, 240)
-    width, height = picture.width + 2 * edge, picture.height + bar + edge
-    out = Image.new("RGB", (width, height), face)
-    draw = ImageDraw.Draw(out)
-    draw.rectangle((0, 0, width - 1, height - 1), outline=line)
-    out.paste(picture, (edge, bar))
-    left = 12
+FACE, EDGE, INK = (32, 32, 32), (96, 96, 96), (240, 240, 240)  # title bar, border, text and signs
+BAR_HEIGHT = 32
+
+
+def label(out, left, middle, title, icon):
+    """The icon and the name of a program, from `left` and round the height `middle`."""
     small = Image.open(os.path.join(ROOT, icon)).convert("RGBA").resize((18, 18), Image.Resampling.LANCZOS)
-    out.paste(small, (left, (bar - 18) // 2), small)
-    left += 26
-    draw.text((left, bar // 2), title, fill=ink, font=ImageFont.truetype("DejaVuSans.ttf", 12), anchor="lm")
-    y, r = bar // 2, 5
-    x = [width - edge - button * n + button // 2 for n in (3, 2, 1)]
-    draw.line((x[0] - r, y, x[0] + r, y), fill=ink)
-    draw.rectangle((x[1] - r, y - r, x[1] + r, y + r), outline=ink)
-    draw.line((x[2] - r, y - r, x[2] + r, y + r), fill=ink)
-    draw.line((x[2] - r, y + r, x[2] + r, y - r), fill=ink)
+    out.paste(small, (left, middle - 9), small)
+    text(out, left + 26, middle, title)
+
+
+def text(out, left, middle, words):
+    ImageDraw.Draw(out).text((left, middle), words, fill=INK, font=ImageFont.truetype("DejaVuSans.ttf", 12),
+                             anchor="lm")
+
+
+def window(picture, bar):
+    """The picture in a window as Windows draws it, under an empty bar `bar` dots high: a thin
+    border, and the buttons for minimize, maximize and close at the top right."""
+    button = 46
+    width, height = picture.width + 2, picture.height + bar + 1
+    out = Image.new("RGB", (width, height), FACE)
+    draw = ImageDraw.Draw(out)
+    draw.rectangle((0, 0, width - 1, height - 1), outline=EDGE)
+    out.paste(picture, (1, bar))
+    y, r = BAR_HEIGHT // 2, 5
+    x = [width - 1 - button * n + button // 2 for n in (3, 2, 1)]
+    draw.line((x[0] - r, y, x[0] + r, y), fill=INK)
+    draw.rectangle((x[1] - r, y - r, x[1] + r, y + r), outline=INK)
+    cross(draw, x[2], y, r)
+    return out
+
+
+def cross(draw, x, y, r):
+    draw.line((x - r, y - r, x + r, y + r), fill=INK)
+    draw.line((x - r, y + r, x + r, y - r), fill=INK)
+
+
+def frame(picture, title, icon):
+    """The picture in the window of a program with this title and icon."""
+    out = window(picture, BAR_HEIGHT)
+    label(out, 12, BAR_HEIGHT // 2, title, icon)
+    return out
+
+
+def browser_frame(picture, title, icon, address):
+    """The picture in the window of a web browser: a tab with the title of the page, and under it
+    the buttons for back, forward and reload, and the address."""
+    tools, tab, light = 40, 230, (53, 54, 58)
+    out = window(picture, BAR_HEIGHT + tools)
+    draw = ImageDraw.Draw(out)
+    draw.rounded_rectangle((8, 5, 8 + tab, BAR_HEIGHT + 8), 8, fill=light)
+    draw.rectangle((1, BAR_HEIGHT, out.width - 2, BAR_HEIGHT + tools - 1), fill=light)
+    label(out, 18, 19, title, icon)
+    cross(draw, tab - 8, 19, 4)
+    x, y = tab + 26, 19  # the plus for a new tab
+    draw.line((x - 5, y, x + 5, y), fill=INK)
+    draw.line((x, y - 5, x, y + 5), fill=INK)
+    y = BAR_HEIGHT + tools // 2
+    for x, way in ((24, -1), (60, 1)):  # the arrows for back and forward
+        draw.line((x - 6, y, x + 6, y), fill=INK, width=2)
+        draw.line((x + way, y - 5, x + way * 6, y, x + way, y + 5), fill=INK, width=2)
+    draw.arc((90, y - 6, 102, y + 6), 30, 320, fill=INK, width=2)  # reload
+    draw.polygon((103, y - 7, 103, y - 1, 97, y - 1), fill=INK)
+    draw.rounded_rectangle((122, y - 14, out.width - 16, y + 14), 14, fill=FACE)
+    text(out, 138, y, address)
     return out
 
 
@@ -262,7 +308,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--apps", default="c/build-release/apps", help="folder of ndterm and ndtermx")
     ap.add_argument("--out", default="docs/images/readme", help="where the pictures go")
-    ap.add_argument("only", nargs="*", help="demo, charts, ndtermx, ndterm; all when not given")
+    ap.add_argument("only", nargs="*", help="demo, charts, ndtermx, ndterm; all four when not given. Or web")
     a = ap.parse_args()
     apps = os.path.join(ROOT, a.apps)
     out = os.path.join(ROOT, a.out)
@@ -285,6 +331,12 @@ def main():
                     apps + "/ndterm", "--exec"] + host((S3, 40000, 30)), (900, 600), 4, 1,
                    "ndterm", NDTERM_ICON)
         film[-1].save(out + "/ndterm.png", optimize=True)
+    if "web" in a.only:
+        with tempfile.TemporaryDirectory() as folder:
+            page = folder + "/page.png"
+            subprocess.run(["node", "test/screenshots/make-web-picture.mjs", page], cwd=ROOT, check=True)
+            picture = Image.open(page).convert("RGB")
+        browser_frame(picture, "ndtermx web demo", ICON, "localhost:3000").save(out + "/web.png", optimize=True)
     return 0
 
 

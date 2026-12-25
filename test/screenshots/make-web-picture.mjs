@@ -2,7 +2,9 @@
  * The picture of the web terminal in the README: the demo page in a headless browser, showing
  * the SINTRAN screen recorded in c/tests/host. Needs a built dist/ (npm run build).
  *
- *   node test/screenshots/make-web-picture.mjs [FILE.png]
+ *   node test/screenshots/make-web-picture.mjs FILE.png
+ *
+ * c/tools/make-pictures.py web runs this and puts the browser window round the picture.
  */
 import { readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
@@ -10,7 +12,8 @@ import puppeteer from 'puppeteer';
 import '../../demo/serve.mjs'; // starts the demo server
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
-const file = process.argv[2] || root + 'docs/images/readme/web.png';
+const file = process.argv[2];
+if (!file) throw new Error('usage: make-web-picture.mjs FILE.png');
 const bytes = [...readFileSync(root + 'c/tests/host/s3-config-type93.bin')];
 
 const browser = await puppeteer.launch({ headless: true });
