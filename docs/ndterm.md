@@ -99,7 +99,7 @@ F12 opens it. Up, Down and Return choose, Esc goes back one page, F12 closes it.
 
 **The Config page of ndterm's menu**, over a SINTRAN screen.
 
-![The Config page of the ndterm menu: emulation, keyboard language, local echo, what Enter sends, PUSH keys, ALT keys, status bar, screen saver and data log.](images/guides/ndterm-config.png)
+![The Config page of the ndterm menu: emulation, keyboard language, local echo, what Enter sends, PUSH keys, ALT keys, status bar and data log.](images/guides/ndterm-config.png)
 
 | Page | What is there |
 |---|---|
@@ -121,8 +121,6 @@ F12 opens it. Up, Down and Return choose, Esc goes back one page, F12 closes it.
 | ALT keys | Which TDV key each Alt key presses |
 | Status bar | The two lines at the bottom, on or off |
 | Data log | Writes every byte in and out to a file, with the time |
-
-The rows for the screen saver change nothing in ndterm: only the RP2350pc board draws the screen savers.
 
 ## The keys
 

@@ -87,7 +87,7 @@ F12 opens it. Up, Down and Return choose, Esc goes back one page, F12 closes it.
 
 **The Config page of ndtermx's menu.**
 
-![The Config page of the ndtermx menu: emulation, keyboard language, local echo, what Enter sends, PUSH keys, ALT keys, colours, screen font, show keyboard, status bar, screen saver and data log.](images/guides/ndtermx-config.png)
+![The Config page of the ndtermx menu: emulation, keyboard language, local echo, what Enter sends, PUSH keys, ALT keys, colours, screen font, show keyboard, status bar and data log.](images/guides/ndtermx-config.png)
 
 | Page | What is there |
 |---|---|
@@ -112,8 +112,6 @@ F12 opens it. Up, Down and Return choose, Esc goes back one page, F12 closes it.
 | Show keyboard | The same as Shift+F11 |
 | Status bar | The lines at the bottom, on or off |
 | Data log | Writes every byte in and out to a file, with the time |
-
-The rows for the screen saver change nothing in ndtermx: only the RP2350pc board draws the screen savers.
 
 ## The keys
 

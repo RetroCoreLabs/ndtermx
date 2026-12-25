@@ -411,7 +411,8 @@ static void test_menu(void)
 
     /* Config: the Status bar row turns it off, and the menu stays on the row. On the PC the
        rows are Emulation, Keyboard language, Local echo, Enter sends, PUSH keys, ALT keys,
-       Status bar, Screen saver, Data log. */
+       Status bar, Data log. The two screen saver rows are only on the board, the one program
+       that draws a saver (Ronny, 25 December 2026). */
     menu_open(&menu, MENU_PAGE_MAIN);
     for (int i = 0; i < 5; i++)
     {
@@ -420,6 +421,8 @@ static void test_menu(void)
     CHECK_INT(menu_key(&menu, RT_HOST_RETURN), MENU_NONE);
     CHECK(menu_draw(&menu, 25, 80, box, sizeof box) > 0u);
     CHECK(strstr(box, "Status bar        : on") != NULL);
+    CHECK(strstr(box, "Screen saver") == NULL);
+    CHECK(strstr(box, "Saver starts") == NULL);
     for (int i = 0; i < 6; i++)
     {
         CHECK_INT(menu_key(&menu, RT_HOST_DOWN), MENU_NONE);

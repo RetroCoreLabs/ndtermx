@@ -27,6 +27,8 @@
 
 ### Fixes
 
+- ndterm and ndtermx: the Config page no longer shows the two screen saver rows; only the RP2350pc board
+  draws a screen saver
 - ndterm: the F12 menu no longer leaves pieces of a higher box round a lower one (the main menu, then Send)
 - C library, TDV 2200: `CSI n SP @` and `CSI n SP A` move the columns left and right (SL and SR,
   ND-1200 5.69 and 5.70), 40 columns when no number is given

@@ -293,7 +293,8 @@ void menu_message(Menu *menu, const char *text)
 
 /* Whether the program gives a row that is not a group row, whatever group is shown.
    Disconnect only while connected (there is no Connect row: Hosts has Quick connect); Colours,
-   Screen font and Keyboard only in a program that draws itself (ndtermx). */
+   Screen font and Keyboard only in a program that draws itself (ndtermx); the two screen saver
+   rows only on a board, because ndterm and ndtermx draw no saver. */
 static bool leaf_shown(const Menu *menu, int item)
 {
     const bool drawn = (item == ITEM_COLOURS) || (item == ITEM_FONT) || (item == ITEM_KEYBOARD);
@@ -309,6 +310,8 @@ static bool leaf_shown(const Menu *menu, int item)
                             ((item == ITEM_LOG) && (menu->log_lines == NULL)) ||
                             ((item == ITEM_PCKEYBOARD) && !menu->is_board) ||
                             ((item == ITEM_MOUSESPEED) && !menu->is_board) ||
+                            ((item == ITEM_SAVER) && !menu->is_board) || /* only it draws one */
+                            ((item == ITEM_SAVERWAIT) && !menu->is_board) ||
                             ((item == ITEM_STORAGE) && !menu->is_board) ||
                             ((item == ITEM_KERMIT_RECEIVE) && !menu->is_board) ||
                             ((item == ITEM_KERMITAUTO) && !menu->is_board) ||

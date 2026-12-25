@@ -223,7 +223,6 @@ The RP2350pc firmware: see [ndtermx RP2350pc](docs/ndtermx-rp2350pc.md). The web
 
 - What a host prints on the terminal's printer (CSI i) is counted but not saved by ndterm, ndtermx and the board.
   The demo page of the web library shows it and saves it.
-- The menu of ndterm and ndtermx has rows for the screen saver, but only the RP2350pc board draws one.
 - There is no download for macOS or the BSDs; build from source there.
 - The web library is not on npm; build it from this repository.
 
