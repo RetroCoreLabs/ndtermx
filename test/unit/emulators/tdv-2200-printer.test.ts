@@ -62,6 +62,12 @@ describe('TDV 2200 print screen, CSI i', () => {
     expect(printed('AB  C\x1b[H\x1b[0i')).toBe(paper('', 'AB  C', ''));
   });
 
+  it('an attribute mark (SO Y SI in Graphic Rendition Attr., stored 14/0F) prints as a blank', () => {
+    // c/tests/test_tdv.c print_screen_bytes, with Attr. set by CSI 62 l instead of the set-up;
+    // the cleared cells between A and B (stored 00) are blanks too
+    expect(printed('\x1b[62lA\x0eY\x0fB\x1b[1;6HC\x1b[i')).toBe(paper('', 'A B  C', ''));
+  });
+
   it('a national position goes through the printer table 9A16 (Norwegian [ stored 02, printed 5B)', () => {
     expect(printed('\x1b%N[x]\x1b[i')).toBe(paper('', '[x]', ''));
   });

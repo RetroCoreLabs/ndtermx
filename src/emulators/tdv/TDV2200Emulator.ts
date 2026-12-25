@@ -17,6 +17,9 @@ import { TDVDCSHandler } from './components/TDVDCSHandler';
 import { TDVCharacterSetType, CHARSET_TYPE_TO_FONTNUM } from './components/TDVCharacterSets';
 import { LINE_SIZE_ATTRIBUTES } from '../TerminalEmulatorBase';
 import { TerminalCell } from '../../buffer/TerminalCell';
+import { TerminalColor } from '../../buffer/TerminalColor';
+import { CharacterAttributes } from '../../buffer/CharacterAttributes';
+import { ParserState } from '../../parser/ParserState';
 import { PAGE_FONT_FIRST } from '../../fonts/FontTDV2200';
 import { NATIONAL_POSITIONS, NATIONAL_STORE, PRINTER_TABLE } from './TDV2200NationalStore';
 
@@ -111,6 +114,19 @@ export class TDV2200Emulator extends TDVEmulatorBase {
    */
   private _grm = 2;
 
+  /**
+   * SO came and SI has not yet, with Graphic Rendition Attr. or Underline (shift_code in
+   * c/src/tdv2200.c, 2215 4.2.3). In Attr. each byte 20h-7Eh is then an attribute mark; in
+   * Underline the characters take the UR rendition. In SGR, SO and SI keep their G1 / G0 meaning.
+   */
+  private _soActive = false;
+
+  /**
+   * The Underline Representation set-up (5F2C, mode 56): 0 to 13, the 14 renditions of 2215 8.7.1
+   * note 3; CSI 56 h steps it up and stays at 13, CSI 56 l sets 0 (tdv.ur in c/src/tdv_modes.c).
+   */
+  private _ur = 0;
+
   constructor(width: number = 80, height: number = 24, maxScrollback: number = 1000) {
     super(width, height, maxScrollback);
     this._iso646Handler = new TDVISO646VariantHandler();
@@ -171,6 +187,8 @@ export class TDV2200Emulator extends TDVEmulatorBase {
     this._relayOn = false;
     this._relayHeld = 0;
     this._grm = 2;
+    this._soActive = false;
+    this._ur = 0; // the C library's reset clears tdv, ur with it (c/src/term.c)
     if (this._characterSetManager) this._characterSetManager.reset();
     if (this._compatibilityHandler) this._compatibilityHandler.reset();
     if (this._dcsHandler) this._dcsHandler.reset();
@@ -218,10 +236,18 @@ export class TDV2200Emulator extends TDVEmulatorBase {
       case 0x16: // SYN: lamps 1 to 3 out with Clear Lamps Both or Syn, lamp 4 kept, case 5
         if (this.clearLamps !== 1) this.lampsOneToThreeOut(); // Key: only the CLEAR key does it
         return;
-      case 0x0E: // SO — Shift Out to G1
+      case 0x0E: // SO — Shift Out to G1; in Attr. and Underline the start of marks or underline
+        if (this._grm !== 2) {
+          this._soActive = true; // shift_code, 2215 4.2.3
+          return;
+        }
         this._invokedCharacterSet = 1;
         return;
-      case 0x0F: // SI — Shift In to G0
+      case 0x0F: // SI — Shift In to G0; in Attr. and Underline the end of SO
+        if (this._grm !== 2) {
+          this._soActive = false;
+          return;
+        }
         this._invokedCharacterSet = 0;
         return;
     }
@@ -308,6 +334,7 @@ export class TDV2200Emulator extends TDVEmulatorBase {
       if (parser.getRawParam(i) === 54) this.marginBell = !enable; // 2215 8.7.1: RM on, SM off
       if (parser.getRawParam(i) === 69) this.printerMode = enable ? Math.min(this.printerMode + 1, 2) : 0;
       if (parser.getRawParam(i) === 72) this.printerFormFeed = enable ? Math.min(this.printerFormFeed + 1, 3) : 0;
+      if (parser.getRawParam(i) === 56) this._ur = enable ? Math.min(this._ur + 1, 13) : 0;
       if (parser.getRawParam(i) === 61) this.clearLamps = enable ? Math.min(this.clearLamps + 1, 2) : 0;
       if (parser.getRawParam(i) === 62) {
         // A change of Graphic Rendition Mode erases the screen and puts the cursor home: CSI 62 l
@@ -316,6 +343,9 @@ export class TDV2200Emulator extends TDVEmulatorBase {
         const was = this._grm;
         this._grm = enable ? Math.min(this._grm + 1, 2) : 0;
         if (this._grm !== was) {
+          // rt_tdv_set_grm: SO ends and the rendition goes back to normal
+          this._soActive = false;
+          this.currentAttributes = CharacterAttributes.None;
           this.erasePage();
           this.cursorHome();
         }
@@ -334,7 +364,179 @@ export class TDV2200Emulator extends TDVEmulatorBase {
     const here = row * this.width + col;
     const end = Math.min(here + count, this.width * this.height);
     for (let at = here; at < end; at++) {
+      // Attr.: the erase stops at the first attribute mark (erase_span in c/src/tdv_edit.c)
+      if (this._grm === 0 && this.isAttributeMark(Math.floor(at / this.width), at % this.width)) return;
       this.buffer.setCell(Math.floor(at / this.width), at % this.width, TerminalCell.space());
+    }
+  }
+
+  /** True when the cell is an attribute mark of Graphic Rendition Attr. (SO Y SI). */
+  isAttributeMark(row: number, col: number): boolean {
+    return this.buffer.getCellRef(row, col).fieldAttribute !== 0;
+  }
+
+  /** CSI m only in Graphic Rendition SGR; in Attr. and Underline it is not carried out (rt_tdv_sgr). */
+  protected override handleSgr(parser: EscapeSequenceParser): void {
+    if (this._grm !== 2) return;
+    super.handleSgr(parser);
+  }
+
+  /**
+   * ED in Attr.: from the cursor, from the start or the whole screen, but only up to the first
+   * attribute mark (erase_display and erase_span in c/src/tdv_edit.c). With no mark in the way
+   * it is the ordinary erase.
+   */
+  protected override handleEraseInDisplay(mode: number): void {
+    const here = this.cursor.row * this.width + this.cursor.column;
+    const last = this.width * this.height - 1;
+    if (this._grm !== 0 || mode > 2
+      || !this.eraseUpToMark(mode === 0 ? here : 0, mode === 1 ? here : last)) {
+      super.handleEraseInDisplay(mode);
+    }
+  }
+
+  /** EL in Attr.: as ED, inside the cursor's row (erase_line in c/src/tdv_edit.c). */
+  protected override handleEraseInLine(mode: number): void {
+    const start = this.cursor.row * this.width;
+    const here = start + this.cursor.column;
+    if (this._grm !== 0 || mode > 2
+      || !this.eraseUpToMark(mode === 0 ? here : start, mode === 1 ? here : start + this.width - 1)) {
+      super.handleEraseInLine(mode);
+    }
+  }
+
+  /**
+   * Erases the screen positions from to to, both included, if an attribute mark is among them:
+   * up to the place before it, and true. False, erasing nothing, when there is no mark, so the
+   * caller does its ordinary erase.
+   */
+  private eraseUpToMark(from: number, to: number): boolean {
+    let stop = -1;
+    for (let at = from; at <= to; at++) {
+      if (this.isAttributeMark(Math.floor(at / this.width), at % this.width)) {
+        stop = at;
+        break;
+      }
+    }
+    if (stop < 0) return false;
+    for (let at = from; at < stop; at++) {
+      this.buffer.setCell(Math.floor(at / this.width), at % this.width, TerminalCell.space());
+    }
+    return true;
+  }
+
+  /**
+   * The last column ICH and DCH may move in Attr.: the place before the first mark from the cursor
+   * on, else the end of the line (shift_end in c/src/tdv_edit.c). Less than the cursor's column
+   * when the cursor is on a mark: then nothing moves.
+   */
+  private shiftEnd(row: number, col: number): number {
+    for (let c = col; c < this.width; c++) {
+      if (this.isAttributeMark(row, c)) return c - 1;
+    }
+    return this.width - 1;
+  }
+
+  /** ICH; in Attr. only up to the place before a mark (edit_chars, rt_insert_cells). */
+  protected override insertCharacters(row: number, col: number, count: number): void {
+    if (this._grm !== 0) {
+      super.insertCharacters(row, col, count);
+      return;
+    }
+    const end = this.shiftEnd(row, col);
+    if (end < col) return;
+    const n = Math.min(count, end - col + 1);
+    for (let c = end; c >= col + n; c--) this.buffer.setCell(row, c, this.buffer.getCell(row, c - n));
+    for (let c = col; c < col + n; c++) this.buffer.setCell(row, c, TerminalCell.space());
+  }
+
+  /** DCH; in Attr. only up to the place before a mark (edit_chars, rt_delete_cells). */
+  protected override deleteCharacters(row: number, col: number, count: number): void {
+    if (this._grm !== 0) {
+      super.deleteCharacters(row, col, count);
+      return;
+    }
+    const end = this.shiftEnd(row, col);
+    if (end < col) return;
+    const n = Math.min(count, end - col + 1);
+    for (let c = col; c <= end - n; c++) this.buffer.setCell(row, c, this.buffer.getCell(row, c + n));
+    for (let c = end - n + 1; c <= end; c++) this.buffer.setCell(row, c, TerminalCell.space());
+  }
+
+  /**
+   * IL and DL in Attr. (edit_lines in c/src/tdv_edit.c): nothing on a row with a mark, and the
+   * lines move only down to the row before the next row with one. The cursor stays in its column
+   * (measured, host-sequences.json B-csi-4C and B-csi-4D). This emulator has no Vertical Editing
+   * Mode (mode 7), so the lines always follow the cursor.
+   */
+  private editLinesInAttributeMode(insert: boolean, count: number): void {
+    const row = this.cursor.row;
+    if (row < this.scrollTop || row > this.scrollBottom || this.rowHasMark(row)) return;
+    let last = this.scrollBottom;
+    for (let r = row + 1; r <= last; r++) {
+      if (this.rowHasMark(r)) {
+        last = r - 1;
+        break;
+      }
+    }
+    const n = Math.min(count, last - row + 1);
+    if (insert) this.buffer.insertLines(row, n, last);
+    else this.buffer.deleteLines(row, n, last);
+  }
+
+  private rowHasMark(row: number): boolean {
+    for (let c = 0; c < this.width; c++) {
+      if (this.isAttributeMark(row, c)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * An attribute mark at the cursor (rt_tdv_attribute and attribute_bytes in c/src/tdv2200.c):
+   * a blank cell, the rendition by the top three bits of y (2215 figure 4.1: 20h-2Fh low
+   * intensity, 30h-3Fh blink, 40h-4Fh inverse, 50h-5Fh underline, 60h-6Fh invisible, 70h-7Eh
+   * normal), stored 10h + code (U93 25F2: 2, -, 1, 4, 0Fh, 0) with attribute byte 0Fh. 30h-3Fh go
+   * to 2658, which is not read: those keep the stored bytes 0. This emulator keeps only the top
+   * two bits of the attribute byte (tdvStored), so the mark itself (fieldAttribute, 1 + the row
+   * of figure 4.1) stands for its low six bits 0Fh. The margin bell is checked and the cursor
+   * moves on, as for a character.
+   */
+  private writeMark(y: number): void {
+    const index = ((y >>> 4) & 0x07) - 2;
+    const code = MARK_CODE[index];
+    this.resolveWrap();
+    const cell = this.buffer.getCellRef(this.cursor.row, this.cursor.column);
+    cell.codepoint = 0x20;
+    cell.attributes = MARK_RENDITION[index] | (cell.attributes & LINE_SIZE_ATTRIBUTES);
+    cell.foreground = TerminalColor.Default;
+    cell.background = TerminalColor.Default;
+    cell.fontNumber = 0;
+    cell.characterSet = 0;
+    cell.tdvNationalByte = -1;
+    cell.tdvStored = code < 0 ? 0 : (code | 0x10);
+    cell.fieldAttribute = index + 1;
+    if (this.marginBell && this.cursor.column === 71 && !cell.doubleWidth) this.onBell.fire();
+    if (this.cursor.column < this.width - 1) {
+      this.cursor.column = this.cursor.column + 1;
+    } else if (this.autoWrapMode) {
+      this.cursor.wrapPending = true;
+    }
+  }
+
+  /**
+   * Attr.: every cell takes the rendition of the last mark before it, over the row ends; the
+   * cells before the first mark are normal (rt_tdv_refresh_fields in c/src/tdv_edit.c). The C
+   * library runs it after a piece of host data that changed a cell; every change of a cell there
+   * marks the fields to be worked out again, so this is run after every piece in Attr.
+   */
+  private refreshFields(): void {
+    let attrs: number = CharacterAttributes.None;
+    for (let row = 0; row < this.height; row++) {
+      for (let col = 0; col < this.width; col++) {
+        const cell = this.buffer.getCellRef(row, col);
+        if (cell.fieldAttribute !== 0) attrs = MARK_RENDITION[cell.fieldAttribute - 1];
+        cell.attributes = attrs | (cell.attributes & LINE_SIZE_ATTRIBUTES);
+      }
     }
   }
 
@@ -356,6 +558,13 @@ export class TDV2200Emulator extends TDVEmulatorBase {
           return;
         }
       }
+    }
+
+    // IL and DL in Graphic Rendition Attr.: bounded by the attribute marks
+    if (this._grm === 0 && privateMarker === 0 && parser.getIntermediates().length === 0
+      && (finalByte === 0x4C || finalByte === 0x4D)) {
+      this.editLinesInAttributeMode(finalByte === 0x4C, parser.getParam(0, 1));
+      return;
     }
 
     // Step 3: Handle TDV2200-specific sequences
@@ -528,6 +737,11 @@ export class TDV2200Emulator extends TDVEmulatorBase {
   }
 
   protected override handleCharacter(codepoint: number): void {
+    // Attr. between SO and SI: every byte 20h-7Eh is an attribute mark (rt_tdv_print)
+    if (this._grm === 0 && this._soActive && codepoint >= 0x20 && codepoint <= 0x7E) {
+      this.writeMark(codepoint);
+      return;
+    }
     // Save cursor position before writing
     const row = this.cursor.row;
     const col = this.cursor.column;
@@ -596,7 +810,14 @@ export class TDV2200Emulator extends TDVEmulatorBase {
     // Write to buffer
     const cell = this.buffer.getCellRef(this.cursor.row, this.cursor.column);
     cell.codepoint = mappedCodepoint;
-    cell.attributes = this.currentAttributes | (cell.attributes & LINE_SIZE_ATTRIBUTES);
+    // write_attrs: in Underline the characters between SO and SI take the UR rendition and the
+    // others none; a wide line shows none (2215 7.8.5)
+    const lineSize = cell.attributes & LINE_SIZE_ATTRIBUTES;
+    const shown = this._grm === 1
+      ? (this._soActive && lineSize === 0 ? UR_RENDITION[this._ur] : CharacterAttributes.None)
+      : this.currentAttributes;
+    cell.attributes = shown | lineSize;
+    cell.fieldAttribute = 0; // a character written over a mark ends the mark
     cell.foreground = this.currentForeground;
     cell.background = this.currentBackground;
     cell.fontNumber = fontNumber;
@@ -640,10 +861,19 @@ export class TDV2200Emulator extends TDVEmulatorBase {
         this._waiting.push(byte);
       } else if (this._relayOn) {
         this.relayByte(byte);
+      } else if (this._grm === 0 && byte >= 0x80) {
+        // State A: bit 7 is dropped (U93 2320) and 20h-7Eh in ground go through the SO mapping
+        // 25F2 to a mark (measured, A-high-*: A0h stores 12/0F, C1h 11/0F); the parser.c rule
+        const low = byte & 0x7F;
+        if (this.parser.state === ParserState.Ground && low >= 0x20 && low <= 0x7E) this.writeMark(low);
+        else this.parser.processOneByte(low);
+      } else if (byte === 0x1B && this._grm === 0 && this._soActive) {
+        // 2215 4.2.3: ESC between SO and SI is ignored
       } else {
         this.parser.processOneByte(byte);
       }
     }
+    if (this._grm === 0) this.refreshFields();
     this.onInvalidated.fire();
   }
 
@@ -684,8 +914,9 @@ export class TDV2200Emulator extends TDVEmulatorBase {
    * One cell as print screen sees it, U32 994F-997F: the byte to send, or -1 for a blank. Pages 2
    * and 3 are blanks; page 1 goes through printerByte; page 0 sends the stored character, except
    * below 21h or from 80h up (printed_byte). A cell with no stored bytes is a cleared one, stored
-   * 00, so a blank. The attribute marks of Graphic Rendition Attr. (stored 0Fh) are not built in
-   * this emulator, so that rule of printed_byte has nothing to act on here.
+   * 00, so a blank. An attribute mark of Graphic Rendition Attr. is a blank too: printed_byte
+   * names it by its attribute byte 0Fh, and since its character byte is 10h-1Fh (or 00 for 30h-3Fh)
+   * with the top two bits 0, the rule for page 0 already gives a blank here (writeMark).
    */
   private printedByte(cell: TerminalCell): number {
     const stored = cell.tdvStored;
@@ -945,3 +1176,25 @@ export class TDV2200Emulator extends TDVEmulatorBase {
   /** Get the DCS handler (for testing) */
   get dcsHandler(): TDVDCSHandler { return this._dcsHandler; }
 }
+
+/**
+ * The rendition of an attribute mark by the top three bits of its byte less 2 (2215 figure 4.1):
+ * low intensity, blink, inverse, underline, invisible, normal (k_rendition in c/src/tdv2200.c).
+ */
+const MARK_RENDITION: readonly number[] = [
+  CharacterAttributes.Dim, CharacterAttributes.Blink, CharacterAttributes.Reverse,
+  CharacterAttributes.Underline, CharacterAttributes.Hidden, CharacterAttributes.None,
+];
+
+/** The code a mark is stored with, ORed with 10h (U93 25F2); -1 for 30h-3Fh, not read (k_code). */
+const MARK_CODE: readonly number[] = [0x02, -1, 0x01, 0x04, 0x0F, 0x00];
+
+/** The 14 renditions of the UR switch, 2215 8.7.1 note 3 (k_ur in c/src/tdv_modes.c). */
+const UND = CharacterAttributes.Underline;
+const INV = CharacterAttributes.Reverse;
+const LOW = CharacterAttributes.Dim;
+const BLNK = CharacterAttributes.Blink;
+const UR_RENDITION: readonly number[] = [
+  UND, 0, INV, LOW, INV | LOW, INV | UND, UND | LOW, INV | LOW | UND,
+  BLNK, INV | BLNK, LOW | BLNK, INV | LOW | BLNK, UND | BLNK, INV | UND | BLNK,
+];
