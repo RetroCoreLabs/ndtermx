@@ -549,6 +549,8 @@
     term.write('A\tBB\tCCC\tDDDD\tEEEEE\r\n');
   }
 
+  var TDV_NAMES = { tdv2200: 'TDV2200', tdv2215: 'TDV2215', nd1200: 'ND-1200' };
+
   var charsetNames = [
     'US ASCII', 'Graphics I', 'Graphics II', 'Math', 'Greek',
     'Diacritics', 'Box Drawing', 'NIX', 'Technical', 'ND Private'
@@ -556,7 +558,7 @@
 
   function runCharacterSets() {
     var emuType = emulatorSelect.value;
-    if (emuType !== 'tdv2215' && emuType !== 'tdv2200') {
+    if (emuType === 'vt100') {
       emuType = 'tdv2200';
       emulatorSelect.value = emuType;
       term.setEmulatorType(emuType);
@@ -569,8 +571,8 @@
     term.write('\x1b[1m=== TDV Character Sets (' + emuType.toUpperCase() + ') ===\x1b[0m\r\n');
     term.write('Bitmap font: ' + cw + 'x' + ch + ' px\r\n\r\n');
 
-    if (emuType === 'tdv2200') {
-      // TDV2200: all 10 charsets via G0 designation (ESC ( n)
+    if (emuType !== 'tdv2215') {
+      // TDV2200 and ND-1200: all 10 charsets via G0 designation (ESC ( n)
       for (var s = 0; s <= 9; s++) {
         var label = s + ': ' + charsetNames[s];
         term.write(label.padEnd(22));
@@ -783,7 +785,7 @@
         features.push(feat ? feat : 'Feature ' + params[i]);
       }
 
-      var termName = emuType === 'tdv2200' ? 'TDV2200' : emuType === 'tdv2215' ? 'TDV2215' : levelName;
+      var termName = TDV_NAMES[emuType] || levelName;
       return termName + ' (' + levelName + ') — ' + (features.length > 0 ? features.join(', ') : 'No optional features');
     }
 
@@ -794,7 +796,7 @@
       var version = parseInt(da2Match[2], 10);
       var romVer = parseInt(da2Match[3], 10);
       var typeName = { 0: 'VT100', 1: 'VT220', 2: 'VT240', 18: 'VT330', 19: 'VT340', 24: 'VT320' }[type] || ('Type ' + type);
-      var termName2 = emuType === 'tdv2200' ? 'TDV2200' : emuType === 'tdv2215' ? 'TDV2215' : typeName;
+      var termName2 = TDV_NAMES[emuType] || typeName;
       return termName2 + ' (base type: ' + typeName + '), firmware version ' + version + ', ROM version ' + romVer;
     }
 

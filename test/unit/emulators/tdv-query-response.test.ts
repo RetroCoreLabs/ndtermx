@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { TDV2215Emulator } from '../../../src/emulators/tdv/TDV2215Emulator';
 import { TDV2200Emulator } from '../../../src/emulators/tdv/TDV2200Emulator';
+import { ND1200Emulator } from '../../../src/emulators/tdv/ND1200Emulator';
 import { encode, collectResponses, decodeResponse } from '../../helpers/test-emulator';
 
 describe('TDV Query/Response', () => {
@@ -94,19 +95,18 @@ describe('TDV Query/Response', () => {
   describe('TDV2200 queries', () => {
     function create(): TDV2200Emulator { return new TDV2200Emulator(80, 24); }
 
-    it('primary DA should return TDV2200 response', () => {
-      const emu = create();
+    it('primary DA should be answered by the ND-1200 type', () => {
+      const emu = new ND1200Emulator(80, 24);
       const responses = collectResponses(emu);
       emu.processData(encode('\x1b[c'));
       expect(decodeResponse(responses[0])).toBe('\x1b[?220;0c');
     });
 
-    it('primary DA in 2115 mode should return 2115 response', () => {
+    it('primary DA and ESC Z have no answer (measured, B-csi-c, B-esc-Z)', () => {
       const emu = create();
-      emu.processData(encode('\x1b[?40h'));
       const responses = collectResponses(emu);
-      emu.processData(encode('\x1b[c'));
-      expect(decodeResponse(responses[0])).toBe('\x1b[?115;0c');
+      emu.processData(encode('\x1b[c\x1bZ'));
+      expect(responses).toEqual([]);
     });
 
     it('secondary DA should return model 220', () => {
@@ -116,11 +116,11 @@ describe('TDV Query/Response', () => {
       expect(decodeResponse(responses[0])).toBe('\x1b[>220;0;0c');
     });
 
-    it('DSR should return OK', () => {
+    it('DSR 5 has no answer (2215 8.7: 6 only)', () => {
       const emu = create();
       const responses = collectResponses(emu);
       emu.processData(encode('\x1b[5n'));
-      expect(decodeResponse(responses[0])).toBe('\x1b[0n');
+      expect(responses).toEqual([]);
     });
 
     it('CPR should return cursor position', () => {
@@ -131,19 +131,21 @@ describe('TDV Query/Response', () => {
       expect(decodeResponse(responses[0])).toBe('\x1b[10;20R');
     });
 
-    it('ESC Z should return TDV2200 identification', () => {
+    it('ESC Z with answersWho on answers as a VT100', () => {
       const emu = create();
+      emu.answersWho = true;
       const responses = collectResponses(emu);
       emu.processData(encode('\x1bZ'));
-      expect(decodeResponse(responses[0])).toBe('\x1b[?220;0c');
+      expect(decodeResponse(responses[0])).toBe('\x1b[?1;2c');
     });
 
-    it('ESC Z in 2115 mode should return 2115 identification', () => {
+    it('ESC Z in 2115 mode has no answer', () => {
       const emu = create();
+      emu.answersWho = true;
       emu.processData(encode('\x1b[?40h'));
       const responses = collectResponses(emu);
       emu.processData(encode('\x1bZ'));
-      expect(decodeResponse(responses[0])).toBe('\x1b[?115;0c');
+      expect(responses).toEqual([]);
     });
 
     it('DECRQM for 2115 compat mode (40) is not recognised', () => {
@@ -168,9 +170,9 @@ describe('TDV Query/Response', () => {
       const emu = new TDV2200Emulator(80, 24);
       const events: string[] = [];
       emu.onResponseReady.on((response) => events.push(response));
-      emu.processData(encode('\x1b[c'));
+      emu.processData(encode('\x1b[7;9H\x1b[6n'));
       expect(events.length).toBe(1);
-      expect(events[0]).toBe('\x1b[?220;0c');
+      expect(events[0]).toBe('\x1b[07;09R');
     });
 
     it('should fire for CPR', () => {
@@ -182,20 +184,21 @@ describe('TDV Query/Response', () => {
       expect(events[0]).toBe('\x1b[5;10R');
     });
 
-    it('should fire for DSR', () => {
+    it('should fire for DSR 6', () => {
       const emu = new TDV2200Emulator(80, 24);
       const events: string[] = [];
       emu.onResponseReady.on((response) => events.push(response));
-      emu.processData(encode('\x1b[5n'));
-      expect(events[0]).toBe('\x1b[0n');
+      emu.processData(encode('\x1b[6n'));
+      expect(events[0]).toBe('\x1b[01;01R');
     });
 
-    it('should fire for ESC Z', () => {
+    it('should fire for ESC Z with answersWho on', () => {
       const emu = new TDV2200Emulator(80, 24);
+      emu.answersWho = true;
       const events: string[] = [];
       emu.onResponseReady.on((response) => events.push(response));
       emu.processData(encode('\x1bZ'));
-      expect(events[0]).toBe('\x1b[?220;0c');
+      expect(events[0]).toBe('\x1b[?1;2c');
     });
   });
 });

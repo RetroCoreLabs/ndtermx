@@ -5,14 +5,16 @@
 import { describe, it, expect } from 'vitest';
 import { TerminalEmulatorBase } from '../../../src/emulators/TerminalEmulatorBase';
 import { TDV2200Emulator } from '../../../src/emulators/tdv/TDV2200Emulator';
+import { ND1200Emulator } from '../../../src/emulators/tdv/ND1200Emulator';
 import { CharacterAttributes } from '../../../src/buffer/CharacterAttributes';
 
 function run<T extends TerminalEmulatorBase>(text: string, emulator: T): T {
   emulator.processData(new TextEncoder().encode(text));
   return emulator;
 }
-function tdv(text: string): TDV2200Emulator {
-  return run(text, new TDV2200Emulator(10, 6));
+/** The rectangle and work area commands are the ND-1200 type's. */
+function tdv(text: string): ND1200Emulator {
+  return run(text, new ND1200Emulator(10, 6));
 }
 function rows(e: TerminalEmulatorBase): string {
   const lines: string[] = [];
@@ -51,10 +53,9 @@ describe('rectangles', () => {
   const U = CharacterAttributes.Underline;
 
   it('NDSAR takes the corners first, counted from 1, and replaces the rendition', () => {
-    const e = tdv('\x1b[1;4mabcdef\x1b[1;2;2;3;7z');
+    const e = tdv('\x1b[4mabcdef\x1b[1;2;2;3;7z');
     expect(marked(e, R)).toBe('01 02 11 12');
     expect(marked(e, U)).toBe('00 03 04 05');
-    expect(marked(e, CharacterAttributes.Bold)).toBe('00 03 04 05');
     expect(marked(tdv('\x1b[4mabc\x1b[1;1;1;2z'), U)).toBe('02');
   });
 
@@ -94,8 +95,9 @@ describe('p and q', () => {
     expect(rows(tdv(six + '\x1b[2;1H\x1b[1 q\x1b[1"q\x1b[0"q\x1b[1"p'))).toBe('a|b|c|d|e|f');
   });
 
-  it('do nothing outside the work area', () => {
-    expect(rows(tdv(six + '\x1b[2;1;4;10~\x1b[6;1H\x1b[p\x1b[q\x1b[1;1H\x1b[p\x1b[q'))).toBe('a|b|c|d|e|f');
-    expect(rows(tdv(six + '\x1b[2;1;4;10~\x1b[4;1H\x1b[q'))).toBe('a|b|c||e|f');
+  it('count the line from the top of the work area, not from the cursor (ND-1200 5.40, 5.45)', () => {
+    expect(rows(tdv(six + '\x1b[2;1;4;10~\x1b[6;1H\x1b[p'))).toBe('a||b|c|e|f');
+    expect(rows(tdv(six + '\x1b[2;1;4;10~\x1b[6;1H\x1b[1;2q'))).toBe('a|b|d||e|f');
+    expect(rows(tdv(six + '\x1b[2;1;4;10~\x1b[1;4q'))).toBe('a|b|c|d|e|f'); // no line 4 there
   });
 });

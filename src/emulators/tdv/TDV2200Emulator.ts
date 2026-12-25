@@ -19,12 +19,27 @@ import { LINE_SIZE_ATTRIBUTES } from '../TerminalEmulatorBase';
 import { TerminalCell } from '../../buffer/TerminalCell';
 import { TerminalColor } from '../../buffer/TerminalColor';
 import { CharacterAttributes } from '../../buffer/CharacterAttributes';
+import { CursorStyle } from '../CursorState';
 import { ParserState } from '../../parser/ParserState';
 import { PAGE_FONT_FIRST } from '../../fonts/FontTDV2200';
 import { NATIONAL_POSITIONS, NATIONAL_STORE, PRINTER_TABLE } from './TDV2200NationalStore';
 
 /** ESC [ 4 i, the end of the printer relay (9 S firmware findings, CSI p i). */
 const RELAY_END = Uint8Array.of(0x1B, 0x5B, 0x34, 0x69);
+
+/** The privacy message (ESC ^): none, its text being read, or shown until the CLEAR key. */
+const enum MessageState { None, Reading, Shown }
+
+/**
+ * Whether the byte after ESC and one byte of 20h to 2Fh belongs to the sequence. Measured (B-esc-20
+ * to B-esc-2F): it does not, the sequence is two bytes and the byte is shown, except ESC #. ESC ( n
+ * to ESC + n and ESC % I N S G are kept as in the C library (rt_tdv_escape_takes).
+ */
+function escapeTakes(lead: number, byte: number): boolean {
+  if (lead === 0x23) return true;
+  if (lead >= 0x28 && lead <= 0x2B) return (byte >= 0x30 && byte <= 0x39) || byte === 0x42;
+  return lead === 0x25 && 'INSG'.includes(String.fromCharCode(byte));
+}
 
 export class TDV2200Emulator extends TDVEmulatorBase {
   /** The page of the next character after ESC A to ESC L: 1 to 3, 0 none. */
@@ -109,15 +124,15 @@ export class TDV2200Emulator extends TDVEmulatorBase {
 
   /**
    * Graphic Rendition Mode: 0 Attribute, 1 Underline, 2 SGR; CSI 62 h steps it up, CSI 62 l sets
-   * 0, as the C library's tdv_modes.c. Only state B (SGR) is modelled here, so it starts at 2, and
-   * only the erase that a change brings is carried out: the renditions of modes 0 and 1 are not.
+   * 0, as the C library's tdv_modes.c. It starts at 2: every TDV 2200 emulator starts in set-up
+   * state B (spec/tdv2200/README.md).
    */
   private _grm = 2;
 
   /**
    * SO came and SI has not yet, with Graphic Rendition Attr. or Underline (shift_code in
    * c/src/tdv2200.c, 2215 4.2.3). In Attr. each byte 20h-7Eh is then an attribute mark; in
-   * Underline the characters take the UR rendition. In SGR, SO and SI keep their G1 / G0 meaning.
+   * Underline the characters take the UR rendition. In SGR, SO does nothing (measured, B-so-si).
    */
   private _soActive = false;
 
@@ -126,6 +141,45 @@ export class TDV2200Emulator extends TDVEmulatorBase {
    * note 3; CSI 56 h steps it up and stays at 13, CSI 56 l sets 0 (tdv.ur in c/src/tdv_modes.c).
    */
   private _ur = 0;
+
+  /**
+   * Vertical Editing Mode (mode 7): false FOLLOWING, true PRECEDING. IL and DL then move the lines
+   * above the cursor in place of those below (2215 8.7.1 VEM; the ROM's CSI n L and M at U93 3901).
+   */
+  protected editingPreceding = false;
+
+  /** Beginning of Line Wrap (mode 31): BS in column 1 goes to the end of the row above (2215 4.2.6). */
+  private _beginWrap = false;
+
+  /** SGR 50: a written character keeps the rendition of the place it is written in (tdv.neutral). */
+  private _neutral = false;
+
+  /** Bytes DLE (Cursor Load) still waits for, 2 to 0, and the line it has (dle_left, dle_line). */
+  private _dleLeft = 0;
+  private _dleLine = 0;
+
+  /** ESC came while Extended Control is off: only ESC Q counts (escape_2115 in c/src/parser.c). */
+  private _escape2115 = false;
+
+  /** ESC A to ESC L: the next byte is a character even when it is a control code (next_is_char). */
+  private _nextIsChar = false;
+
+  /**
+   * The privacy message ESC ^ text ESC \ (2215 7.9.2, c/src/tdv_message.c). Reading: its text goes
+   * to the last row. Shown: host bytes wait in _waiting until the CLEAR key puts the row back.
+   */
+  private _message: MessageState = MessageState.None;
+  private _messageEscape = false;
+  private _messageLength = 0;
+  private _messageUnder: TerminalCell[] = [];
+  private _messageCursor = { row: 0, col: 0 };
+
+  /**
+   * "Who are you" (CSI c, ESC Z): the TDV 2200/9 S gives no answer (measured, B-esc-Z and B-csi-c).
+   * True makes it answer as a VT100, ESC [ ? 1 ; 2 c, for programs that must find a terminal; the
+   * C library's switch answers_who, also off by default.
+   */
+  answersWho = false;
 
   constructor(width: number = 80, height: number = 24, maxScrollback: number = 1000) {
     super(width, height, maxScrollback);
@@ -141,13 +195,10 @@ export class TDV2200Emulator extends TDVEmulatorBase {
     this.parser.onDcsByte = (b) => this.addLampByte(b);
     this.parser.onDcsUnhook = () => this.endLampString();
 
-    // CR or LF inside ESC [ does not act and ends the sequence; what follows is drawn as text.
-    // Measured on the 9 S firmware with Extended Control on (log (d), set-ups B CR and B CRLF).
-    // The C library ends the sequence on every control (2215 7.9.3); only CR and LF are measured.
-    const ending: boolean[] = new Array<boolean>(32).fill(false);
-    ending[0x0D] = true;
-    ending[0x0A] = true;
-    this.parser.csiEndingControls = ending;
+    // A control code inside ESC [ is not carried out and ends the sequence; what follows is ordinary
+    // input (2215 7.9.3; CR and LF measured on the 9 S firmware, log (d)). As csi_control in
+    // c/src/parser.c.
+    this.parser.csiEndingControls = new Array<boolean>(32).fill(true);
 
     // Set default character sets
     this._g0CharacterSet = TDVCharacterSetType.USASCII;
@@ -161,7 +212,33 @@ export class TDV2200Emulator extends TDVEmulatorBase {
   override get maxScrollback(): number { return 10000; }
   get is2115CompatibilityMode(): boolean { return this._compatibilityHandler.is2115CompatibilityMode; }
   get videoOn(): boolean { return this._compatibilityHandler.videoOn; }
-  get leds(): boolean[] { return this._compatibilityHandler.leds; }
+  /** Lamps 1 to 3 as on or off; the lamps themselves are messageLEDs. */
+  get leds(): boolean[] {
+    return [1, 2, 3].map((lamp) => this.messageLEDs.getState(lamp) !== TDVMessageLampState.Off);
+  }
+
+  /**
+   * True for the ND-1200 type (ND1200Emulator), which has the rectangle and work area commands and
+   * the cursor commands that the TDV 2200/9 S drops (RT_MODEL_ND1200 of the C library).
+   */
+  protected get isNd1200(): boolean { return false; }
+
+  /** The TDV 2200/9 S has a tab stop in every column (measured, B-tab-plain, B-tab-at-col-20). */
+  protected override get defaultTabInterval(): number { return 1; }
+
+  /** Extended Control: on, ESC and CSI sequences work; off, only ESC Q does (2215 3.1). */
+  get extendedControl(): boolean { return !this._compatibilityHandler.is2115CompatibilityMode; }
+
+  /**
+   * Extended Control on or off (mode 66, ESC Q). Off leaves Graphic Rendition SGR for Attr., and
+   * that change erases the screen; where the cursor goes is not measured, so it stays
+   * (rt_tdv_set_extended in c/src/tdv2200.c).
+   */
+  setExtendedControl(on: boolean): void {
+    this._compatibilityHandler.set2115CompatibilityMode(!on);
+    if (!on && this._grm === 2) this.setGraphicRenditionMode(0);
+  }
+
   get hasGraphicsExtension(): boolean { return this._hasGraphicsExtension; }
   get isTektronixMode(): boolean { return this._isTektronixMode; }
   get currentISO646Variant(): TDV2200ISO646Variant { return this._iso646Handler.currentISO646Variant; }
@@ -189,6 +266,18 @@ export class TDV2200Emulator extends TDVEmulatorBase {
     this._grm = 2;
     this._soActive = false;
     this._ur = 0; // the C library's reset clears tdv, ur with it (c/src/term.c)
+    this.editingPreceding = false;
+    this._beginWrap = false;
+    this._neutral = false;
+    this._dleLeft = 0;
+    this._escape2115 = false;
+    this._nextIsChar = false;
+    this._pendingPage = 0;
+    this._message = MessageState.None;
+    // End of Line Wrap (mode 36) is off: a character in the last column leaves the cursor there and
+    // the next one takes its place (measured, B-col79-two and B-row24-col79)
+    this.autoWrapMode = false;
+    this.cursor.autoWrap = false;
     if (this._characterSetManager) this._characterSetManager.reset();
     if (this._compatibilityHandler) this._compatibilityHandler.reset();
     if (this._dcsHandler) this._dcsHandler.reset();
@@ -199,60 +288,164 @@ export class TDV2200Emulator extends TDVEmulatorBase {
 
   // --- Control Character Handling ---
 
+  /**
+   * The control codes of 2215 8.4, the same with Extended Control on and off (measured,
+   * host-sequences.json c0, dle, roll, line-end); a code that is not in the table is ignored.
+   * execute_movement and rt_tdv_execute in c/src/tdv2200.c.
+   */
   protected override handleExecute(control: number): void {
-    // Check DLE mode for binary cursor positioning
-    if (this._compatibilityHandler.isDLEMode) {
-      this._compatibilityHandler.handleDLEByte(control);
-      return;
-    }
-
-    // Check 2115 compatibility mode
-    if (this._compatibilityHandler.is2115CompatibilityMode) {
-      if (this._compatibilityHandler.processTDV2115ControlCharacter(control)) {
-        return;
-      }
-    }
-
-    // Handle SO/SI for G0/G1 switching
     switch (control) {
-      case 0x0D: // CR, and with the CRLF set-up a line feed after it (log (b))
-        this.cursor.carriageReturn();
-        if (this.crIsCrlf) {
-          this.logRow(); // Printer Mode Log, U93 25A8
-          this.handleLineFeed();
-        }
-        return;
-      case 0x0A: // LF and FF: Printer Mode Log prints the row first (U93 257F, 259A -> 9587)
-      case 0x0C:
-        this.logRow();
-        break;
       case 0x02: // STX: the video off, the whole picture blank; screen memory and cursor kept
       case 0x03: // ETX: the video on. Measured on the 9 S firmware, 23 December 2026, case 3
         this._compatibilityHandler.setVideoOn(control === 0x03);
         return;
-      case 0x07: // BEL: 2508 sounds the bell only with the Bell set-up On (5F16 = 0, 1061)
-        if (this.bellOff) return;
-        break;
+      case 0x04: // EOT: erases the row, the cursor to its start; a wide row stays wide (2215 7.8.4)
+        this.blankCells(this.cursor.row, 0, this.width - 1);
+        this.place(this.cursor.row, 0);
+        return;
+      case 0x05: // ENQ, ACK and NAK: lamps 1, 2 and 3 on
+        this.messageLEDs.setState(1, TDVMessageLampState.Lit);
+        return;
+      case 0x06:
+        this.messageLEDs.setState(2, TDVMessageLampState.Lit);
+        return;
+      case 0x15:
+        this.messageLEDs.setState(3, TDVMessageLampState.Lit);
+        return;
       case 0x16: // SYN: lamps 1 to 3 out with Clear Lamps Both or Syn, lamp 4 kept, case 5
         if (this.clearLamps !== 1) this.lampsOneToThreeOut(); // Key: only the CLEAR key does it
         return;
-      case 0x0E: // SO — Shift Out to G1; in Attr. and Underline the start of marks or underline
-        if (this._grm !== 2) {
-          this._soActive = true; // shift_code, 2215 4.2.3
-          return;
-        }
-        this._invokedCharacterSet = 1;
+      case 0x07: // BEL: 2508 sounds the bell only with the Bell set-up On (5F16 = 0, 1061)
+        if (!this.bellOff) this.onBell.fire();
         return;
-      case 0x0F: // SI — Shift In to G0; in Attr. and Underline the end of SO
-        if (this._grm !== 2) {
-          this._soActive = false;
-          return;
-        }
-        this._invokedCharacterSet = 0;
+      case 0x08:
+        this.cursorLeft();
         return;
+      case 0x09: // HT: nothing with Extended Control off (measured, A-tab-plain)
+        if (this.extendedControl) this.handleTab();
+        return;
+      case 0x0A:
+        this.handleLineFeed();
+        return;
+      case 0x0B: // VT: down, and on the last row nothing
+        this.place(this.cursor.row + 1, this.cursor.column);
+        return;
+      case 0x0C: // FF rolls the page up and leaves the cursor; Log prints the row first (U93 259A)
+        this.logRow();
+        this.scrollUp();
+        return;
+      case 0x17: // ETB rolls the page down and leaves the cursor
+        this.scrollDown();
+        return;
+      case 0x0D: // CR, and with the CRLF set-up a line feed after it (log (b))
+        this.place(this.cursor.row, 0);
+        if (this.crIsCrlf) this.handleLineFeed();
+        return;
+      case 0x0E: // SO and SI: marks or underline in Attr. and Underline (shift_code, 2215 4.2.3)
+        if (this._grm !== 2) this._soActive = true; // in SGR it does nothing (measured, B-so-si)
+        return;
+      case 0x0F:
+        if (this._grm !== 2) this._soActive = false;
+        else this._invokedCharacterSet = 0; // ends ESC n and ESC o, which the 9 S does not have
+        return;
+      case 0x10: // DLE, Cursor Load: two binary bytes follow (dleByte)
+        this._dleLeft = 2;
+        return;
+      case 0x18:
+        this.cursorRight();
+        return;
+      case 0x19:
+        this.erasePage();
+        this.cursorHome();
+        return;
+      case 0x1C:
+        this.place(this.cursor.row - 1, this.cursor.column);
+        return;
+      case 0x1D:
+        this.cursorHome();
+        return;
+      // 1Fh, US, gives the bytes after it to the graphics board; this emulator has no board, and
+      // without it US is ignored (U93 26FA)
     }
+  }
 
-    super.handleExecute(control);
+  // --- The cursor and the rows ---
+
+  /** The last column of a row: a double-width row has 39 positions (2215 7.8; rt_last_col). */
+  protected lastColumn(row: number): number {
+    return this.buffer.getCellRef(row, 0).doubleWidth ? 38 : this.width - 1;
+  }
+
+  /** The cursor to a place, held inside the screen and inside a double-width row (rt_move_to). */
+  protected place(row: number, col: number): void {
+    const r = Math.max(0, Math.min(this.height - 1, row));
+    this.cursor.moveTo(r, Math.min(col, this.lastColumn(r)));
+  }
+
+  /** Cursor right, also after a written character (2215 4.2.7, 4.2.8; cursor_right). */
+  private cursorRight(): void {
+    const { row, column } = this.cursor;
+    if (column < this.lastColumn(row)) {
+      this.place(row, column + 1);
+      return;
+    }
+    const atEnd = row === this.scrollBottom || row === this.height - 1;
+    if (!this.autoWrapMode || (this.pageMode && atEnd)) return;
+    this.handleLineFeed();
+    this.place(this.cursor.row, 0);
+  }
+
+  /** Cursor left (2215 4.2.6; cursor_left). */
+  private cursorLeft(): void {
+    const { row, column } = this.cursor;
+    if (column > 0) this.place(row, column - 1);
+    else if (this._beginWrap && row > 0) this.place(row - 1, this.width - 1);
+  }
+
+  /** One byte after DLE: line 0 to 24, column 0 to 79, else ignored (2215 8.4, 7.9.1; measured). */
+  private dleByte(byte: number): void {
+    this._dleLeft--;
+    if (this._dleLeft === 1) this._dleLine = byte;
+    else if (this._dleLine < this.height && byte < this.width) this.place(this._dleLine, byte);
+  }
+
+  /** Blanks cells of a row; a double-width row stays one (2215 7.8.4, EL and EOT; rt_blank). */
+  protected blankCells(row: number, from: number, to: number): void {
+    for (let col = from; col <= to; col++) {
+      const cell = this.buffer.getCellRef(row, col);
+      const wide = cell.doubleWidth;
+      cell.copyFrom(TerminalCell.space());
+      if (wide) this.widen(cell, true);
+    }
+  }
+
+  private widen(cell: TerminalCell, wide: boolean): void {
+    cell.doubleWidth = wide;
+    cell.doubleHeight = false;
+    cell.attributes &= ~LINE_SIZE_ATTRIBUTES;
+    if (wide) cell.attributes |= CharacterAttributes.DoubleWidth;
+  }
+
+  private setRowWide(row: number, wide: boolean): void {
+    for (let col = 0; col < this.width; col++) this.widen(this.buffer.getCellRef(row, col), wide);
+  }
+
+  /** Blank cells come in at col and the cells up to end move right (rt_insert_cells). */
+  protected insertCells(row: number, col: number, count: number, end: number): void {
+    const n = Math.min(count, end - col + 1);
+    for (let c = end; c >= col + n; c--) {
+      this.buffer.getCellRef(row, c).copyFrom(this.buffer.getCellRef(row, c - n));
+    }
+    this.blankCells(row, col, col + n - 1);
+  }
+
+  /** Cells go away at col and the cells up to end move left (rt_delete_cells). */
+  protected deleteCells(row: number, col: number, count: number, end: number): void {
+    const n = Math.min(count, end - col + 1);
+    for (let c = col; c <= end - n; c++) {
+      this.buffer.getCellRef(row, c).copyFrom(this.buffer.getCellRef(row, c + n));
+    }
+    this.blankCells(row, end - n + 1, end);
   }
 
   // --- ESC Sequence Handling ---
@@ -263,8 +456,10 @@ export class TDV2200Emulator extends TDVEmulatorBase {
 
     if (intermediates.length === 0) {
       switch (finalByte) {
-        case 0x51: // ESC Q — Exit 2115 compatibility mode
-          this._compatibilityHandler.set2115CompatibilityMode(false);
+        case 0x51: // ESC Q: only counts with Extended Control off (escape2115)
+          return;
+        case 0x5A: // ESC Z
+          this.whoAreYou();
           return;
         case 0x4E: // ESC N — SS2 (Single Shift to G2)
           this._characterSetManager.activateSS2();
@@ -283,15 +478,11 @@ export class TDV2200Emulator extends TDVEmulatorBase {
       // page x 100h + its stored byte: page 1 for A-D, 2 for E-H, 3 for I-L, byte
       // (c - 20h) + 40h x (letter mod 4) (spec/tdv2200/host-sequences.json B-esc-41 to B-esc-4C;
       // TDV 2200/9 S User's Guide figure 10.1; the C library's c/src/tdv2200.c, select_page).
-      // In 2115 operation (Extended Control off) the letter is drawn as text (A-esc-41).
       if (finalByte >= 0x41 && finalByte <= 0x4C) {
-        if (this._compatibilityHandler.is2115CompatibilityMode) {
-          this.handleCharacter(finalByte);
-        } else {
-          const index = finalByte - 0x41;
-          this._pendingPage = Math.floor(index / 4) + 1;
-          this._pendingPageAdd = (index % 4) * 0x40;
-        }
+        const index = finalByte - 0x41;
+        this._pendingPage = Math.floor(index / 4) + 1;
+        this._pendingPageAdd = (index % 4) * 0x40;
+        this._nextIsChar = true;
         return;
       }
     }
@@ -305,7 +496,35 @@ export class TDV2200Emulator extends TDVEmulatorBase {
       return;
     }
 
+    // ESC # 6 and ESC # 5: a row double-width or single-width again. Only in Graphic Rendition SGR
+    // (2215 7.8.5); what is right of position 39 is lost, and a wide row shows no rendition (7.8).
+    // ESC # with any other byte does nothing (measured, B-esc-23-30 to B-esc-23-39).
+    if (intermediates.length === 1 && intermediates[0] === 0x23) {
+      const row = this.cursor.row;
+      if (finalByte === 0x36 && this._grm === 2) {
+        this.blankCells(row, 39, this.width - 1);
+        for (let col = 0; col < 39; col++) {
+          this.buffer.getCellRef(row, col).attributes = CharacterAttributes.None;
+        }
+        this.setRowWide(row, true);
+        this.place(row, this.cursor.column);
+      } else if (finalByte === 0x35) {
+        this.setRowWide(row, false);
+      }
+      return;
+    }
+
     super.handleEscapeSequence(parser);
+  }
+
+  /** CSI c and ESC Z; see answersWho (who_are_you). */
+  private whoAreYou(): void {
+    if (this.answersWho) this.reply('\x1b[?1;2c');
+  }
+
+  protected reply(text: string): void {
+    this.onResponseReady.fire(text);
+    this.sendResponse(Uint8Array.from(text, (c) => c.charCodeAt(0)));
   }
 
   // --- CSI Sequence Handling ---
@@ -326,32 +545,55 @@ export class TDV2200Emulator extends TDVEmulatorBase {
    */
   bellOff = false;
 
-  /** SM / RM: mode 32 is the CR / CRLF set-up switch (log (c)); the rest as the base. */
+  /** SM / RM, 2215 8.7.1, by the C library's rt_tdv_mode in c/src/tdv_modes.c. */
   protected override handleStandardMode(parser: EscapeSequenceParser, enable: boolean): void {
-    for (let i = 0; i < parser.paramCount; i++) {
-      if (parser.getRawParam(i) === 32) this.crIsCrlf = enable;
-      if (parser.getRawParam(i) === 47) this.pageMode = enable;
-      if (parser.getRawParam(i) === 54) this.marginBell = !enable; // 2215 8.7.1: RM on, SM off
-      if (parser.getRawParam(i) === 69) this.printerMode = enable ? Math.min(this.printerMode + 1, 2) : 0;
-      if (parser.getRawParam(i) === 72) this.printerFormFeed = enable ? Math.min(this.printerFormFeed + 1, 3) : 0;
-      if (parser.getRawParam(i) === 56) this._ur = enable ? Math.min(this._ur + 1, 13) : 0;
-      if (parser.getRawParam(i) === 61) this.clearLamps = enable ? Math.min(this.clearLamps + 1, 2) : 0;
-      if (parser.getRawParam(i) === 62) {
+    for (let i = 0; i < parser.paramCount; i++) this.setMode(parser.getRawParam(i), enable);
+  }
+
+  private setMode(mode: number, enable: boolean): void {
+    /** A switch with several choices: SM steps one up and stays at the last, RM sets the first. */
+    const step = (value: number, last: number): number => (enable ? Math.min(value + 1, last) : 0);
+    switch (mode) {
+      case 4: this.insertMode = enable; break; // ND-1200 5.64
+      case 7: this.editingPreceding = enable; break; // VEM: FOLLOWING, PRECEDING
+      case 31: this._beginWrap = enable; break; // BOL: STOP, WRAP
+      case 32: this.crIsCrlf = enable; break; // CR, CRLF (log (c))
+      case 36: this.setEndOfLineWrap(enable); break; // EOL: STOP, WRAP
+      case 47: this.pageMode = enable; break;
+      case 54: this.marginBell = !enable; break; // 2215 8.7.1: RM on, SM off
+      case 56: this._ur = step(this._ur, 13); break;
+      case 60: this.smoothScrollMode = enable; break;
+      case 61: this.clearLamps = step(this.clearLamps, 2); break;
+      case 62: {
         // A change of Graphic Rendition Mode erases the screen and puts the cursor home: CSI 62 l
         // in state B, measured on the 9 S firmware on 23 December 2026 (case 4 of
         // measured-open-cases-2026-12-23.txt in the C# RetroTerm repository)
         const was = this._grm;
-        this._grm = enable ? Math.min(this._grm + 1, 2) : 0;
-        if (this._grm !== was) {
-          // rt_tdv_set_grm: SO ends and the rendition goes back to normal
-          this._soActive = false;
-          this.currentAttributes = CharacterAttributes.None;
-          this.erasePage();
-          this.cursorHome();
-        }
+        this.setGraphicRenditionMode(step(this._grm, 2));
+        if (this._grm !== was) this.cursorHome();
+        break;
       }
+      case 66: this.setExtendedControl(enable); break;
+      case 68: this.cursor.style = enable ? CursorStyle.Block : CursorStyle.BlinkingUnderline; break;
+      case 69: this.printerMode = step(this.printerMode, 2); break;
+      case 72: this.printerFormFeed = step(this.printerFormFeed, 3); break;
+      case 80: this.applicationKeypad = enable; break;
     }
-    super.handleStandardMode(parser, enable);
+  }
+
+  private setEndOfLineWrap(on: boolean): void {
+    this.autoWrapMode = on;
+    this.cursor.autoWrap = on;
+  }
+
+  /** A change of Graphic Rendition Mode erases the screen (2215 4.2.3; rt_tdv_set_grm). */
+  private setGraphicRenditionMode(grm: number): void {
+    if (this._grm === grm) return;
+    this._grm = grm;
+    this._soActive = false;
+    this._neutral = false;
+    this.currentAttributes = CharacterAttributes.None;
+    this.erasePage();
   }
 
   /**
@@ -362,12 +604,7 @@ export class TDV2200Emulator extends TDVEmulatorBase {
    */
   protected override eraseCharacters(row: number, col: number, count: number): void {
     const here = row * this.width + col;
-    const end = Math.min(here + count, this.width * this.height);
-    for (let at = here; at < end; at++) {
-      // Attr.: the erase stops at the first attribute mark (erase_span in c/src/tdv_edit.c)
-      if (this._grm === 0 && this.isAttributeMark(Math.floor(at / this.width), at % this.width)) return;
-      this.buffer.setCell(Math.floor(at / this.width), at % this.width, TerminalCell.space());
-    }
+    this.eraseSpan(here, Math.min(here + count, this.width * this.height) - 1);
   }
 
   /** True when the cell is an attribute mark of Graphic Rendition Attr. (SO Y SI). */
@@ -375,54 +612,65 @@ export class TDV2200Emulator extends TDVEmulatorBase {
     return this.buffer.getCellRef(row, col).fieldAttribute !== 0;
   }
 
-  /** CSI m only in Graphic Rendition SGR; in Attr. and Underline it is not carried out (rt_tdv_sgr). */
+  /**
+   * CSI m, 2215 8.7 and 7.9.3; rt_tdv_sgr in c/src/tdv_modes.c. Only in Graphic Rendition SGR. Each
+   * command sets the whole rendition: 2 low intensity, 4 underline, 5 blink, 7 inverse, 8 invisible,
+   * 0 and an empty one normal; there is no bold, italic, strike or colour. With 8 the others do not
+   * count (measured, B-sgr-pair-7-8). Only numbers it does not know: nothing changes. 50 keeps the
+   * rendition of the place a character is written in.
+   */
   protected override handleSgr(parser: EscapeSequenceParser): void {
     if (this._grm !== 2) return;
-    super.handleSgr(parser);
+    let known = parser.paramCount === 0;
+    let bits: number = CharacterAttributes.None;
+    for (let i = 0; i < parser.paramCount; i++) {
+      const value = parser.getRawParam(i);
+      if (value === 50) {
+        this._neutral = true;
+        return;
+      }
+      if (value === 0 || SGR_RENDITION[value] !== undefined) known = true;
+      bits |= SGR_RENDITION[value] ?? 0;
+    }
+    if (!known) return;
+    if (bits & CharacterAttributes.Hidden) bits = CharacterAttributes.Hidden;
+    // 2215 8.7 lists the combinations; low intensity, underline and blink together is not one
+    if ((bits & (LOW | UND | BLNK)) === (LOW | UND | BLNK)) return;
+    this._neutral = false;
+    this.currentAttributes = bits;
   }
 
   /**
-   * ED in Attr.: from the cursor, from the start or the whole screen, but only up to the first
-   * attribute mark (erase_display and erase_span in c/src/tdv_edit.c). With no mark in the way
-   * it is the ordinary erase.
+   * ED: 0 from the cursor, 1 up to it, 2 all; another number is ignored (2215 7.9.3). In Attr. only
+   * up to the first attribute mark. Rows that lie wholly inside become single-width, also when a
+   * mark stopped the erase (2215 7.8.4; erase_display in c/src/tdv_edit.c).
    */
   protected override handleEraseInDisplay(mode: number): void {
-    const here = this.cursor.row * this.width + this.cursor.column;
-    const last = this.width * this.height - 1;
-    if (this._grm !== 0 || mode > 2
-      || !this.eraseUpToMark(mode === 0 ? here : 0, mode === 1 ? here : last)) {
-      super.handleEraseInDisplay(mode);
-    }
+    if (mode > 2) return;
+    const { row, column } = this.cursor;
+    const here = row * this.width + column;
+    this.eraseSpan(mode === 0 ? here : 0, mode === 1 ? here : this.width * this.height - 1);
+    const first = mode === 0 ? row + (column > 0 ? 1 : 0) : 0;
+    const last = mode === 1 ? row - (column < this.width - 1 ? 1 : 0) : this.height - 1;
+    for (let r = first; r <= last; r++) this.setRowWide(r, false);
   }
 
-  /** EL in Attr.: as ED, inside the cursor's row (erase_line in c/src/tdv_edit.c). */
+  /** EL: as ED, inside the cursor's row; a double-width row stays one (2215 7.8.4; erase_line). */
   protected override handleEraseInLine(mode: number): void {
+    if (mode > 2) return;
     const start = this.cursor.row * this.width;
     const here = start + this.cursor.column;
-    if (this._grm !== 0 || mode > 2
-      || !this.eraseUpToMark(mode === 0 ? here : start, mode === 1 ? here : start + this.width - 1)) {
-      super.handleEraseInLine(mode);
-    }
+    this.eraseSpan(mode === 0 ? here : start, mode === 1 ? here : start + this.width - 1);
   }
 
-  /**
-   * Erases the screen positions from to to, both included, if an attribute mark is among them:
-   * up to the place before it, and true. False, erasing nothing, when there is no mark, so the
-   * caller does its ordinary erase.
-   */
-  private eraseUpToMark(from: number, to: number): boolean {
-    let stop = -1;
+  /** Erases from one screen place to another, both included; in Attr. up to the first mark (erase_span). */
+  private eraseSpan(from: number, to: number): void {
     for (let at = from; at <= to; at++) {
-      if (this.isAttributeMark(Math.floor(at / this.width), at % this.width)) {
-        stop = at;
-        break;
-      }
+      const row = Math.floor(at / this.width);
+      const col = at % this.width;
+      if (this._grm === 0 && this.isAttributeMark(row, col)) return;
+      this.blankCells(row, col, col);
     }
-    if (stop < 0) return false;
-    for (let at = from; at < stop; at++) {
-      this.buffer.setCell(Math.floor(at / this.width), at % this.width, TerminalCell.space());
-    }
-    return true;
   }
 
   /**
@@ -431,57 +679,48 @@ export class TDV2200Emulator extends TDVEmulatorBase {
    * when the cursor is on a mark: then nothing moves.
    */
   private shiftEnd(row: number, col: number): number {
-    for (let c = col; c < this.width; c++) {
+    for (let c = col; this._grm === 0 && c < this.width; c++) {
       if (this.isAttributeMark(row, c)) return c - 1;
     }
-    return this.width - 1;
+    return this.lastColumn(row);
   }
 
-  /** ICH; in Attr. only up to the place before a mark (edit_chars, rt_insert_cells). */
+  /** ICH; more than fit from the cursor to column 80 is ignored (2215 7.9.3; edit_chars). */
   protected override insertCharacters(row: number, col: number, count: number): void {
-    if (this._grm !== 0) {
-      super.insertCharacters(row, col, count);
-      return;
-    }
     const end = this.shiftEnd(row, col);
-    if (end < col) return;
-    const n = Math.min(count, end - col + 1);
-    for (let c = end; c >= col + n; c--) this.buffer.setCell(row, c, this.buffer.getCell(row, c - n));
-    for (let c = col; c < col + n; c++) this.buffer.setCell(row, c, TerminalCell.space());
+    if (count > this.width - col || end < col) return;
+    this.insertCells(row, col, count, end);
   }
 
-  /** DCH; in Attr. only up to the place before a mark (edit_chars, rt_delete_cells). */
+  /** DCH, as ICH. */
   protected override deleteCharacters(row: number, col: number, count: number): void {
-    if (this._grm !== 0) {
-      super.deleteCharacters(row, col, count);
-      return;
-    }
     const end = this.shiftEnd(row, col);
-    if (end < col) return;
-    const n = Math.min(count, end - col + 1);
-    for (let c = col; c <= end - n; c++) this.buffer.setCell(row, c, this.buffer.getCell(row, c + n));
-    for (let c = end - n + 1; c <= end; c++) this.buffer.setCell(row, c, TerminalCell.space());
+    if (count > this.width - col || end < col) return;
+    this.deleteCells(row, col, count, end);
   }
 
   /**
-   * IL and DL in Attr. (edit_lines in c/src/tdv_edit.c): nothing on a row with a mark, and the
-   * lines move only down to the row before the next row with one. The cursor stays in its column
-   * (measured, host-sequences.json B-csi-4C and B-csi-4D). This emulator has no Vertical Editing
-   * Mode (mode 7), so the lines always follow the cursor.
+   * IL and DL (edit_lines in c/src/tdv_edit.c). The lines below the cursor move, or with Vertical
+   * Editing Mode PRECEDING those above it. In Attr. nothing on a row with a mark, and the lines move
+   * only up to the nearest row with one (2215 7.6). The cursor stays in its column (measured,
+   * host-sequences.json B-csi-4C and B-csi-4D).
    */
-  private editLinesInAttributeMode(insert: boolean, count: number): void {
+  private editLines(insert: boolean, count: number): void {
     const row = this.cursor.row;
-    if (row < this.scrollTop || row > this.scrollBottom || this.rowHasMark(row)) return;
+    let first = this.scrollTop;
     let last = this.scrollBottom;
-    for (let r = row + 1; r <= last; r++) {
-      if (this.rowHasMark(r)) {
-        last = r - 1;
-        break;
-      }
+    if (row < first || row > last) return;
+    if (this._grm === 0) {
+      if (this.rowHasMark(row)) return;
+      for (let r = row + 1; r <= last; r++) if (this.rowHasMark(r)) last = r - 1;
+      for (let r = row - 1; r >= first; r--) if (this.rowHasMark(r)) first = r + 1;
     }
-    const n = Math.min(count, last - row + 1);
-    if (insert) this.buffer.insertLines(row, n, last);
-    else this.buffer.deleteLines(row, n, last);
+    if (this.editingPreceding) last = row;
+    else first = row;
+    const n = Math.min(count, last - first + 1);
+    // following and insert, or preceding and delete, move the lines down; the rest move them up
+    if (insert !== this.editingPreceding) this.buffer.insertLines(first, n, last);
+    else this.buffer.deleteLines(first, n, last);
   }
 
   private rowHasMark(row: number): boolean {
@@ -504,7 +743,6 @@ export class TDV2200Emulator extends TDVEmulatorBase {
   private writeMark(y: number): void {
     const index = ((y >>> 4) & 0x07) - 2;
     const code = MARK_CODE[index];
-    this.resolveWrap();
     const cell = this.buffer.getCellRef(this.cursor.row, this.cursor.column);
     cell.codepoint = 0x20;
     cell.attributes = MARK_RENDITION[index] | (cell.attributes & LINE_SIZE_ATTRIBUTES);
@@ -516,11 +754,7 @@ export class TDV2200Emulator extends TDVEmulatorBase {
     cell.tdvStored = code < 0 ? 0 : (code | 0x10);
     cell.fieldAttribute = index + 1;
     if (this.marginBell && this.cursor.column === 71 && !cell.doubleWidth) this.onBell.fire();
-    if (this.cursor.column < this.width - 1) {
-      this.cursor.column = this.cursor.column + 1;
-    } else if (this.autoWrapMode) {
-      this.cursor.wrapPending = true;
-    }
+    this.cursorRight();
   }
 
   /**
@@ -540,86 +774,113 @@ export class TDV2200Emulator extends TDVEmulatorBase {
     }
   }
 
+  /**
+   * CSI sequences. The 9 S acts on the finals @ A-D H J-M P R-U X Z g h i l m n and drops every
+   * other one (its table at U93 3EDB); a byte 20h-2Fh makes the sequence bad and it is dropped
+   * (284B-28BF), and so do a number over 255 and more than 15 numbers (2215 7.9.3). rt_tdv_csi and
+   * plain_sequence in c/src/tdv2200.c. The ND-1200 type has more, nd1200Sequence.
+   */
   protected override handleCsiSequence(parser: EscapeSequenceParser): void {
-    const privateMarker = parser.privateMarker;
-    const finalByte = parser.finalByte;
-
-    // Step 1: Check for query/response sequences
-    if (this.handleQuerySequence(finalByte, parser)) return;
-
-    // Step 2: Handle ND private modes
-    if (privateMarker === 0x3F && (finalByte === 0x68 || finalByte === 0x6C)) {
-      const enable = finalByte === 0x68;
-      const paramCount = parser.paramCount;
-      for (let i = 0; i < paramCount; i++) {
-        const mode = parser.getRawParam(i);
-        if (mode === 40) {
-          this._compatibilityHandler.set2115CompatibilityMode(enable);
-          return;
-        }
-      }
-    }
-
-    // IL and DL in Graphic Rendition Attr.: bounded by the attribute marks
-    if (this._grm === 0 && privateMarker === 0 && parser.getIntermediates().length === 0
-      && (finalByte === 0x4C || finalByte === 0x4D)) {
-      this.editLinesInAttributeMode(finalByte === 0x4C, parser.getParam(0, 1));
+    if (parser.privateMarker !== 0) {
+      this.markedSequence(parser);
       return;
     }
+    if (parser.paramCount > 15 || parser.getParams().some((value) => value > 255)) return;
+    if (this.isNd1200 && this.nd1200Sequence(parser)) return;
+    if (parser.getIntermediates().length > 0) return;
 
-    // Step 3: Handle TDV2200-specific sequences
-    if (this.handleTDV2200Sequence(finalByte, parser)) return;
-
-    // Step 4: Handle ND-specific sequences
-    if (this.handleNDSpecificSequence(finalByte, parser)) return;
-
-    // Step 5: Fall through to base handler
-    super.handleCsiSequence(parser);
+    const row = this.cursor.row;
+    const col = this.cursor.column;
+    switch (parser.finalByte) {
+      case 0x41: case 0x42: case 0x43: case 0x44: case 0x48:
+        this.moveCursor(parser);
+        break;
+      case 0x4A: this.handleEraseInDisplay(parser.getParam(0, 0)); break;
+      case 0x4B: this.handleEraseInLine(parser.getParam(0, 0)); break;
+      case 0x4C: this.editLines(true, parser.getParam(0, 1)); break;
+      case 0x4D: this.editLines(false, parser.getParam(0, 1)); break;
+      case 0x40: this.insertCharacters(row, col, parser.getParam(0, 1)); break;
+      case 0x50: this.deleteCharacters(row, col, parser.getParam(0, 1)); break;
+      case 0x58: this.eraseCharacters(row, col, parser.getParam(0, 1)); break;
+      case 0x5A: this.backTab(); break;
+      case 0x67: this.handleTabClear(parser.getParam(0, 0)); break;
+      case 0x68: this.handleStandardMode(parser, true); break;
+      case 0x6C: this.handleStandardMode(parser, false); break;
+      case 0x6D: this.handleSgr(parser); break;
+      case 0x6E: // two digits each, ESC [ 0 4 ; 0 8 R (measured, B-csi-6n-r3c7; U93 3A77)
+        if (parser.getParam(0, 0) === 6) this.reply(this.handleCursorPositionReport());
+        break;
+      case 0x63:
+        if (parser.getParam(0, 0) === 0) this.whoAreYou();
+        break;
+      case 0x55: this.handleNationalCommand(parser); break;
+      case 0x69: this.printCommand(parser); break;
+      case 0x52: this.handleLamps(parser, TDVMessageLampState.Off); break;
+      case 0x53: this.handleLamps(parser, TDVMessageLampState.Lit); break;
+      case 0x54: this.handleLamps(parser, TDVMessageLampState.Blinking); break;
+      // The two below are not in the ROM's table and not in the C library; kept for the programs
+      // that switch the graphics extension with them (handleVideoToggle, handleModeControl)
+      case 0x3C: this.handleVideoToggle(parser); break;
+      case 0x3E: this.handleModeControl(parser); break;
+    }
   }
 
-  /** Handle TDV2200-specific CSI sequences */
-  private handleTDV2200Sequence(finalByte: number, parser: EscapeSequenceParser): boolean {
-    // DECSCA (CSI Ps " q) and DECSCUSR (CSI Ps SP q) have these final bytes with an intermediate
-    if (parser.getIntermediates().length > 0) return false;
+  /** The commands only the ND-1200 type has; true when it took the sequence (ND1200Emulator). */
+  protected nd1200Sequence(_parser: EscapeSequenceParser): boolean { return false; }
 
-    switch (finalByte) {
-      case 0x3C: // '<' — NDVIDEO (Alpha/Graphics toggle)
-        this.handleVideoToggle(parser);
-        return true;
-      case 0x3E: // '>' — Mode control
-        this.handleModeControl(parser);
-        return true;
-      case 0x70: // 'p' — NDLIWA (Insert Lines in Work Area)
-        this.handleInsertLinesInWorkArea(parser);
-        return true;
-      case 0x71: // 'q' — NDDLWA (Delete Lines in Work Area)
-        this.handleDeleteLinesInWorkArea(parser);
-        return true;
-      case 0x73: // 's' — NDICHE (Insert Characters with Extent)
-        if (parser.privateMarker === 0) {
-          this.handleInsertCharactersWithExtent(parser);
-          return true;
-        }
-        return false;
-      case 0x74: // 't' — NDDCHE (Delete Characters with Extent)
-        this.handleDeleteCharactersWithExtent(parser);
-        return true;
-      case 0x55: // 'U' — national set
-        if (parser.privateMarker !== 0) return false;
-        this.handleNationalCommand(parser);
-        return true;
-      case 0x69: // 'i' — print the screen, or the printer relay
-        if (parser.privateMarker !== 0) return false;
-        this.printCommand(parser);
-        return true;
-      case 0x52: // 'R' — lamps off
-        return this.handleLamps(parser, TDVMessageLampState.Off);
-      case 0x53: // 'S' — lamps on
-        return this.handleLamps(parser, TDVMessageLampState.Lit);
-      case 0x54: // 'T' — lamps blinking
-        return this.handleLamps(parser, TDVMessageLampState.Blinking);
+  /**
+   * CSI with ? or >. The 9 S ignores every one with a ? (289F, 28A7); this emulator, as the C
+   * library, keeps the DEC private modes and CSI > c for programs that use them (marked_sequence).
+   */
+  private markedSequence(parser: EscapeSequenceParser): void {
+    const enable = parser.finalByte === 0x68;
+    const isMode = enable || parser.finalByte === 0x6C;
+    if (parser.privateMarker === 0x3F && isMode && parser.getParams().includes(40)) {
+      this.setExtendedControl(!enable);
+      return;
     }
-    return false;
+    if (parser.privateMarker === 0x3E && isMode && parser.getIntermediates().length === 0) {
+      for (const mode of parser.getParams()) { // rt_tdv_nd_mode, ND-1200 5.64
+        if (mode === 1) this._beginWrap = enable;
+        if (mode === 2) this.setEndOfLineWrap(enable);
+        if (mode === 3) this.pageMode = enable;
+      }
+      return;
+    }
+    if (parser.finalByte === 0x6E) return; // CSI ? 5 n and CSI ? 6 n: no answer, as the C library
+    this.baseSequence(parser);
+  }
+
+  /** The sequences shared with the other TDV types (TDVEmulatorBase, TerminalEmulatorBase). */
+  protected baseSequence(parser: EscapeSequenceParser): void { super.handleCsiSequence(parser); }
+
+  /**
+   * CUP and the moves A to D (measured, host-sequences.json cup, move and csi; tdv_cursor): CSI H
+   * goes home, CSI n H to column n of the first row, and a place off the screen is not held at the
+   * edge: the whole sequence is ignored. An empty number, CSI ; 5 H, is taken as off the screen.
+   */
+  protected moveCursor(parser: EscapeSequenceParser): void {
+    const p = parser.getParams();
+    let row = this.cursor.row;
+    let col = this.cursor.column;
+    if (parser.finalByte === 0x48) {
+      if (p.slice(0, 2).includes(0)) return;
+      row = p.length >= 2 ? p[0] - 1 : 0;
+      col = p.length >= 2 ? p[1] - 1 : (p[0] ?? 1) - 1;
+    } else {
+      const n = parser.getParam(0, 1);
+      if (parser.finalByte === 0x41) row -= n;
+      if (parser.finalByte === 0x42) row += n;
+      if (parser.finalByte === 0x43) col += n;
+      if (parser.finalByte === 0x44) col -= n;
+    }
+    if (row < 0 || row >= this.height || col < 0 || col >= this.width) return;
+    this.place(row, col);
+  }
+
+  protected override handleCursorPositionReport(): string {
+    const two = (n: number): string => String(n).padStart(2, '0');
+    return `\x1b[${two(this.cursor.row + 1)};${two(this.cursor.column + 1)}R`;
   }
 
   /**
@@ -654,14 +915,12 @@ export class TDV2200Emulator extends TDVEmulatorBase {
    * 3595 and 355E: the numbers go last to first, 9 and higher end the sequence; R with no number or
    * 0 is all lamps, S and T do nothing with it. Nothing scrolls. 5 to 8 have no lamp here.
    */
-  private handleLamps(parser: EscapeSequenceParser, state: TDVMessageLampState): boolean {
-    if (parser.privateMarker !== 0) return false;
+  private handleLamps(parser: EscapeSequenceParser, state: TDVMessageLampState): void {
     for (let i = Math.max(parser.paramCount, 1) - 1; i >= 0; i--) {
       const lamp = parser.getParam(i, 0);
       if (lamp > 8) break;
       if (lamp !== 0 || state === TDVMessageLampState.Off) this.messageLEDs.setState(lamp, state);
     }
-    return true;
   }
 
   // --- DCS L n s ST: lamp n, 1 to 4, off (0), on (1) or blinking (2); the firmware at 8B9E ---
@@ -742,15 +1001,21 @@ export class TDV2200Emulator extends TDVEmulatorBase {
       this.writeMark(codepoint);
       return;
     }
-    // Save cursor position before writing
-    const row = this.cursor.row;
-    const col = this.cursor.column;
-
     // Determine font number based on SS2/SS3 or active character set
     let fontNumber = 0;
     let mappedCodepoint = codepoint;
     const shift = this._characterSetManager.isSS2Active ? 2
       : this._characterSetManager.isSS3Active ? 3 : 0;
+    // SS3 takes 30h to 6Fh, in Attr. 30h to 4Fh, and SS2 21h to 7Eh; any other character but space
+    // does nothing (2215 8.5; U93 28D1, B-esc-4F; shift_accepts)
+    if (shift !== 0 && codepoint !== 0x20) {
+      const first = shift === 3 ? 0x30 : 0x21;
+      const last = shift === 2 ? 0x7E : this._grm === 0 ? 0x4F : 0x6F;
+      if (codepoint < first || codepoint > last) {
+        this._characterSetManager.reset();
+        return;
+      }
+    }
     const paged = this._pendingPage > 0;
     const stored = this.storedBytes(codepoint, shift);
 
@@ -761,13 +1026,13 @@ export class TDV2200Emulator extends TDVEmulatorBase {
       this._pendingPage = 0;
     } else if (this._characterSetManager.isSS2Active) {
       const result = this._characterSetManager.processSingleShift2(codepoint);
-      if (result) {
+      if (result && codepoint !== 0x20) { // a space from the second or third set is a space
         fontNumber = result.fontNumber;
         mappedCodepoint = result.mappedChar;
       }
     } else if (this._characterSetManager.isSS3Active) {
       const result = this._characterSetManager.processSingleShift3(codepoint);
-      if (result) {
+      if (result && codepoint !== 0x20) {
         fontNumber = result.fontNumber;
         mappedCodepoint = result.mappedChar;
       }
@@ -800,22 +1065,21 @@ export class TDV2200Emulator extends TDVEmulatorBase {
       }
     }
 
-    this.resolveWrap();
-
     // Insert mode: shift existing characters right
     if (this.insertMode && this.cursor.column < this.width - 1) {
-      this.shiftCharactersRight(this.cursor.row, this.cursor.column, 1);
+      this.insertCells(this.cursor.row, this.cursor.column, 1, this.width - 1);
     }
 
     // Write to buffer
     const cell = this.buffer.getCellRef(this.cursor.row, this.cursor.column);
     cell.codepoint = mappedCodepoint;
-    // write_attrs: in Underline the characters between SO and SI take the UR rendition and the
-    // others none; a wide line shows none (2215 7.8.5)
+    // write_attrs: a wide row shows no rendition (2215 7.8.5); SGR 50 keeps the one of the place;
+    // in Underline the characters between SO and SI take the UR rendition and the others none
     const lineSize = cell.attributes & LINE_SIZE_ATTRIBUTES;
-    const shown = this._grm === 1
-      ? (this._soActive && lineSize === 0 ? UR_RENDITION[this._ur] : CharacterAttributes.None)
-      : this.currentAttributes;
+    let shown: number = this.currentAttributes;
+    if (cell.doubleWidth) shown = CharacterAttributes.None;
+    else if (this._neutral) shown = cell.attributes;
+    else if (this._grm === 1) shown = this._soActive ? UR_RENDITION[this._ur] : CharacterAttributes.None;
     cell.attributes = shown | lineSize;
     cell.fieldAttribute = 0; // a character written over a mark ends the mark
     cell.foreground = this.currentForeground;
@@ -831,50 +1095,166 @@ export class TDV2200Emulator extends TDVEmulatorBase {
     if (this.marginBell && this.cursor.column === 71 && !cell.doubleWidth) this.onBell.fire();
 
     // Advance cursor
-    if (this.cursor.column < this.width - 1) {
-      this.cursor.column = this.cursor.column + 1;
-    } else if (this.autoWrapMode) {
-      this.cursor.wrapPending = true;
-    }
+    this.cursorRight();
   }
 
   /**
    * The terminal's own CLEAR, CTRL and the CLEAR key (F54, keyboard byte FB): nothing goes to the
-   * host, lamps 1 to 3 go out with Clear Lamps Both or Key. Measured on the 9 S firmware on
-   * 23 December 2026, case 5; rt_term_clear_key in c/src/term.c. The C function also ends a
-   * message line and releases a waiting print; this emulator has neither, so there is nothing
-   * more to do here.
+   * host. Lamps 1 to 3 go out with Clear Lamps Both or Key (measured on the 9 S firmware on
+   * 23 December 2026, case 5), a privacy message goes away, and a waiting print is given up;
+   * rt_term_clear_key in c/src/term.c.
    */
   clearKey(): void {
     if (this.clearLamps !== 2) this.lampsOneToThreeOut(); // Syn: only the SYN code does it
+    this.messageClear();
     this.printClear();
   }
 
-  /**
-   * The host bytes, one at a time as rt_parse in c/src/parser.c takes them: while the printer
-   * took nothing they wait, and while CSI 5 i is in force they go to the printer.
-   */
+  /** The host bytes, one at a time as rt_parse in c/src/parser.c takes them. */
   override processData(data: Uint8Array): void {
-    for (let i = 0; i < data.length; i++) {
-      const byte = data[i];
-      if (this._printWaiting) {
-        this._waiting.push(byte);
-      } else if (this._relayOn) {
-        this.relayByte(byte);
-      } else if (this._grm === 0 && byte >= 0x80) {
-        // State A: bit 7 is dropped (U93 2320) and 20h-7Eh in ground go through the SO mapping
-        // 25F2 to a mark (measured, A-high-*: A0h stores 12/0F, C1h 11/0F); the parser.c rule
-        const low = byte & 0x7F;
-        if (this.parser.state === ParserState.Ground && low >= 0x20 && low <= 0x7E) this.writeMark(low);
-        else this.parser.processOneByte(low);
-      } else if (byte === 0x1B && this._grm === 0 && this._soActive) {
-        // 2215 4.2.3: ESC between SO and SI is ignored
-      } else {
-        this.parser.processOneByte(byte);
-      }
-    }
+    for (let i = 0; i < data.length; i++) this.takeByte(data[i]);
     if (this._grm === 0) this.refreshFields();
     this.onInvalidated.fire();
+  }
+
+  private takeByte(received: number): void {
+    if (this._message === MessageState.Shown || this._printWaiting) {
+      this._waiting.push(received); // read after the CLEAR key
+      return;
+    }
+    if (this._relayOn) {
+      this.relayByte(received);
+      return;
+    }
+    if (this._dleLeft > 0) {
+      this.dleByte(received);
+      return;
+    }
+    // The 9 S drops bit 7 of every byte (receive routine U93 2320; measured, B-high-*). In Attr.
+    // 20h-7Eh that came with it go through the SO mapping 25F2 to a mark (A-high-*: A0h stores
+    // 12/0F, C1h 11/0F).
+    const byte = received & 0x7F;
+    if (received >= 0x80 && this._grm === 0 && this._message === MessageState.None
+      && this.parser.state === ParserState.Ground && byte >= 0x20 && byte <= 0x7E) {
+      this.writeMark(byte);
+      return;
+    }
+    if (this._message === MessageState.Reading) {
+      this.messageByte(byte);
+      return;
+    }
+    if (this._nextIsChar) {
+      this._nextIsChar = false;
+      if (byte < 0x20) {
+        this.handleCharacter(byte);
+        return;
+      }
+    }
+    if (byte === 0x1B && this._grm === 0 && this._soActive) return; // 2215 4.2.3: ESC there is ignored
+    if (!this.extendedControl) {
+      this.byteWithoutExtendedControl(byte);
+      return;
+    }
+    if (this.parser.state === ParserState.Escape && this.escapeByte(byte)) return;
+    if (this.parser.state === ParserState.EscapeIntermediate
+      && !escapeTakes(this.parser.getIntermediates()[0], byte) && byte !== 0x1B) {
+      this.parser.reset(); // the ESC sequence was the two bytes; this one is ordinary input
+    }
+    if (byte !== 0x7F) this.parser.processOneByte(byte);
+  }
+
+  /** Extended Control off: ESC Q turns it on, the ESC of anything else is ignored (2215 3.1, 7.9.2). */
+  private byteWithoutExtendedControl(byte: number): void {
+    if (byte === 0x1B) {
+      this._escape2115 = true;
+      return;
+    }
+    const afterEscape = this._escape2115;
+    this._escape2115 = false;
+    if (afterEscape && byte === 0x51) this.setExtendedControl(true);
+    else if (byte !== 0x7F) this.parser.processOneByte(byte);
+  }
+
+  /**
+   * The byte after ESC where the TDV differs from a VT100: ESC ^ starts the privacy message, and
+   * ESC ], ESC X and ESC _ are two bytes that do nothing, no string (measured, B-esc-5D, -58, -5F).
+   */
+  private escapeByte(byte: number): boolean {
+    if (byte === 0x5E) {
+      this.parser.reset();
+      this.messageStart();
+      return true;
+    }
+    if (byte === 0x5D || byte === 0x58 || byte === 0x5F) {
+      this.parser.reset();
+      return true;
+    }
+    return false;
+  }
+
+  // --- The privacy message, 2215 7.9.2 (c/src/tdv_message.c) ---
+
+  /** ESC ^: the last row is kept aside and blanked; the TDV 2200 writes at its cursor, there (2746). */
+  private messageStart(): void {
+    const last = this.height - 1;
+    this._message = MessageState.Reading;
+    this._messageEscape = false;
+    this._messageLength = 0;
+    this._messageCursor = { row: this.cursor.row, col: this.cursor.column };
+    this._messageUnder = [];
+    for (let col = 0; col < this.width; col++) {
+      this._messageUnder.push(this.buffer.getCellRef(last, col).clone());
+    }
+    this.setRowWide(last, false);
+    this.blankCells(last, 0, this.width - 1);
+    if (!this.isNd1200) this.place(last, 0);
+  }
+
+  /** A byte of the message: only ESC \ ends it; the 9 S drops another ESC (U93 28F8). */
+  private messageByte(byte: number): void {
+    if (byte === 0x1B) {
+      this._messageEscape = true;
+      return;
+    }
+    const afterEscape = this._messageEscape;
+    this._messageEscape = false;
+    if (afterEscape && byte === 0x5C) {
+      this._message = MessageState.Shown;
+      return;
+    }
+    if (afterEscape && this.isNd1200) { // a new ESC sequence: the message is given up
+      this.messageEnd();
+      this.takeByte(0x1B);
+      this.takeByte(byte);
+      return;
+    }
+    if (byte < 0x20 || byte > 0x7E) return;
+    const last = this.height - 1;
+    const cell = this.buffer.getCellRef(last, Math.min(this._messageLength, this.width - 1));
+    cell.codepoint = byte; // past the end the last place is written again
+    cell.tdvStored = byte;
+    if (this._messageLength < this.width) this._messageLength++;
+    if (!this.isNd1200) this.place(last, this._messageLength);
+  }
+
+  private messageEnd(): void {
+    this._message = MessageState.None;
+    this._messageUnder.forEach((cell, col) => this.buffer.getCellRef(this.height - 1, col).copyFrom(cell));
+    this._messageUnder = [];
+  }
+
+  /** The CLEAR key: the row and the cursor come back and the bytes that waited are carried out. */
+  private messageClear(): void {
+    if (this._message !== MessageState.Shown) return;
+    this.messageEnd();
+    if (!this.isNd1200) this.place(this._messageCursor.row, this._messageCursor.col);
+    this.releaseWaiting();
+  }
+
+  private releaseWaiting(): void {
+    const bytes = Uint8Array.from(this._waiting);
+    this._waiting = [];
+    this.processData(bytes);
   }
 
   // --- The printer (c/src/tdv2200.c) ---
@@ -886,9 +1266,7 @@ export class TDV2200Emulator extends TDVEmulatorBase {
   private printClear(): void {
     if (!this._printWaiting) return;
     this._printWaiting = false;
-    const bytes = Uint8Array.from(this._waiting);
-    this._waiting = [];
-    this.processData(bytes);
+    this.releaseWaiting();
   }
 
   /** One piece to the printer; false when it took nothing, and the terminal then waits for CLEAR. */
@@ -1014,29 +1392,24 @@ export class TDV2200Emulator extends TDVEmulatorBase {
     for (let lamp = 1; lamp <= 3; lamp++) this.messageLEDs.setState(lamp, TDVMessageLampState.Off);
   }
 
-  /** 2215 4.2.8: on the bottom row the page rolls in Roll, nothing happens in Page (line_feed). */
+  /**
+   * 2215 4.2.8: on the bottom row the page rolls in Roll, nothing happens in Page. Printer Mode Log
+   * prints the row first (U93 257F calls U32 9587 before it moves; line_feed).
+   */
   protected override handleLineFeed(): void {
-    if (this.pageMode && this.cursor.row === this.scrollBottom) {
-      this.cursor.wrapPending = false;
-      return;
+    this.logRow();
+    if (this.cursor.row === this.scrollBottom) {
+      if (!this.pageMode) this.scrollUp();
+    } else {
+      this.place(this.cursor.row + 1, this.cursor.column);
     }
-    super.handleLineFeed();
   }
 
-  /**
-   * In Page a character in the last column of the bottom row or of the last row does not wrap:
-   * the cursor stays there and the next character takes the same place (cursor_right in
-   * c/src/tdv2200.c).
-   */
-  protected override resolveWrap(): void {
-    if (this.pageMode && this.cursor.wrapPending
-      && (this.cursor.row === this.scrollBottom || this.cursor.row === this.height - 1)) {
-      this.cursor.wrapPending = false;
-      return;
-    }
-    // the end-of-line wrap moves on: Printer Mode Log prints the row first (cursor_right, line_feed)
-    if (this.cursor.wrapPending && this.autoWrapMode) this.logRow();
-    super.resolveWrap();
+  /** CSI Z: the tab stop before the cursor, or column 1 (measured, B-csi-5A; back_tab). */
+  private backTab(): void {
+    let col = this.cursor.column - 1;
+    while (col > 0 && !this._tabStops[col]) col--;
+    this.place(this.cursor.row, col);
   }
 
   // --- TDV2200-specific operation handlers ---
@@ -1062,68 +1435,19 @@ export class TDV2200Emulator extends TDVEmulatorBase {
     }
   }
 
-  private handleInsertLinesInWorkArea(parser: EscapeSequenceParser): void {
-    const count = parser.getParam(0, 1);
-    const wa = this.workAreas.getCurrentWorkArea();
-    if (this.cursor.row < wa.top || this.cursor.row > wa.bottom) return;
-    // Insert lines within the work area
-    for (let i = 0; i < count; i++) {
-      this.buffer.scrollDownRegion(this.cursor.row, wa.bottom);
-    }
-  }
-
-  private handleDeleteLinesInWorkArea(parser: EscapeSequenceParser): void {
-    const count = parser.getParam(0, 1);
-    const wa = this.workAreas.getCurrentWorkArea();
-    if (this.cursor.row < wa.top || this.cursor.row > wa.bottom) return;
-    // Delete lines within the work area
-    for (let i = 0; i < count; i++) {
-      this.buffer.scrollUpRegion(this.cursor.row, wa.bottom);
-    }
-  }
-
-  private handleInsertCharactersWithExtent(parser: EscapeSequenceParser): void {
-    const count = parser.getParam(0, 1);
-    this.insertCharacters(this.cursor.row, this.cursor.column, count);
-  }
-
-  private handleDeleteCharactersWithExtent(parser: EscapeSequenceParser): void {
-    const count = parser.getParam(0, 1);
-    this.deleteCharacters(this.cursor.row, this.cursor.column, count);
-  }
-
   // --- Query/Response ---
 
-  protected override handleDeviceAttributesQuery(): string {
-    if (this._compatibilityHandler.is2115CompatibilityMode) {
-      return '\x1b[?115;0c';
-    }
-    return '\x1b[?220;0c';
-  }
-
+  /** CSI > c, as the C library (marked_sequence). */
   protected override handleSecondaryDeviceAttributesQuery(): string {
     return '\x1b[>220;0;0c';
   }
 
-  protected override handleTerminalIdentification(): string {
-    if (this._compatibilityHandler.is2115CompatibilityMode) {
-      return '\x1b[?115;0c';
-    }
-    return '\x1b[?220;0c';
-  }
-
   protected override handle2115CompatibilityMode(enable: boolean): void {
-    this._compatibilityHandler.set2115CompatibilityMode(enable);
+    this.setExtendedControl(!enable);
   }
 
   protected override get2115CompatibilityMode(): boolean {
     return this._compatibilityHandler.is2115CompatibilityMode;
-  }
-
-  // --- Double Width/Height ---
-
-  protected override handleDoubleWidthHeight(finalByte: number): void {
-    super.handleDoubleWidthHeight(finalByte);
   }
 
   // --- Terminal Type ---
@@ -1198,3 +1522,8 @@ const UR_RENDITION: readonly number[] = [
   UND, 0, INV, LOW, INV | LOW, INV | UND, UND | LOW, INV | LOW | UND,
   BLNK, INV | BLNK, LOW | BLNK, INV | LOW | BLNK, UND | BLNK, INV | UND | BLNK,
 ];
+
+/** What one number of CSI m gives, 2215 8.7 (sgr_bit in c/src/tdv_modes.c). */
+const SGR_RENDITION: Readonly<Record<number, number>> = {
+  2: LOW, 4: UND, 5: BLNK, 7: INV, 8: CharacterAttributes.Hidden,
+};

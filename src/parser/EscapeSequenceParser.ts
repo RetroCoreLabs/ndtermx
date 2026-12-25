@@ -49,7 +49,8 @@ export class EscapeSequenceParser {
   /**
    * C0 controls that end a CSI sequence without being carried out; what follows is ordinary
    * input. Index is the control byte, 0 to 1Fh. Null (VT100) carries every control out and stays
-   * in the sequence. The TDV 2200 sets CR and LF, as measured on the 9 S firmware.
+   * in the sequence. The TDV 2200 sets all of them (2215 7.9.3), CAN and SUB too, which else are
+   * carried out.
    */
   csiEndingControls: boolean[] | null = null;
 
@@ -148,7 +149,10 @@ export class EscapeSequenceParser {
 
     // CAN and SUB end the sequence that is being read; the control is executed, nothing is printed
     if ((b === 0x18 || b === 0x1A) && this._state !== ParserState.Utf8Sequence) {
-      if (this.onExecute) this.onExecute(b);
+      const inCsi = this._state === ParserState.CsiEntry || this._state === ParserState.CsiParam
+        || this._state === ParserState.CsiIntermediate;
+      const dropped = inCsi && this.csiEndingControls !== null && this.csiEndingControls[b];
+      if (this.onExecute && !dropped) this.onExecute(b);
       this.clearParams();
       this._stringLength = 0;
       this._state = ParserState.Ground;

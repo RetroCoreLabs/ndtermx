@@ -105,7 +105,7 @@ export class TerminalEmulatorBase {
   private _savedState: SavedState | null = null;
 
   // Tab stops
-  private _tabStops: boolean[];
+  protected _tabStops: boolean[];
 
   // Title
   private _title: string = 'RetroTerm';
@@ -805,13 +805,16 @@ export class TerminalEmulatorBase {
 
   // --- Tab Handling ---
 
-  /** Initialize default tab stops every 8 columns */
+  /** Columns between the tab stops after a reset */
+  protected get defaultTabInterval(): number { return 8; }
+
+  /** Initialize the default tab stops */
   private _initDefaultTabStops(): void {
     if (!this._tabStops) {
       this._tabStops = new Array(this.width).fill(false);
     }
     for (let i = 0; i < this.width; i++) {
-      this._tabStops[i] = (i > 0 && i % 8 === 0);
+      this._tabStops[i] = (i > 0 && i % this.defaultTabInterval === 0);
     }
   }
 

@@ -8,6 +8,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { TDV2200Emulator } from '../../../src/emulators/tdv/TDV2200Emulator';
+import { ND1200Emulator } from '../../../src/emulators/tdv/ND1200Emulator';
 import { TDV2200ISO646Variant } from '../../../src/emulators/tdv/TDV2200ISO646Variant';
 import { encode } from '../../helpers/test-emulator';
 import { assertCursorAt } from '../../helpers/buffer-assertions';
@@ -30,11 +31,11 @@ describe('TDV2200 Configuration Validation', () => {
       expect(emu.is2115CompatibilityMode).toBe(true);
     });
 
-    it('should disable with CSI ? 40 l', () => {
+    it('should disable with ESC Q', () => {
       const emu = create();
       emu.processData(encode('\x1b[?40h'));
       expect(emu.is2115CompatibilityMode).toBe(true);
-      emu.processData(encode('\x1b[?40l'));
+      emu.processData(encode('\x1bQ'));
       expect(emu.is2115CompatibilityMode).toBe(false);
     });
 
@@ -42,7 +43,7 @@ describe('TDV2200 Configuration Validation', () => {
       const emu = create();
       emu.processData(encode('\x1b[?40h'));
       expect(emu.is2115CompatibilityMode).toBe(true);
-      emu.processData(encode('\x1b[?40l'));
+      emu.processData(encode('\x1bQ'));
       expect(emu.is2115CompatibilityMode).toBe(false);
       emu.processData(encode('\x1b[?40h'));
       expect(emu.is2115CompatibilityMode).toBe(true);
@@ -88,9 +89,9 @@ describe('TDV2200 Configuration Validation', () => {
   });
 
   describe('auto wrap mode (DECAWM)', () => {
-    it('should be enabled by default', () => {
+    it('End of Line Wrap is off by default (measured, B-col79-two)', () => {
       const emu = create();
-      expect(emu.autoWrapMode).toBe(true);
+      expect(emu.autoWrapMode).toBe(false);
     });
 
     it('CSI ? 7 l should disable auto wrap', () => {
@@ -231,7 +232,7 @@ describe('TDV2200 Configuration Validation', () => {
     });
 
     it('DECSTBM should set scroll region', () => {
-      const emu = create();
+      const emu = new ND1200Emulator(80, 24);
       emu.processData(encode(seq.decstbm(5, 20)));
       expect(emu.scrollTop).toBe(4);
       expect(emu.scrollBottom).toBe(19);
@@ -246,7 +247,7 @@ describe('TDV2200 Configuration Validation', () => {
     });
 
     it('scroll region should persist across cursor movements', () => {
-      const emu = create();
+      const emu = new ND1200Emulator(80, 24);
       emu.processData(encode(seq.decstbm(3, 18)));
       emu.processData(encode(seq.cup(1, 1)));
       emu.processData(encode(seq.cup(24, 80)));

@@ -7,6 +7,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { TDV2200Emulator } from '../../../src/emulators/tdv/TDV2200Emulator';
+import { ND1200Emulator } from '../../../src/emulators/tdv/ND1200Emulator';
 import { encode, collectResponses, decodeResponse } from '../../helpers/test-emulator';
 
 describe('TDV2200 Communication Validation', () => {
@@ -15,8 +16,8 @@ describe('TDV2200 Communication Validation', () => {
   }
 
   describe('primary DA response', () => {
-    it('should respond to CSI c with TDV2200 identifier', () => {
-      const emu = create();
+    it('should respond to CSI c with the ND-1200 type\'s identifier', () => {
+      const emu = new ND1200Emulator(80, 24);
       const responses = collectResponses(emu);
       emu.processData(encode('\x1b[c'));
       expect(responses.length).toBeGreaterThanOrEqual(1);
@@ -25,7 +26,7 @@ describe('TDV2200 Communication Validation', () => {
     });
 
     it('should respond to CSI 0 c with same format as CSI c', () => {
-      const emu = create();
+      const emu = new ND1200Emulator(80, 24);
       const responses = collectResponses(emu);
       emu.processData(encode('\x1b[0c'));
       expect(responses.length).toBeGreaterThanOrEqual(1);
@@ -34,7 +35,7 @@ describe('TDV2200 Communication Validation', () => {
     });
 
     it('primary DA response should start with ESC[?', () => {
-      const emu = create();
+      const emu = new ND1200Emulator(80, 24);
       const responses = collectResponses(emu);
       emu.processData(encode('\x1b[c'));
       const resp = decodeResponse(responses[0]);
@@ -42,20 +43,18 @@ describe('TDV2200 Communication Validation', () => {
     });
 
     it('primary DA response should end with c', () => {
-      const emu = create();
+      const emu = new ND1200Emulator(80, 24);
       const responses = collectResponses(emu);
       emu.processData(encode('\x1b[c'));
       const resp = decodeResponse(responses[0]);
       expect(resp.endsWith('c')).toBe(true);
     });
 
-    it('primary DA in 2115 mode should report 115', () => {
+    it('primary DA has no answer from the TDV 2200 (measured, B-csi-c)', () => {
       const emu = create();
-      emu.processData(encode('\x1b[?40h')); // Enable 2115 mode
       const responses = collectResponses(emu);
       emu.processData(encode('\x1b[c'));
-      const resp = decodeResponse(responses[0]);
-      expect(resp).toBe('\x1b[?115;0c');
+      expect(responses).toEqual([]);
     });
   });
 
@@ -79,13 +78,11 @@ describe('TDV2200 Communication Validation', () => {
   });
 
   describe('DSR response', () => {
-    it('should respond to DSR 5 with terminal OK status', () => {
+    it('gives no answer to DSR 5 (2215 8.7: 6 only)', () => {
       const emu = create();
       const responses = collectResponses(emu);
       emu.processData(encode('\x1b[5n'));
-      expect(responses.length).toBeGreaterThanOrEqual(1);
-      const resp = decodeResponse(responses[0]);
-      expect(resp).toBe('\x1b[0n');
+      expect(responses).toEqual([]);
     });
   });
 
@@ -96,7 +93,7 @@ describe('TDV2200 Communication Validation', () => {
       emu.processData(encode('\x1b[6n'));
       expect(responses.length).toBeGreaterThanOrEqual(1);
       const resp = decodeResponse(responses[0]);
-      expect(resp).toBe('\x1b[1;1R');
+      expect(resp).toBe('\x1b[01;01R');
     });
 
     it('should report cursor at moved position', () => {
@@ -120,8 +117,8 @@ describe('TDV2200 Communication Validation', () => {
   });
 
   describe('terminal type identifier', () => {
-    it('should contain 220 in primary DA for TDV2200', () => {
-      const emu = create();
+    it('should contain 220 in primary DA for the ND-1200 type', () => {
+      const emu = new ND1200Emulator(80, 24);
       const responses = collectResponses(emu);
       emu.processData(encode('\x1b[c'));
       const resp = decodeResponse(responses[0]);

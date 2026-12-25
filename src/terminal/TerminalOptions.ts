@@ -46,7 +46,7 @@ export interface TerminalOptions {
   bellDuration?: number;
 
   /** Emulator type. Default: 'vt100' */
-  emulatorType?: 'vt100' | 'tdv2215' | 'tdv2200';
+  emulatorType?: 'vt100' | 'tdv2215' | 'tdv2200' | 'nd1200';
 
   /**
    * TDV Alt keys given another TDV key, as in the settings of ndtermx and the board:

@@ -49,8 +49,8 @@ describe('Query/Response Rendering', () => {
   });
 
   describe('TDV2200 queries', () => {
-    it('Primary DA should identify as TDV terminal', () => {
-      term = new Terminal({ rows: 24, cols: 80, emulatorType: 'tdv2200' });
+    it('Primary DA should identify as the ND-1200 type', () => {
+      term = new Terminal({ rows: 24, cols: 80, emulatorType: 'nd1200' });
       term.open(container);
       const responses: string[] = [];
       emu().onResponseReady.on((r: string) => responses.push(r));
@@ -69,14 +69,13 @@ describe('Query/Response Rendering', () => {
       expect(responses[0]).toContain('\x1b[>');
     });
 
-    it('DSR should respond with OK', () => {
+    it('DSR 5 has no answer (2215 8.7: 6 only)', () => {
       term = new Terminal({ rows: 24, cols: 80, emulatorType: 'tdv2200' });
       term.open(container);
       const responses: string[] = [];
       emu().onResponseReady.on((r: string) => responses.push(r));
       term.write('\x1b[5n');
-      expect(responses.length).toBe(1);
-      expect(responses[0]).toBe('\x1b[0n');
+      expect(responses).toEqual([]);
     });
 
     it('CPR should report correct cursor position', () => {

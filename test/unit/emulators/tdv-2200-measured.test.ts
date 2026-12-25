@@ -276,9 +276,9 @@ describe('TDV 2200 Page: no wrap at the end of the bottom row (c/src/tdv2200.c c
     expect(cursor(e)).toEqual([24, 79]);
   });
 
-  it('in Roll the same bytes wrap and roll', () => {
+  it('in Roll with End of Line Wrap (mode 36) on, the same bytes wrap and roll', () => {
     const { e } = make();
-    put(e, '\x1b[1;1HTOP\x1b[25;80HXY');
+    put(e, '\x1b[36h\x1b[1;1HTOP\x1b[25;80HXY');
     expect(row(e, 0)).toBe('');
     expect(row(e, 24)).toBe('Y');
   });

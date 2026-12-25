@@ -70,8 +70,8 @@ describe('Terminal emulator switching', () => {
     let received = false;
     term.onData(() => { received = true; });
 
-    // DA query should trigger a response
-    term.write('\x1b[c');
+    // A cursor report should trigger a response
+    term.write('\x1b[6n');
     expect(received).toBe(true);
   });
 

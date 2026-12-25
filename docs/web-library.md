@@ -36,7 +36,8 @@ node demo/serve.mjs      # then open http://localhost:3000
 
 - **VT100/ECMA-48** — Full VT100 terminal emulation with ANSI colors, cursor control, scrolling regions, and line drawing
 - **TDV2215** — Tandberg TDV2215 emulation with character sets, protected areas, work areas, and LED indicators
-- **TDV2200** — Tandberg TDV2200 emulation with ISO 646 national variants, extended mode, and transparent mode
+- **TDV2200** — Tandberg TDV2200 emulation, checked against 653 measured byte sequences of the original terminal's ROM program: attribute marks, underline and SGR renditions, privacy message, national letters
+- **ND-1200** — the TDV2200 plus the rectangles, work areas and scroll regions of the ND-1200, which the TDV2200 does not have
 - **Canvas2D Rendering** — Efficient dirty-rect rendering with CSS scaling (no re-render on resize)
 - **Bitmap Fonts** — Authentic pixel-perfect ROM bitmap fonts for all emulators: VT100 (8x10), TDV2200 (8x16), TDV2215 (9x14)
 - **Virtual Keyboard** — SVG-based TDV keyboard with all special keys, 12 national layouts
@@ -128,7 +129,7 @@ class Terminal {
   resize(cols: number, rows: number): void;
 
   // Emulator
-  setEmulatorType(type: 'vt100' | 'tdv2215' | 'tdv2200'): void;
+  setEmulatorType(type: 'vt100' | 'tdv2215' | 'tdv2200' | 'nd1200'): void;
   getEmulator(): TerminalEmulatorBase;
 
   // Compatibility
@@ -162,17 +163,17 @@ vk.show();
 
 ## Terminal Types
 
-| Feature | VT100 | TDV2215 | TDV2200 |
-|---------|-------|---------|---------|
-| ANSI Colors | 256 + RGB | 256 + RGB | 256 + RGB |
-| Character Sets | ASCII + Line Drawing | 4 sets + 4 national variants | 4 sets + 12 national variants |
-| Protected Areas | No | Yes | Yes |
-| Work Areas | No | Yes | Yes |
-| LED Indicators | No | Yes | Yes |
-| Push Keys | No | Yes | Yes |
-| Rectangle Ops | No | Yes | Yes |
-| Bitmap Font | Yes (8x10) | Yes (9x14) | Yes (8x16) |
-| ISO 646 Variants | No | 4 | 12 |
+| Feature | VT100 | TDV2215 | TDV2200 | ND-1200 |
+|---------|-------|---------|---------|---------|
+| ANSI Colors | 256 + RGB | 256 + RGB | No, as the terminal | No |
+| Character Sets | ASCII + Line Drawing | 4 sets + 4 national variants | 4 sets + 12 national variants | as TDV2200 |
+| Protected Areas | No | Yes | No | Yes |
+| Work Areas | No | Yes | No | Yes |
+| LED Indicators | No | Yes | Yes | Yes |
+| Push Keys | No | Yes | Yes | Yes |
+| Rectangle Ops | No | Yes | No | Yes |
+| Bitmap Font | Yes (8x10) | Yes (9x14) | Yes (8x16) | Yes (8x16) |
+| ISO 646 Variants | No | 4 | 12 | 12 |
 
 ## Documentation
 

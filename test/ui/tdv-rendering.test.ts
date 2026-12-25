@@ -107,21 +107,21 @@ describe('TDV-Specific Rendering', () => {
       expect(hasAttribute(buf().getCell(0, 0).attributes, CharacterAttributes.DoubleWidth)).toBe(true);
     });
 
-    it('ESC#3 should set double-height top', () => {
+    it('ESC#3 does nothing: the TDV 2200 has 5 and 6 only (measured, B-esc-23-33)', () => {
       term = new Terminal({ rows: 24, cols: 80, emulatorType: 'tdv2200' });
       term.open(container);
       term.write('Hello');
       term.write('\x1b#3');
-      expect(buf().getCellRef(0, 0).doubleHeight).toBe(true);
-      expect(hasAttribute(buf().getCell(0, 0).attributes, CharacterAttributes.DoubleHeightTop)).toBe(true);
+      expect(buf().getCellRef(0, 0).doubleHeight).toBe(false);
+      expect(hasAttribute(buf().getCell(0, 0).attributes, CharacterAttributes.DoubleHeightTop)).toBe(false);
     });
 
-    it('ESC#4 should set double-height bottom', () => {
+    it('ESC#4 does nothing (measured, B-esc-23-34)', () => {
       term = new Terminal({ rows: 24, cols: 80, emulatorType: 'tdv2200' });
       term.open(container);
       term.write('Hello');
       term.write('\x1b#4');
-      expect(hasAttribute(buf().getCell(0, 0).attributes, CharacterAttributes.DoubleHeightBottom)).toBe(true);
+      expect(hasAttribute(buf().getCell(0, 0).attributes, CharacterAttributes.DoubleHeightBottom)).toBe(false);
     });
 
     it('ESC#5 should reset to single-size', () => {
@@ -137,7 +137,7 @@ describe('TDV-Specific Rendering', () => {
 
   describe('Rectangle operations rendering', () => {
     it('NDSAR should set attribute in rectangle', () => {
-      term = new Terminal({ rows: 24, cols: 80, emulatorType: 'tdv2200' });
+      term = new Terminal({ rows: 24, cols: 80, emulatorType: 'nd1200' });
       term.open(container);
       // Fill some content
       term.write('\x1b[1;1HABCDEFGHIJ');
@@ -170,7 +170,7 @@ describe('TDV-Specific Rendering', () => {
 
   describe('TDV query/response via Terminal', () => {
     it('Primary DA should produce response', () => {
-      term = new Terminal({ rows: 24, cols: 80, emulatorType: 'tdv2200' });
+      term = new Terminal({ rows: 24, cols: 80, emulatorType: 'nd1200' });
       term.open(container);
       const responses: string[] = [];
       emu().onResponseReady.on((r: string) => responses.push(r));
@@ -179,14 +179,13 @@ describe('TDV-Specific Rendering', () => {
       expect(responses[0]).toContain('\x1b[?');
     });
 
-    it('DSR should respond with OK status', () => {
+    it('DSR 5 has no answer (2215 8.7: 6 only)', () => {
       term = new Terminal({ rows: 24, cols: 80, emulatorType: 'tdv2200' });
       term.open(container);
       const responses: string[] = [];
       emu().onResponseReady.on((r: string) => responses.push(r));
       term.write('\x1b[5n');
-      expect(responses.length).toBe(1);
-      expect(responses[0]).toBe('\x1b[0n');
+      expect(responses).toEqual([]);
     });
   });
 
@@ -209,19 +208,19 @@ describe('TDV-Specific Rendering', () => {
     it('TDV2200 text + attributes + cursor positioning', () => {
       term = new Terminal({ rows: 24, cols: 80, emulatorType: 'tdv2200' });
       term.open(container);
-      term.write('\x1b[5;10H\x1b[1mBold Text\x1b[0m Normal');
-      expect(buf().getCell(4, 9).codepoint).toBe(0x42); // B
-      expect(hasAttribute(buf().getCell(4, 9).attributes, CharacterAttributes.Bold)).toBe(true);
-      expect(hasAttribute(buf().getCell(4, 19).attributes, CharacterAttributes.Bold)).toBe(false);
+      term.write('\x1b[5;10H\x1b[7mInv. Text\x1b[0m Normal');
+      expect(buf().getCell(4, 9).codepoint).toBe(0x49); // I
+      expect(hasAttribute(buf().getCell(4, 9).attributes, CharacterAttributes.Reverse)).toBe(true);
+      expect(hasAttribute(buf().getCell(4, 19).attributes, CharacterAttributes.Reverse)).toBe(false);
     });
 
     it('TDV2200 mixed sequences in single write', () => {
       term = new Terminal({ rows: 24, cols: 80, emulatorType: 'tdv2200' });
       term.open(container);
-      term.write('Line1\r\n\x1b[1mBold\x1b[0m\r\n\x1b[5;1HRow5');
+      term.write('Line1\r\n\x1b[7mBold\x1b[0m\r\n\x1b[5;1HRow5');
       expect(rowText(0)).toBe('Line1');
       expect(rowText(1)).toBe('Bold');
-      expect(hasAttribute(buf().getCell(1, 0).attributes, CharacterAttributes.Bold)).toBe(true);
+      expect(hasAttribute(buf().getCell(1, 0).attributes, CharacterAttributes.Reverse)).toBe(true);
       expect(rowText(4)).toBe('Row5');
     });
   });

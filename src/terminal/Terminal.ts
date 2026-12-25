@@ -15,6 +15,7 @@ import { TerminalEmulatorBase } from '../emulators/TerminalEmulatorBase';
 import { TDVEmulatorBase } from '../emulators/tdv/TDVEmulatorBase';
 import { TDV2215Emulator } from '../emulators/tdv/TDV2215Emulator';
 import { TDV2200Emulator } from '../emulators/tdv/TDV2200Emulator';
+import { ND1200Emulator } from '../emulators/tdv/ND1200Emulator';
 import { CanvasRenderer } from '../renderer/CanvasRenderer';
 import type { TerminalOptions, TerminalTheme } from './TerminalOptions';
 import { Themes } from './TerminalOptions';
@@ -32,7 +33,10 @@ import {
   mapUniversalControl,
 } from '../keyboard/KeyboardMapper';
 
-export type EmulatorType = 'vt100' | 'tdv2215' | 'tdv2200';
+export type EmulatorType = 'vt100' | 'tdv2215' | 'tdv2200' | 'nd1200';
+
+/** The types with the TDV keyboard and its national letters. */
+function isTDVType(type: EmulatorType): boolean { return type !== 'vt100'; }
 
 export class Terminal {
   private _options: TerminalOptions;
@@ -473,6 +477,8 @@ export class Terminal {
         return new TDV2215Emulator(this._cols, this._rows);
       case 'tdv2200':
         return new TDV2200Emulator(this._cols, this._rows);
+      case 'nd1200':
+        return new ND1200Emulator(this._cols, this._rows);
       case 'vt100':
       default:
         return new TerminalEmulatorBase(this._cols, this._rows, this._options.scrollback);
@@ -574,7 +580,7 @@ export class Terminal {
       ev.preventDefault();
       // Apply ISO 646 national character remapping for TDV modes
       let key = ev.key;
-      if (this._emulatorType === 'tdv2200' || this._emulatorType === 'tdv2215') {
+      if (isTDVType(this._emulatorType)) {
         key = this._tdvKeyboardMapper.remapCharacter(key);
       }
       this._onKey.fire({ key, domEvent: ev });
@@ -667,13 +673,13 @@ export class Terminal {
   private mapKeyToSequence(ev: KeyboardEvent): string | null {
     const modifiers = domModifiersToFlags(ev);
     const vk = domKeyToVK(ev.key);
-    const isTDV = this._emulatorType === 'tdv2200' || this._emulatorType === 'tdv2215';
+    const isTDV = isTDVType(this._emulatorType);
 
     // TDV mode: delegate to TDV keyboard mapper
     if (isTDV && vk !== 0) {
-      let modes = this._emulatorType === 'tdv2200'
-        ? TerminalModes.TDV2200Mode
-        : TerminalModes.TDV2215Mode;
+      let modes = this._emulatorType === 'tdv2215'
+        ? TerminalModes.TDV2215Mode
+        : TerminalModes.TDV2200Mode;
       if (this._emulator instanceof TDV2200Emulator && this._emulator.is2115CompatibilityMode) {
         modes = TerminalModes.TDV2115Mode;
       }

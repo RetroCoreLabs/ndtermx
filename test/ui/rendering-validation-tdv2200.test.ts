@@ -147,30 +147,11 @@ describe('TDV2200 Rendering Validation', () => {
   });
 
   describe('SI/SO charset switching with fontNumber', () => {
-    it('SO should switch to G1 charset and update fontNumber (GraphicsI)', () => {
-      // Set G1 to GraphicsI (type 1, fontNum 2)
-      term.write('\x1b)1');
-      // SO to G1
-      term.write('\x0E');
-      term.write('\x1b[1;1H');
-      term.write(String.fromCharCode(0x60));
-
+    it.each([['GraphicsI', 1], ['Math', 3]])('SO does not call %s from G1: it does nothing in SGR (measured, B-so-si)', (_name, set) => {
+      term.write(`\x1b)${set}\x0E\x1b[1;1H\x60`);
       const cell = buf().getCellRef(0, 0);
-      expect(cell.fontNumber).toBe(2); // GraphicsI fontNum
-      expect(cell.codepoint).toBe(0x60); // raw byte
-    });
-
-    it('SO with Math charset should store raw bytes with fontNum=2', () => {
-      // Set G1 to Math (type 3)
-      term.write('\x1b)3');
-      // SO to G1
-      term.write('\x0E');
-      term.write('\x1b[1;1H');
-      term.write(String.fromCharCode(0x60));
-
-      const cell = buf().getCellRef(0, 0);
-      expect(cell.fontNumber).toBe(2); // Math → bank 2
-      expect(cell.codepoint).toBe(0x60); // raw byte pass-through
+      expect(cell.fontNumber).toBe(0);
+      expect(cell.codepoint).toBe(0x60);
     });
 
     it('SI should switch back to G0 and update fontNumber', () => {

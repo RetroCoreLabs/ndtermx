@@ -56,8 +56,8 @@ describe('TDV2200 Locking Shift (Gap Coverage)', () => {
     emulator.processData(new Uint8Array([0x1B, 0x6F])); // LS3
     expect(emulator.getCurrentCharacterSet()).toBe(3);
 
-    emulator.processData(new Uint8Array([0x0E])); // SO
-    expect(emulator.getCurrentCharacterSet()).toBe(1);
+    emulator.processData(new Uint8Array([0x0E])); // SO: nothing in SGR
+    expect(emulator.getCurrentCharacterSet()).toBe(3);
   });
 
   it('SO should invoke G1 with assigned charset', () => {

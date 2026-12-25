@@ -78,11 +78,10 @@ describe('TDV2200 Display Validation', () => {
   });
 
   describe('attribute display', () => {
-    it('should render bold text', () => {
+    it('has no bold (2215 8.7): SGR 1 changes nothing', () => {
       const emu = create();
       emu.processData(encode(seq.sgr(1) + 'Bold'));
-      assertCellAttribute(emu.buffer, 0, 0, CharacterAttributes.Bold);
-      assertCellAttribute(emu.buffer, 0, 3, CharacterAttributes.Bold);
+      expect(emu.buffer.getCellRef(0, 0).attributes).toBe(CharacterAttributes.None);
     });
 
     it('should render underlined text', () => {
@@ -103,17 +102,17 @@ describe('TDV2200 Display Validation', () => {
       assertCellAttribute(emu.buffer, 0, 0, CharacterAttributes.Blink);
     });
 
-    it('should combine bold and underline', () => {
+    it('should combine inverse and underline', () => {
       const emu = create();
-      emu.processData(encode(seq.sgr(1, 4) + 'BU'));
-      assertCellAttribute(emu.buffer, 0, 0, CharacterAttributes.Bold);
+      emu.processData(encode(seq.sgr(7, 4) + 'IU'));
+      assertCellAttribute(emu.buffer, 0, 0, CharacterAttributes.Reverse);
       assertCellAttribute(emu.buffer, 0, 0, CharacterAttributes.Underline);
     });
 
     it('should reset attributes with SGR 0', () => {
       const emu = create();
-      emu.processData(encode(seq.sgr(1) + 'A' + seq.sgr(0) + 'B'));
-      assertCellAttribute(emu.buffer, 0, 0, CharacterAttributes.Bold);
+      emu.processData(encode(seq.sgr(7) + 'A' + seq.sgr(0) + 'B'));
+      assertCellAttribute(emu.buffer, 0, 0, CharacterAttributes.Reverse);
       const cellB = emu.buffer.getCellRef(0, 1);
       expect(cellB.attributes).toBe(CharacterAttributes.None);
     });
@@ -138,16 +137,16 @@ describe('TDV2200 Display Validation', () => {
       assertCursorAt(emu, 23, 79);
     });
 
-    it('CUP should clamp out-of-bounds row to last row', () => {
+    it('CUP to a row off the screen is ignored (measured, cup cases)', () => {
       const emu = create();
-      emu.processData(encode(seq.cup(100, 1)));
-      assertCursorAt(emu, 23, 0);
+      emu.processData(encode(seq.cup(5, 6) + seq.cup(100, 1)));
+      assertCursorAt(emu, 4, 5);
     });
 
-    it('CUP should clamp out-of-bounds column to last column', () => {
+    it('CUP to a column off the screen is ignored (measured, cup cases)', () => {
       const emu = create();
-      emu.processData(encode(seq.cup(1, 200)));
-      assertCursorAt(emu, 0, 79);
+      emu.processData(encode(seq.cup(5, 6) + seq.cup(1, 200)));
+      assertCursorAt(emu, 4, 5);
     });
   });
 

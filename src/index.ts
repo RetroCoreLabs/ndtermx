@@ -22,6 +22,7 @@ export { CursorState, CursorStyle } from './emulators/CursorState';
 export { TDVEmulatorBase } from './emulators/tdv/TDVEmulatorBase';
 export { TDV2215Emulator } from './emulators/tdv/TDV2215Emulator';
 export { TDV2200Emulator } from './emulators/tdv/TDV2200Emulator';
+export { ND1200Emulator } from './emulators/tdv/ND1200Emulator';
 export { TDV2200ISO646Variant } from './emulators/tdv/TDV2200ISO646Variant';
 
 // TDV Components

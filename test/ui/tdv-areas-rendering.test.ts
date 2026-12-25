@@ -33,14 +33,14 @@ describe('TDV Areas & Rectangle Operations Rendering', () => {
 
   describe('Protected Areas (API)', () => {
     it('setProtectedArea should mark cell as protected', () => {
-      term = new Terminal({ rows: 24, cols: 80, emulatorType: 'tdv2200' });
+      term = new Terminal({ rows: 24, cols: 80, emulatorType: 'nd1200' });
       term.open(container);
       emu().protectedAreas.setProtectedArea(0, 5);
       expect(emu().protectedAreas.isProtected(0, 5)).toBe(true);
     });
 
     it('clearProtectedArea should unmark cell', () => {
-      term = new Terminal({ rows: 24, cols: 80, emulatorType: 'tdv2200' });
+      term = new Terminal({ rows: 24, cols: 80, emulatorType: 'nd1200' });
       term.open(container);
       emu().protectedAreas.setProtectedArea(0, 5);
       emu().protectedAreas.clearProtectedArea(0, 5);
@@ -48,7 +48,7 @@ describe('TDV Areas & Rectangle Operations Rendering', () => {
     });
 
     it('setProtectedRectangle should protect all cells in range', () => {
-      term = new Terminal({ rows: 24, cols: 80, emulatorType: 'tdv2200' });
+      term = new Terminal({ rows: 24, cols: 80, emulatorType: 'nd1200' });
       term.open(container);
       emu().protectedAreas.setProtectedRectangle(2, 5, 4, 10);
       // Corners should be protected
@@ -62,7 +62,7 @@ describe('TDV Areas & Rectangle Operations Rendering', () => {
     });
 
     it('clearProtectedRectangle should unprotect range', () => {
-      term = new Terminal({ rows: 24, cols: 80, emulatorType: 'tdv2200' });
+      term = new Terminal({ rows: 24, cols: 80, emulatorType: 'nd1200' });
       term.open(container);
       emu().protectedAreas.setProtectedRectangle(2, 5, 4, 10);
       emu().protectedAreas.clearProtectedRectangle(2, 5, 4, 10);
@@ -70,7 +70,7 @@ describe('TDV Areas & Rectangle Operations Rendering', () => {
     });
 
     it('clear should unprotect entire screen', () => {
-      term = new Terminal({ rows: 24, cols: 80, emulatorType: 'tdv2200' });
+      term = new Terminal({ rows: 24, cols: 80, emulatorType: 'nd1200' });
       term.open(container);
       emu().protectedAreas.setProtectedRectangle(0, 0, 23, 79);
       emu().protectedAreas.clear();
@@ -81,7 +81,7 @@ describe('TDV Areas & Rectangle Operations Rendering', () => {
 
   describe('Work Areas (NDDWA via ESC sequences)', () => {
     it('NDDWA should define work area', () => {
-      term = new Terminal({ rows: 24, cols: 80, emulatorType: 'tdv2200' });
+      term = new Terminal({ rows: 24, cols: 80, emulatorType: 'nd1200' });
       term.open(container);
       // ESC [ l1;c1;l2;c2 ~ defines work area, counted from 1
       term.write('\x1b[4;6;21;71~');
@@ -94,7 +94,7 @@ describe('TDV Areas & Rectangle Operations Rendering', () => {
     });
 
     it('NDDWA with no params should clear work area', () => {
-      term = new Terminal({ rows: 24, cols: 80, emulatorType: 'tdv2200' });
+      term = new Terminal({ rows: 24, cols: 80, emulatorType: 'nd1200' });
       term.open(container);
       term.write('\x1b[4;6;21;71~');
       term.write('\x1b[~');
@@ -102,7 +102,7 @@ describe('TDV Areas & Rectangle Operations Rendering', () => {
     });
 
     it('isInWorkArea should check coordinates', () => {
-      term = new Terminal({ rows: 24, cols: 80, emulatorType: 'tdv2200' });
+      term = new Terminal({ rows: 24, cols: 80, emulatorType: 'nd1200' });
       term.open(container);
       term.write('\x1b[4;6;21;71~');
       // Interior point (the corners and edges are inside too, ND-12054-1 5.41)
@@ -110,7 +110,7 @@ describe('TDV Areas & Rectangle Operations Rendering', () => {
     });
 
     it('without work area, entire screen should be in work area', () => {
-      term = new Terminal({ rows: 24, cols: 80, emulatorType: 'tdv2200' });
+      term = new Terminal({ rows: 24, cols: 80, emulatorType: 'nd1200' });
       term.open(container);
       expect(emu().workAreas.isInWorkArea(0, 0)).toBe(true);
       expect(emu().workAreas.isInWorkArea(23, 79)).toBe(true);
@@ -119,7 +119,7 @@ describe('TDV Areas & Rectangle Operations Rendering', () => {
 
   describe('Rectangle remove attribute (NDRAR)', () => {
     it('NDRAR should remove attribute from rectangle', () => {
-      term = new Terminal({ rows: 24, cols: 80, emulatorType: 'tdv2200' });
+      term = new Terminal({ rows: 24, cols: 80, emulatorType: 'nd1200' });
       term.open(container);
       term.write('\x1b[1;1HABCDEFGHIJ');
       // Set reverse on cols 2-6, row 0
@@ -133,7 +133,7 @@ describe('TDV Areas & Rectangle Operations Rendering', () => {
 
   describe('Rectangle fill character (NDFC)', () => {
     it('NDFC should fill rectangle with character', () => {
-      term = new Terminal({ rows: 24, cols: 80, emulatorType: 'tdv2200' });
+      term = new Terminal({ rows: 24, cols: 80, emulatorType: 'nd1200' });
       term.open(container);
       // Fill rectangle (cols 0-4, rows 0-2) with 'X' (0x58)
       // ESC [ l1;c1;l2;c2;char }
@@ -145,7 +145,7 @@ describe('TDV Areas & Rectangle Operations Rendering', () => {
     });
 
     it('NDFC should not affect cells outside rectangle', () => {
-      term = new Terminal({ rows: 24, cols: 80, emulatorType: 'tdv2200' });
+      term = new Terminal({ rows: 24, cols: 80, emulatorType: 'nd1200' });
       term.open(container);
       term.write('\x1b[1;1HABCDE');
       term.write('\x1b[2;2;2;4;88}'); // Fill cols 1-3, row 1 with X
@@ -156,7 +156,7 @@ describe('TDV Areas & Rectangle Operations Rendering', () => {
 
   describe('Rectangle save/restore (NDSREC/NDRREC)', () => {
     it('should save and restore rectangle content', () => {
-      term = new Terminal({ rows: 24, cols: 80, emulatorType: 'tdv2200' });
+      term = new Terminal({ rows: 24, cols: 80, emulatorType: 'nd1200' });
       term.open(container);
       // Write text
       term.write('\x1b[1;1HABCDE');
@@ -174,7 +174,7 @@ describe('TDV Areas & Rectangle Operations Rendering', () => {
 
   describe('Push Keys (API)', () => {
     it('programKey should program a push key', () => {
-      term = new Terminal({ rows: 24, cols: 80, emulatorType: 'tdv2200' });
+      term = new Terminal({ rows: 24, cols: 80, emulatorType: 'nd1200' });
       term.open(container);
       emu().pushKeys.programKey(1, 'Hello');
       expect(emu().pushKeys.isKeyProgrammed(1)).toBe(true);
@@ -182,7 +182,7 @@ describe('TDV Areas & Rectangle Operations Rendering', () => {
     });
 
     it('clearKey should remove programming', () => {
-      term = new Terminal({ rows: 24, cols: 80, emulatorType: 'tdv2200' });
+      term = new Terminal({ rows: 24, cols: 80, emulatorType: 'nd1200' });
       term.open(container);
       emu().pushKeys.programKey(1, 'Hello');
       emu().pushKeys.clearKey(1);
@@ -190,7 +190,7 @@ describe('TDV Areas & Rectangle Operations Rendering', () => {
     });
 
     it('clear should remove all programming', () => {
-      term = new Terminal({ rows: 24, cols: 80, emulatorType: 'tdv2200' });
+      term = new Terminal({ rows: 24, cols: 80, emulatorType: 'nd1200' });
       term.open(container);
       emu().pushKeys.programKey(1, 'A');
       emu().pushKeys.programKey(2, 'B');
@@ -199,7 +199,7 @@ describe('TDV Areas & Rectangle Operations Rendering', () => {
     });
 
     it('executePushKey should process programmed sequence', () => {
-      term = new Terminal({ rows: 24, cols: 80, emulatorType: 'tdv2200' });
+      term = new Terminal({ rows: 24, cols: 80, emulatorType: 'nd1200' });
       term.open(container);
       emu().programPushKey(1, 'Test');
       emu().executePushKey(1);

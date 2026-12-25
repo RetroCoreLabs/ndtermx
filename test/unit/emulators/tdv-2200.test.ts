@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { TDV2200Emulator } from '../../../src/emulators/tdv/TDV2200Emulator';
+import { ND1200Emulator } from '../../../src/emulators/tdv/ND1200Emulator';
 import { encode, getRowTextTrimmed, collectResponses, decodeResponse } from '../../helpers/test-emulator';
 import { TDV2200ISO646Variant } from '../../../src/emulators/tdv/TDV2200ISO646Variant';
 import { TDVCharacterSetType } from '../../../src/emulators/tdv/components/TDVCharacterSets';
@@ -44,10 +45,12 @@ describe('TDV2200Emulator', () => {
       expect(emu.is2115CompatibilityMode).toBe(true);
     });
 
-    it('should disable with CSI ? 40 l', () => {
+    it('should disable with ESC Q, the only sequence it then takes', () => {
       const emu = create();
       emu.processData(encode('\x1b[?40h'));
       emu.processData(encode('\x1b[?40l'));
+      expect(emu.is2115CompatibilityMode).toBe(true);
+      emu.processData(encode('\x1bQ'));
       expect(emu.is2115CompatibilityMode).toBe(false);
     });
 
@@ -84,10 +87,10 @@ describe('TDV2200Emulator', () => {
       expect(emu.getCurrentCharacterSet()).toBe(3);
     });
 
-    it('SO (0x0E) should shift to G1', () => {
+    it('SO (0x0E) does nothing in Graphic Rendition SGR (measured, B-so-si)', () => {
       const emu = create();
       emu.processData(new Uint8Array([0x0E]));
-      expect(emu.getCurrentCharacterSet()).toBe(1);
+      expect(emu.getCurrentCharacterSet()).toBe(0);
     });
 
     it('SI (0x0F) should shift back to G0', () => {
@@ -201,25 +204,25 @@ describe('TDV2200Emulator', () => {
 
   describe('work area operations', () => {
     it('NDLIWA should insert lines in work area', () => {
-      const emu = create();
+      const emu = new ND1200Emulator(80, 24);
       // Write text on several lines
       emu.processData(encode('Line 0\r\nLine 1\r\nLine 2\r\nLine 3'));
       emu.processData(encode('\x1b[2;1H')); // Move to row 1
-      emu.processData(encode('\x1b[1p'));    // Insert 1 line
+      emu.processData(encode('\x1b[1;2p'));    // 1 line at line 2 of the work area
       expect(getRowTextTrimmed(emu.buffer, 1)).toBe(''); // Blank inserted line
       expect(getRowTextTrimmed(emu.buffer, 2)).toBe('Line 1'); // Pushed down
     });
 
     it('NDDLWA should delete lines in work area', () => {
-      const emu = create();
+      const emu = new ND1200Emulator(80, 24);
       emu.processData(encode('Line 0\r\nLine 1\r\nLine 2\r\nLine 3'));
       emu.processData(encode('\x1b[2;1H')); // Move to row 1
-      emu.processData(encode('\x1b[1q'));    // Delete 1 line
+      emu.processData(encode('\x1b[1;2q'));    // 1 line at line 2 of the work area
       expect(getRowTextTrimmed(emu.buffer, 1)).toBe('Line 2'); // Pulled up
     });
 
     it('NDICHE should insert characters', () => {
-      const emu = create();
+      const emu = new ND1200Emulator(80, 24);
       emu.processData(encode('ABCDE'));
       emu.processData(encode('\x1b[1;3H'));  // Move to col 2
       emu.processData(encode('\x1b[2s'));     // Insert 2 chars
@@ -230,7 +233,7 @@ describe('TDV2200Emulator', () => {
     });
 
     it('NDDCHE should delete characters', () => {
-      const emu = create();
+      const emu = new ND1200Emulator(80, 24);
       emu.processData(encode('ABCDE'));
       emu.processData(encode('\x1b[1;2H'));  // Move to col 1
       emu.processData(encode('\x1b[2t'));     // Delete 2 chars
@@ -239,19 +242,18 @@ describe('TDV2200Emulator', () => {
   });
 
   describe('query/response', () => {
-    it('should respond to primary DA', () => {
-      const emu = create();
+    it('should respond to primary DA as the ND-1200 type', () => {
+      const emu = new ND1200Emulator(80, 24);
       const responses = collectResponses(emu);
       emu.processData(encode('\x1b[c'));
       expect(decodeResponse(responses[0])).toBe('\x1b[?220;0c');
     });
 
-    it('should respond to primary DA in 2115 mode', () => {
+    it('gives no answer to primary DA (measured, B-csi-c)', () => {
       const emu = create();
-      emu.processData(encode('\x1b[?40h')); // 2115 mode
       const responses = collectResponses(emu);
       emu.processData(encode('\x1b[c'));
-      expect(decodeResponse(responses[0])).toBe('\x1b[?115;0c');
+      expect(responses).toEqual([]);
     });
 
     it('should respond to secondary DA', () => {

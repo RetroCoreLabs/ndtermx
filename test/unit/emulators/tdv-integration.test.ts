@@ -5,6 +5,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { TDV2200Emulator } from '../../../src/emulators/tdv/TDV2200Emulator';
+import { ND1200Emulator } from '../../../src/emulators/tdv/ND1200Emulator';
 import { TDV2215Emulator } from '../../../src/emulators/tdv/TDV2215Emulator';
 import { encode, collectResponses, decodeResponse, getRowTextTrimmed } from '../../helpers/test-emulator';
 import { assertRowText, assertCursorAt, assertRowEmpty, assertCellAttribute } from '../../helpers/buffer-assertions';
@@ -29,14 +30,14 @@ describe('TDV Integration', () => {
 
     it('should handle mixed escape sequences and text', () => {
       const emu = new TDV2200Emulator(80, 24);
-      emu.processData(encode('Line1\r\n' + seq.sgr(1) + 'Bold' + seq.sgr(0) + ' Normal'));
+      emu.processData(encode('Line1\r\n' + seq.sgr(7) + 'Bold' + seq.sgr(0) + ' Normal'));
       assertRowText(emu.buffer, 0, 'Line1');
       assertRowText(emu.buffer, 1, 'Bold Normal');
-      assertCellAttribute(emu.buffer, 1, 0, CharacterAttributes.Bold);
+      assertCellAttribute(emu.buffer, 1, 0, CharacterAttributes.Reverse);
     });
 
     it('should respond to DA query with correct terminal identification', () => {
-      const emu = new TDV2200Emulator(80, 24);
+      const emu = new ND1200Emulator(80, 24);
       const responses = collectResponses(emu);
       emu.processData(encode('\x1b[c'));
       expect(responses.length).toBeGreaterThan(0);
@@ -45,12 +46,11 @@ describe('TDV Integration', () => {
       expect(response.endsWith('c')).toBe(true);
     });
 
-    it('should respond to DSR with OK status', () => {
+    it('gives no answer to CSI 5 n (2215 8.7: DSR takes 6 only)', () => {
       const emu = new TDV2200Emulator(80, 24);
       const responses = collectResponses(emu);
       emu.processData(encode('\x1b[5n'));
-      expect(responses.length).toBe(1);
-      expect(decodeResponse(responses[0])).toBe('\x1b[0n');
+      expect(responses).toEqual([]);
     });
 
     it('should respond to CPR with current cursor position', () => {
@@ -87,7 +87,7 @@ describe('TDV Integration', () => {
     });
 
     it('should handle scroll region with TDV-specific content', () => {
-      const emu = new TDV2200Emulator(80, 24);
+      const emu = new ND1200Emulator(80, 24);
       // Fill screen
       for (let i = 0; i < 24; i++) {
         emu.processData(encode(seq.cup(i + 1, 1) + `Row ${i + 1}`));
@@ -128,7 +128,6 @@ describe('TDV Integration', () => {
       emu.processData(encode('Content'));
       emu.processData(encode(seq.cup(10, 20)));
       emu.processData(encode(seq.decstbm(5, 15)));
-      emu.processData(encode('\x1b[?40h'));
 
       // RIS
       emu.processData(encode(seq.RIS));

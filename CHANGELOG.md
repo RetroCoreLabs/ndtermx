@@ -4,6 +4,9 @@
 
 ### Features
 
+- Web library: a new terminal type `nd1200`, the TDV 2200 plus the rectangle, work area, protected area and scroll region
+  commands of the ND-1200. The type `tdv2200` ignores those now, as the original terminal does; a program
+  that uses them must choose `nd1200`
 - ndtermx: the TDV 2200's screen has its true shape, near 4:3 as the VT100's: a dot is shown 4 high for
   3 wide, measured in two NOTIS-BG pictures (a round pie came out flat before). Dots have the same size
   all over the window at any window size, and the window starts at 984 x 778 in place of 1280 x 756
@@ -27,6 +30,12 @@
 
 ### Fixes
 
+- Web library, TDV 2200: it now does what the original terminal's ROM program does, checked against the 653
+  measured byte sequences of `spec/tdv2200/host-sequences.json` (five differ on purpose, each named in the
+  test). Among the changes: insert and delete line keep the cursor's column; Vertical Editing Mode, the
+  privacy message, attribute marks, Extended Control off; no wrap at the end of a line unless mode 36 is on;
+  a place off the screen is ignored; a tab stop in every column; no bold or colour; no answer to `CSI c`,
+  `CSI 5 n` and `ESC Z` (`answersWho` turns a VT100 answer on)
 - ndterm and ndtermx: the Config page no longer shows the two screen saver rows; only the RP2350pc board
   draws a screen saver
 - ndterm: the F12 menu no longer leaves pieces of a higher box round a lower one (the main menu, then Send)

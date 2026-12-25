@@ -432,7 +432,7 @@ export class CanvasRenderer {
 
     if (!this._bitmapFontRenderer || emulatorType !== this._bitmapEmulatorType) {
       let font;
-      if (emulatorType === 'tdv2200') {
+      if (emulatorType === 'tdv2200' || emulatorType === 'nd1200') {
         font = new FontTDV2200();
       } else if (emulatorType === 'tdv2215') {
         font = new FontTDV2215();

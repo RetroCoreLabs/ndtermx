@@ -5,6 +5,7 @@
 import { describe, it, expect } from 'vitest';
 import { TerminalEmulatorBase } from '../../../src/emulators/TerminalEmulatorBase';
 import { TDV2200Emulator } from '../../../src/emulators/tdv/TDV2200Emulator';
+import { ND1200Emulator } from '../../../src/emulators/tdv/ND1200Emulator';
 import { TerminalBuffer } from '../../../src/buffer/TerminalBuffer';
 import { CharacterAttributes } from '../../../src/buffer/CharacterAttributes';
 
@@ -92,9 +93,10 @@ describe('margins and origin mode', () => {
 
   it.each([
     ['base', () => new TerminalEmulatorBase(10, 6)],
-    ['TDV2200', () => new TDV2200Emulator(10, 6)],
+    ['ND1200', () => new ND1200Emulator(10, 6)],
   ])('%s: a wrap below the scroll region does not scroll it', (_name, create) => {
-    const e = run(six + '\x1b[2;4r\x1b[6;10HXY', create());
+    // CSI 36 h: End of Line Wrap, off by default on the TDV; a VT100 has no such mode
+    const e = run(six + '\x1b[36h\x1b[2;4r\x1b[6;10HXY', create());
     expect(rows(e)).toBe('a|b|c|d|e|Y        X');
   });
 });

@@ -7,6 +7,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { TDV2200Emulator } from '../../../src/emulators/tdv/TDV2200Emulator';
+import { ND1200Emulator } from '../../../src/emulators/tdv/ND1200Emulator';
 import { encode, getRowTextTrimmed } from '../../helpers/test-emulator';
 import { assertCursorAt, assertRowEmpty, assertRowText } from '../../helpers/buffer-assertions';
 import * as seq from '../../helpers/test-sequences';
@@ -63,7 +64,7 @@ describe('TDV2200 Error/Reset Validation', () => {
 
   describe('RIS scroll region reset', () => {
     it('should reset scroll region to full screen', () => {
-      const emu = create();
+      const emu = new ND1200Emulator(80, 24);
       emu.processData(encode(seq.decstbm(5, 20)));
       expect(emu.scrollTop).toBe(4);
       emu.processData(encode(seq.RIS));
@@ -107,12 +108,12 @@ describe('TDV2200 Error/Reset Validation', () => {
       expect(emu.originMode).toBe(false);
     });
 
-    it('should reset auto wrap mode (DECAWM) to enabled', () => {
+    it('should reset End of Line Wrap (mode 36) to off', () => {
       const emu = create();
-      emu.processData(encode(seq.decrst(7)));
-      expect(emu.autoWrapMode).toBe(false);
-      emu.processData(encode(seq.RIS));
+      emu.processData(encode('\x1b[36h'));
       expect(emu.autoWrapMode).toBe(true);
+      emu.processData(encode(seq.RIS));
+      expect(emu.autoWrapMode).toBe(false);
     });
 
     it('should reset cursor visibility (DECTCEM) to visible', () => {
@@ -127,7 +128,7 @@ describe('TDV2200 Error/Reset Validation', () => {
       const emu = create();
       emu.processData(encode('\x1b[?40h'));
       expect(emu.is2115CompatibilityMode).toBe(true);
-      emu.processData(encode(seq.RIS));
+      emu.processData(encode('\x1bQ' + seq.RIS)); // RIS itself needs Extended Control on
       expect(emu.is2115CompatibilityMode).toBe(false);
     });
   });

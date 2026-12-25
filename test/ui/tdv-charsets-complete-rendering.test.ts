@@ -129,32 +129,15 @@ describe('TDV2200 Character Set Rendering — Complete Validation', () => {
     });
   }
 
-  // ------ G1 designation via ESC ) n + SO ------
+  // ------ ESC ) n + SO: SO does nothing in Graphic Rendition SGR (measured, B-so-si) ------
 
   for (const [setName, mappings] of Object.entries(CHARSET_MAPS)) {
-    const typeIndex = CHARSET_TYPE_INDEX[setName];
-    const expectedFont = CHARSET_FONT_NUMBER[setName];
-
-    describe(`G1 → ${setName} via SO`, () => {
-      it(`all ${mappings.length} chars mapped correctly`, () => {
-        // Designate G1 to this charset: ESC ) <digit>
-        term.write(`\x1b)${typeIndex}`);
-        // Shift Out to G1
-        term.write('\x0E');
-        // Move to start
-        term.write('\x1b[1;1H');
-        // Write all printable chars from the mapping
-        for (let i = 0; i < mappings.length; i++) {
-          term.write(String.fromCharCode(mappings[i][0]));
-        }
-        // Verify each cell
-        for (let i = 0; i < mappings.length; i++) {
-          const cell = buf().getCellRef(0, i);
-          // All charsets store raw bytes
-          const expectedCodepoint = mappings[i][0];
-          expect(cell.codepoint).toBe(expectedCodepoint);
-          expect(cell.fontNumber).toBe(expectedFont);
-        }
+    it(`SO does not call ${setName} from G1`, () => {
+      term.write(`\x1b)${CHARSET_TYPE_INDEX[setName]}\x0E\x1b[1;1H`);
+      for (const [input] of mappings) term.write(String.fromCharCode(input));
+      mappings.forEach(([input], i) => {
+        const cell = buf().getCellRef(0, i);
+        expect([cell.codepoint, cell.fontNumber]).toEqual([input, 0]);
       });
     });
   }
@@ -646,12 +629,12 @@ describe('Character Set Reset Behavior', () => {
   }
 
   describe('TDV2200 SI/SO reset', () => {
-    it('SO should change invoked charset, RIS should reset', () => {
+    it('ESC n should change invoked charset, RIS should reset', () => {
       const term = new Terminal({ rows: 24, cols: 80, emulatorType: 'tdv2200' });
       term.open(container);
       const emu = term.getEmulator() as any;
-      term.write('\x0E'); // SO to G1
-      expect(emu.getCurrentCharacterSet()).toBe(1);
+      term.write('\x1bn'); // locking shift to G2
+      expect(emu.getCurrentCharacterSet()).toBe(2);
       term.write('\x1bc'); // RIS
       expect(emu.getCurrentCharacterSet()).toBe(0);
       term.dispose();
@@ -683,16 +666,16 @@ describe('Character Set Rendering with Attributes', () => {
 
   function buf(): any { return (term.getEmulator() as any).buffer; }
 
-  it('charset mapping should work with bold attribute', () => {
+  it('charset mapping should work with inverse attribute', () => {
     term.write('\x1b(1');  // G0 = GraphicsI
     term.write('\x0F');
-    term.write('\x1b[1m'); // Bold
+    term.write('\x1b[7m'); // Inverse
     term.write('\x1b[1;1H');
     term.write(String.fromCharCode(0x60)); // GraphicsI fontNumber=2, stores raw byte
     const cell = buf().getCellRef(0, 0);
     expect(cell.codepoint).toBe(0x60); // raw byte (renders as ◆)
     expect(cell.fontNumber).toBe(2);
-    expect(hasAttribute(cell.attributes, CharacterAttributes.Bold)).toBe(true);
+    expect(hasAttribute(cell.attributes, CharacterAttributes.Reverse)).toBe(true);
   });
 
   it('charset mapping should work with reverse video', () => {
