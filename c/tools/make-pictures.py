@@ -286,6 +286,37 @@ def host(*parts):
         "%s,%d,%g" % part for part in parts]
 
 
+def shell(program, *arguments):
+    """The command and the display size for ndterm: it needs a shell window round it."""
+    return (["xterm", "-fa", "DejaVu Sans Mono", "-fs", "11", "-geometry", "84x28",
+             "-bg", "black", "-fg", "gray85", "-e", program, *arguments], (900, 600))
+
+
+def guide_pictures(apps, out):
+    """The menu pages shown in the guides. Each is reached with keys from the closed menu; the
+    main menu has the row Disconnect first only while there is a connection. Started with no
+    address, a program opens the Hosts page by itself."""
+    f12, down, enter = ("F12",), ("Down",), ("Return",)
+    sintran = ["--exec"] + host((S3, 40000, 30))
+    pages = (
+        # file name, program, its arguments, the keys pressed
+        ("ndterm-add-host", "ndterm", [], [enter]),
+        ("ndterm-config", "ndterm", sintran, [f12] + [down] * 5 + [enter]),
+        ("ndtermx-config", "ndtermx", sintran, [f12] + [down] * 5 + [enter]),
+        ("ndtermx-colours", "ndtermx", sintran, [f12] + [down] * 5 + [enter] + [down] * 6 + [enter]),
+        ("ndtermx-opcom", "ndtermx", sintran, [f12, down, down, enter, down, down, enter]),
+    )
+    os.makedirs(out, exist_ok=True)
+    for name, program, arguments, pressed in pages:
+        path = apps + "/" + program
+        command, size = shell(path, *arguments) if program == "ndterm" else (
+            [path] + arguments, (1280, 1000))
+        keys = [(1 + 0.4 * i, key) for i, key in enumerate(pressed)]
+        film = run(command, size, keys[-1][0] + 1, 0.5, program,
+                   NDTERM_ICON if program == "ndterm" else ICON, keys)
+        film[-1].save(out + "/" + name + ".png", optimize=True)
+
+
 def save_gif(path, pictures, every):
     """One set of 48 colours for the whole film, and pictures that are the same joined in one. The
     colours are spread over all there are (MAXCOVERAGE), or the small icon would lose its own."""
@@ -308,7 +339,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--apps", default="c/build-release/apps", help="folder of ndterm and ndtermx")
     ap.add_argument("--out", default="docs/images/readme", help="where the pictures go")
-    ap.add_argument("only", nargs="*", help="demo, charts, ndtermx, ndterm; all four when not given. Or web")
+    ap.add_argument("only", nargs="*", help="demo, charts, ndtermx, ndterm; all four when not given. Or guides, or web")
     a = ap.parse_args()
     apps = os.path.join(ROOT, a.apps)
     out = os.path.join(ROOT, a.out)
@@ -326,11 +357,11 @@ def main():
                    "ndtermx", ICON, [(1, ("Shift_L", "F11"))])
         film[-1].save(out + "/ndtermx.png", optimize=True)
     if not a.only or "ndterm" in a.only:
-        film = run(["xterm", "-fa", "DejaVu Sans Mono", "-fs", "11", "-geometry", "84x28",
-                    "-bg", "black", "-fg", "gray85", "-e",
-                    apps + "/ndterm", "--exec"] + host((S3, 40000, 30)), (900, 600), 4, 1,
-                   "ndterm", NDTERM_ICON)
+        command, size = shell(apps + "/ndterm", "--exec", *host((S3, 40000, 30)))
+        film = run(command, size, 4, 1, "ndterm", NDTERM_ICON)
         film[-1].save(out + "/ndterm.png", optimize=True)
+    if "guides" in a.only:
+        guide_pictures(apps, os.path.join(os.path.dirname(out), "guides"))
     if "web" in a.only:
         with tempfile.TemporaryDirectory() as folder:
             page = folder + "/page.png"

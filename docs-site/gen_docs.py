@@ -35,7 +35,7 @@ TREE = "https://github.com/RetroCoreLabs/ndtermx/tree/main/"
 
 # Section of the page tree -> the files in it. A file goes to the first pattern it matches.
 SECTIONS = [
-    ("Guides", ["docs/ndterm.md", "docs/ndtermx.md", "docs/ndtermx-rp2350pc.md", "docs/*.md"]),
+    ("Guides", ["docs/getting-started.md", "docs/ndterm.md", "docs/ndtermx.md", "docs/ndtermx-rp2350pc.md", "docs/*.md"]),
     ("The C library", ["c/README.md", "c/docs/*.md"]),
     ("The RP2350pc board", ["c/ports/rp2350pc/README.md", "c/docs/rp2350pc/*.md"]),
     ("TDV 2200 specification", ["spec/tdv2200/README.md", "spec/tdv2200/*.md"]),

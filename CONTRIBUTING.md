@@ -77,11 +77,12 @@ python3 tools/check-docs.py
 It must end with "no problems". It fails on a relative link that leads nowhere, on a path that is right
 on one machine only (a drive letter, a home folder), and on a README that lost one of its sections.
 
-The pictures in `docs/images/readme/` are taken from the programs themselves, playing recordings
+The pictures in `docs/images/readme/` and `docs/images/guides/` are taken from the programs themselves, playing recordings
 of real hosts on a hidden display. After a change to how a screen looks, make them again:
 
 ```bash
 make programs && python3 c/tools/make-pictures.py       # demo.gif, charts.gif, ndtermx.png, ndterm.png (Linux)
+python3 c/tools/make-pictures.py guides                  # the menu pages in docs/images/guides/
 make build && python3 c/tools/make-pictures.py web       # web.png, needs Node.js too
 ```
 

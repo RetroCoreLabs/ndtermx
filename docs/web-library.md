@@ -1,8 +1,36 @@
 # The web library: @retroterm/web
 
-TypeScript terminal emulator library with VT100, TDV2215, and TDV2200 support.
+**The terminal in a web page of your own.** A TypeScript library that draws a TDV 2200, a TDV 2215 or a VT100 in
+the browser, with the Tandberg keyboard on screen. For programmers: it is a building block, not a finished program.
 
-Provides authentic terminal emulation in the browser with Canvas2D rendering, bitmap font support, and an xterm.js-compatible API.
+**The demo page in a browser.** The buttons at the top only try things out; the terminal is in the middle and
+the TDV 2200 keyboard at the bottom.
+
+![The web library in a browser: the demo page with a SINTRAN III screen and the TDV 2200 keyboard in Norwegian.](images/readme/web.png)
+
+## Why use it
+
+- **Visitors need nothing.** An emulator, a museum page or a machine on the network can be used straight from the browser.
+- **It knows the Norsk Data keys and letters**, which a normal web terminal does not.
+- **It has the ways of xterm.js**, so a page written for that needs few changes.
+
+The library draws the screen and gives you the keys. It does not connect to anything: a browser cannot open
+telnet or a serial line by itself, so your page or server brings the bytes.
+
+## Try it
+
+You need Node.js 20 or 22. From the repository root:
+
+```bash
+npm ci
+npm run build
+node demo/serve.mjs      # then open http://localhost:3000
+```
+
+1. Choose TDV2200 at the top.
+2. Choose a test, press Run, and look at the character sets or the lamps.
+3. Press Virtual Keyboard, choose a language, and click the keys.
+4. Press Printer to see what the TDV 2200 has sent to its printer, and save it as a text file.
 
 ## Features
 
@@ -19,8 +47,11 @@ Provides authentic terminal emulation in the browser with Canvas2D rendering, bi
 
 ## Installation
 
+The library is not on npm. Build it (see [Try it](#try-it)); the files are then in `dist/`: `retroterm.js` for a
+`<script>` tag, `retroterm.esm.js` for `import`, `retroterm.css`, and the types. To use it in another project:
+
 ```bash
-npm install @retroterm/web
+npm install <folder of this repository>
 ```
 
 ## Quick Start
@@ -145,6 +176,7 @@ vk.show();
 
 ## Documentation
 
+Every class and function is in the [API reference](https://retrocorelabs.github.io/ndtermx/reference/).
 
 ## Development
 

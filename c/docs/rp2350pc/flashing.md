@@ -14,7 +14,8 @@ schematic (`kicad-RevA1/`, see `hardware.md`, section "USB").
 | Reset button | RST1 | Restarts the chip. |
 | Power switch | PWR_ON/OFF1 | Switches the board's power on and off. |
 
-The file to load is a `.uf2` file. The ndtermx test build is made with
+The file to load is a `.uf2` file. It is in `ndtermx-rp2350pc.zip` on the release page,
+https://github.com/RetroCoreLabs/ndtermx/releases/latest. Your own build is made with
 `PICO_SDK_PATH=<pico-sdk folder> make c-rp2350pc` in the main folder of the repository and ends up
 in `c/build-rp2350pc/ndtermx_rp2350pc.uf2`.
 
@@ -58,11 +59,11 @@ PowerShell, with the board's COM port:
 
 A program without USB serial (for example a test program) needs BOOT1 and RST1 once.
 
-## What the ndtermx test build shows
+## What you see when it runs
 
-The test build shows the terminal's text on HDMI, writes a status line every 2 seconds on USB
-serial and on UART0, and blinks the user LED1 on GPIO25: slow (once a second) = running, fast =
-no room for the terminal. Keyboard and the main serial line are not in it yet.
+The terminal comes up on the HDMI monitor with a status line at the bottom, and the user LED1 on GPIO25
+blinks: slow (once a second) = running, fast = no room for the terminal. The USB keyboard works when
+USB-PGM1 is empty. F12 opens the menu; its row Line chooses the serial line to the host.
 
 ## If no drive appears
 

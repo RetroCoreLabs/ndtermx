@@ -17,7 +17,7 @@ Design and board facts: `c/docs/rp2350pc/README.md`. Loading the .uf2 onto the b
 - The Arm compiler: `sudo apt install gcc-arm-none-eabi libnewlib-arm-none-eabi` on Debian and
   Ubuntu.
 
-Build: `make c-rp2350pc` in the main folder gives `c/build-rp2350pc/ndtermx_rp2350pc.uf2`. The program is a first step: the terminal library in fixed memory and the LED blinking (slow: running, fast: no room for the terminal); HDMI, keyboard and serial lines come next.
+Build: `make c-rp2350pc` in the main folder gives `c/build-rp2350pc/ndtermx_rp2350pc.uf2`. What the program does: `docs/ndtermx-rp2350pc.md`.
 
 ## Debug build and clean build
 
@@ -35,7 +35,7 @@ What the debug build adds:
   crash or a watchdog restart are not lost.
 - With a USB stick in one of the four USB-A sockets (keyboard build only): the log is added to
   `LOG.TXT` twice a second, and **Ctrl+Alt+S** saves the screen as `SHOT0001.BMP`,
-  `SHOT0002.BMP` and so on. The stick must be FAT12, FAT16 or FAT32 (exFAT and NTFS are refused,
+  `SHOT0002.BMP` and so on. The stick must be FAT12, FAT16, FAT32 or exFAT (NTFS is refused,
   `ffconf.h`), with 512-byte blocks. FatFs is fetched by the build at the commit in
   `fatfs-version.txt`.
 - **Ctrl+Alt+T** switches tracing on and off: every key and every byte on the serial line.
