@@ -92,6 +92,7 @@
     if (theme) {
       term.options = Object.assign({}, term.options, { theme: theme });
       printTheme(theme);
+      containerTheme(theme);
     }
   });
 
@@ -206,6 +207,13 @@
     printOutput.style.background = theme.background || '';
   }
   printTheme(term.options.theme || Themes.green);
+
+  // The terminal keeps its shape, so the container is often wider than the screen it holds; the
+  // space beside it takes the theme's background, or a light theme shows a black strip there
+  function containerTheme(theme) {
+    container.style.background = theme.background || '';
+  }
+  containerTheme(term.options.theme || Themes.green);
 
   term.onPrint(function (data) {
     printed.push(data);

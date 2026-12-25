@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- The tab icon of the demo page: a terminal screen with a cursor -->
+  <rect x="2" y="4" width="28" height="20" rx="3" fill="#16213e" stroke="#53a8b6" stroke-width="2"/>
+  <rect x="7" y="9" width="10" height="2" fill="#33ff66"/>
+  <rect x="7" y="14" width="4" height="5" fill="#33ff66"/>
+  <rect x="11" y="25" width="10" height="3" fill="#53a8b6"/>
+</svg>

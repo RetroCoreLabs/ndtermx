@@ -85,7 +85,7 @@ main {
 }
 
 #terminal-container {
-  background: #000;
+  background: #000; /* set from the terminal's theme by demo.js (containerTheme) */
   border-radius: 4px;
   overflow: hidden;
   width: 100%;
