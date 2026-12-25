@@ -1,12 +1,13 @@
 /**
- * Simple dev server for the demo page.
- * Serves static files and builds the demo TypeScript.
+ * Simple dev server for the demo page, for this machine only.
+ * Serves the files of demo/, and what the page loads from the rest of the project (dist/).
  */
 import { createServer } from 'http';
 import { readFileSync, existsSync } from 'fs';
-import { join, extname } from 'path';
+import { join, extname, sep } from 'path';
 
 const PORT = 3000;
+const HOST = '127.0.0.1'; // not the network: every file of the project can be read here
 const ROOT = new URL('.', import.meta.url).pathname;
 const PROJECT_ROOT = join(ROOT, '..');
 
@@ -32,7 +33,8 @@ const server = createServer((req, res) => {
     filePath = join(PROJECT_ROOT, url);
   }
 
-  if (!existsSync(filePath)) {
+  // join() has worked out every "..", so a path that leaves the project no longer starts with it
+  if (!filePath.startsWith(PROJECT_ROOT + sep) || !existsSync(filePath)) {
     res.writeHead(404);
     res.end('Not found');
     return;
@@ -51,7 +53,7 @@ const server = createServer((req, res) => {
   }
 });
 
-server.listen(PORT, () => {
+server.listen(PORT, HOST, () => {
   console.log(`Demo server running at http://localhost:${PORT}`);
   console.log(`Serving from: ${ROOT}`);
   console.log('Press Ctrl+C to stop.');
