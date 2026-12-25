@@ -1,6 +1,6 @@
 {
   "name": "@retroterm/web",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "TypeScript terminal emulator with VT100, TDV2215, and TDV2200 support",
   "license": "MIT",
   "main": "dist/retroterm.js",
