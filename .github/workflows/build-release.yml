@@ -181,8 +181,21 @@ jobs:
         with:
           submodules: recursive # external/SDL_ttf with its FreeType (ndtermx), external/libssh2 (SSH)
 
-      - name: Install SDL 2
-        run: brew install sdl2 openssl@3
+      - name: Install OpenSSL
+        run: brew install openssl@3
+
+      # Homebrew's sdl2 has only a shared library, and ndtermx would then not start on a Mac
+      # without Homebrew. So SDL 2 is built here as a static library and goes into the program.
+      - name: Build SDL 2
+        run: |
+          set -e
+          git clone --depth 1 --branch release-2.32.10 https://github.com/libsdl-org/SDL.git \
+            "$RUNNER_TEMP/SDL"
+          cmake -S "$RUNNER_TEMP/SDL" -B "$RUNNER_TEMP/SDL-build" -DCMAKE_BUILD_TYPE=Release \
+            -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TEST=OFF \
+            -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/SDL2"
+          cmake --build "$RUNNER_TEMP/SDL-build" -j4
+          cmake --install "$RUNNER_TEMP/SDL-build"
 
       - name: Build
         run: |
@@ -190,6 +203,7 @@ jobs:
           # statically (FindOpenSSL: OPENSSL_USE_STATIC_LIBS) so the program runs on a Mac
           # without Homebrew.
           cmake -S c -B c/build-release -DCMAKE_BUILD_TYPE=Release \
+            -DSDL2_DIR="$RUNNER_TEMP/SDL2/lib/cmake/SDL2" \
             -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)" -DOPENSSL_USE_STATIC_LIBS=TRUE
           cmake --build c/build-release -j4
 
@@ -203,8 +217,16 @@ jobs:
           mkdir -p "$STAGE"
           cp c/build-release/apps/ndterm c/build-release/apps/ndtermx "$STAGE/"
           cp c/README.md "$STAGE/"
-          # SDL is not built in here: Homebrew's package has only the shared library
-          sh c/tools/stage-licences.sh "$STAGE" pc OpenSSL="$(brew --prefix openssl@3)/LICENSE.txt"
+          sh c/tools/stage-licences.sh "$STAGE" pc SDL2="$RUNNER_TEMP/SDL/LICENSE.txt" \
+            OpenSSL="$(brew --prefix openssl@3)/LICENSE.txt"
+          # Every library the programs load must be part of macOS, as the DLL check on Windows
+          for program in ndterm ndtermx; do
+            otool -L "$STAGE/$program"
+            if otool -L "$STAGE/$program" | tail -n +2 | grep -vE '^[[:space:]]+(/usr/lib/|/System/)'; then
+              echo "::error::$program needs a library that is not part of macOS"
+              exit 1
+            fi
+          done
           tar -C dist -czf dist/ndterm-macos-arm64.tar.gz ndterm-macos-arm64
 
       - uses: actions/upload-artifact@v4
