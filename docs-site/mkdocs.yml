@@ -22,6 +22,8 @@ copyright: >-
 
 theme:
   name: material
+  # the RetroCore Labs logo in the header; the path is read from build/docs-site/mkdocs.yml
+  custom_dir: ../../docs-site/overrides
   language: en
   logo: c/assets/ndtermx.svg
   favicon: c/assets/ndtermx.ico
@@ -48,7 +50,10 @@ theme:
         icon: material/brightness-4
         name: Switch to system setting
   features:
-    - navigation.indexes
+    # All menus are on the left: the headings of the open page stand in the page tree, not in a
+    # column of their own on the right. A section cannot be a page too then (navigation.indexes),
+    # or the headings of that page would be in no menu.
+    - toc.integrate
     - navigation.path
     - navigation.top
     - navigation.footer

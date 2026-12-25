@@ -61,9 +61,11 @@ the TDV 2200 keyboard is at the bottom.
 
 ![The web library in a browser: the demo page with the same SINTRAN III screen and the TDV 2200 keyboard in Norwegian.](docs/images/readme/web.png)
 
-<!-- A picture of the RP2350pc board with HDMI, keyboard and line cables in. Photo to come.
-![The Olimex RP2350pc board running ndtermx, with HDMI, keyboard and serial line connected](docs/images/readme/rp2350pc-board.jpg)
--->
+**ndtermx RP2350pc, the terminal as a small box of its own.** This is the Olimex RP2350pc board it runs
+on. A monitor, a USB keyboard and the line to the Norsk Data machine are plugged into it; no PC is
+needed. Picture: Olimex.
+
+![The Olimex RP2350pc, a small red circuit board with four USB sockets, an HDMI socket, a memory card slot and two black connectors for serial lines.](docs/images/readme/rp2350pc-board.jpg)
 
 ## Why it exists
 

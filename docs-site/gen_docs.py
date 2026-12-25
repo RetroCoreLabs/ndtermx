@@ -779,9 +779,10 @@ def write_config(pages, headers, web_nav):
     q = json.dumps
     out = ["# written by docs-site/gen_docs.py", "INHERIT: ../../docs-site/mkdocs.yml",
            "docs_dir: docs", "nav:", "  - Home: README.md", "  - API reference:",
-           "      - reference/index.md", "      - C libraries:", "          - reference/c/index.md"]
+           "      - Overview: reference/index.md", "      - C libraries:",
+           "          - All functions and types: reference/c/index.md"]
     out += ["          - %s: %s" % (q(posixpath.basename(h[2])), h[3]) for h in headers]
-    out += ["      - Web library:", "          - reference/web/index.md"]
+    out += ["      - Web library:", "          - All classes: reference/web/index.md"]
     for title, files in web_nav:
         out.append("          - %s:" % q(title))
         out += ["              - %s: %s" % (q(posixpath.basename(f)[:-3]), f) for f in files]

@@ -1,0 +1,49 @@
+{#-
+  Adds the RetroCore Labs logo to the page header: the organisation's profile picture, linking back
+  to the front page of retrocorelabs.github.io. It sits in the top right, left of the repository
+  link (which shows the GitHub logo, see theme.icon.repo in mkdocs.yml).
+-#}
+{% extends "base.html" %}
+
+{% block extrahead %}
+  {{ super() }}
+  <style>
+    .rcl-org {
+      position: fixed;
+      top: 0;
+      /* The header is at most 61rem wide and stands in the middle of a wider window. */
+      right: calc(max(0px, (100vw - 61rem) / 2) + 12.4rem);
+      z-index: 5;
+      display: flex;
+      align-items: center;
+      height: 2.4rem;
+      padding: 0 0.4rem;
+    }
+    .rcl-org img {
+      width: 1.6rem;
+      height: 1.6rem;
+      border-radius: 4px;
+    }
+    /* Room for the logo between the search box and the repository link. */
+    @media screen and (min-width: 60em) {
+      .md-header .md-header__source { margin-left: 3rem; }
+    }
+    /* Below 60em Material drops the repository link; keep just the GitHub logo, no repo name. */
+    @media screen and (max-width: 59.9375em) {
+      .md-header__source { display: block; width: 2.4rem; max-width: 2.4rem; margin-left: 0; }
+      .md-source { width: 2.4rem; }
+      .md-source__repository { display: none; }
+      .rcl-org { right: 7.6rem; z-index: 10; }
+      /* Leave room for the org logo so the site name is cut with "..." instead of run over. */
+      .md-header__title { margin-right: 2.4rem !important; }
+      .md-header__topic .md-ellipsis { overflow: hidden; text-overflow: ellipsis; }
+    }
+  </style>
+{% endblock %}
+
+{% block header %}
+  {{ super() }}
+  <a class="rcl-org" href="https://retrocorelabs.github.io/" title="RetroCore Labs">
+    <img src="{{ 'assets/RetroCoreLabs.png' | url }}" alt="RetroCore Labs">
+  </a>
+{% endblock %}

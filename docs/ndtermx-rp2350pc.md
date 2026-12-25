@@ -4,9 +4,9 @@ ndtermx RP2350pc turns an Olimex RP2350pc board into a TDV 2200 terminal of its 
 monitor, a USB keyboard, a serial line to the host, and no PC in between. It runs the same C
 library, the same menu and the same settings as ndterm and ndtermx on the PC.
 
-<!-- A picture of the board with HDMI, keyboard and line cables in. Photo to come.
-![The Olimex RP2350pc board running ndtermx, with HDMI, keyboard and serial line connected](images/rp2350pc/board.jpg)
--->
+![The Olimex RP2350pc, a small red circuit board with four USB sockets, an HDMI socket, a memory card slot and two black connectors for serial lines.](images/readme/rp2350pc-board.jpg)
+
+The Olimex RP2350pc board. Picture: Olimex.
 
 <!-- A recording that steps through screens taken on the board: SINTRAN log-in, PED, NOTIS,
      graphics, the menu. To be recorded through the SINTRAN bridge.

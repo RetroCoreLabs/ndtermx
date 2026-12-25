@@ -9,7 +9,10 @@ Each program runs on an X display of its own that nobody sees (Xvfb), so no desk
 What it shows was sent by real hosts: the recordings in c/tests/host and c/tests/tek/notis-bg, and
 the plot files of c/assets/tek, played at the speed of a line. No host is connected to.
 
-Needs Xvfb, xterm and Python's Pillow. The settings of the user are not read: HOME is an
+The hidden display has no desktop and so no window frames; frame() draws one round each picture. Its
+title is the name of the program: the title a window really has here is the command that plays the file.
+
+Needs Xvfb, xterm, the DejaVu fonts and Python's Pillow. The settings of the user are not read: HOME is an
 empty folder. Every program is asked to close (WM_DELETE_WINDOW) and the display ends when its
 last window is gone.
 """
@@ -23,11 +26,13 @@ import sys
 import tempfile
 import time
 
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 S3 = "c/tests/host/s3-config-type93.bin"
 SCREENS = "c/tests/host/s3-config-screens-type93.bin"
+ICON = "c/assets/ndtermx-512.png"
+NDTERM_ICON = "c/assets/ndterm-512.png"  # the logo of RetroTerm, which ndterm shares
 BAR = "c/tests/tek/notis-bg/notis-bg-ex01-ex02.bin"
 PIE = "c/tests/tek/notis-bg/notis-bg-ex03-ex04.bin"
 
@@ -178,9 +183,33 @@ class Display:
         self.server.wait(timeout=10)
 
 
-def run(command, size, seconds, every, keys=()):
+def frame(picture, title, icon):
+    """The picture in a window frame as Windows draws it: a dark title bar with the program's icon
+    and title at the left, the buttons for minimize, maximize and close at the right."""
+    bar, edge, button = 32, 1, 46
+    face, line, ink = (32, 32, 32), (96, 96, 96), (240, 240, 240)
+    width, height = picture.width + 2 * edge, picture.height + bar + edge
+    out = Image.new("RGB", (width, height), face)
+    draw = ImageDraw.Draw(out)
+    draw.rectangle((0, 0, width - 1, height - 1), outline=line)
+    out.paste(picture, (edge, bar))
+    left = 12
+    small = Image.open(os.path.join(ROOT, icon)).convert("RGBA").resize((18, 18), Image.Resampling.LANCZOS)
+    out.paste(small, (left, (bar - 18) // 2), small)
+    left += 26
+    draw.text((left, bar // 2), title, fill=ink, font=ImageFont.truetype("DejaVuSans.ttf", 12), anchor="lm")
+    y, r = bar // 2, 5
+    x = [width - edge - button * n + button // 2 for n in (3, 2, 1)]
+    draw.line((x[0] - r, y, x[0] + r, y), fill=ink)
+    draw.rectangle((x[1] - r, y - r, x[1] + r, y + r), outline=ink)
+    draw.line((x[2] - r, y - r, x[2] + r, y + r), fill=ink)
+    draw.line((x[2] - r, y + r, x[2] + r, y - r), fill=ink)
+    return out
+
+
+def run(command, size, seconds, every, title, icon, keys=()):
     """Run a program on its own display; a picture each `every` seconds for `seconds`. keys: (time,
-    key names) pairs."""
+    key names) pairs. The pictures come back in a window frame with that title and icon."""
     display = Display(*size)
     with tempfile.TemporaryDirectory() as home:
         env = {"PATH": os.environ["PATH"], "HOME": home, "DISPLAY": display.name,
@@ -203,7 +232,7 @@ def run(command, size, seconds, every, keys=()):
             time.sleep(max(0.0, start + len(pictures) * every - time.time()))
         shape = display.shape()
         display.close(program)
-    return [p.crop(shape) for p in pictures]
+    return [frame(p.crop(shape), title, icon) for p in pictures]
 
 
 def host(*parts):
@@ -212,8 +241,9 @@ def host(*parts):
 
 
 def save_gif(path, pictures, every):
-    """One set of 32 colours for the whole film, and pictures that are the same joined in one."""
-    palette = pictures[len(pictures) // 2].quantize(32, dither=Image.Dither.NONE)
+    """One set of 48 colours for the whole film, and pictures that are the same joined in one. The
+    colours are spread over all there are (MAXCOVERAGE), or the small icon would lose its own."""
+    palette = pictures[len(pictures) // 2].quantize(48, Image.Quantize.MAXCOVERAGE, dither=Image.Dither.NONE)
     films = [p.quantize(palette=palette, dither=Image.Dither.NONE) for p in pictures]
     kept, times = [films[0]], [every]
     for f in films[1:]:
@@ -239,20 +269,21 @@ def main():
     os.makedirs(out, exist_ok=True)
     if not a.only or "demo" in a.only:
         parts = ((SCREENS, 3000, 3),)
-        film = run([apps + "/ndtermx", "--exec"] + host(*parts), (1280, 800), length(parts), 0.2)
+        film = run([apps + "/ndtermx", "--exec"] + host(*parts), (1280, 800), length(parts), 0.2, "ndtermx", ICON)
         save_gif(out + "/demo.gif", film, 0.2)
     if not a.only or "charts" in a.only:
         parts = ((BAR, 6000, 4), (PIE, 6000, 4))
-        film = run([apps + "/ndtermx", "--exec"] + host(*parts), (1280, 800), length(parts), 0.2)
+        film = run([apps + "/ndtermx", "--exec"] + host(*parts), (1280, 800), length(parts), 0.2, "ndtermx", ICON)
         save_gif(out + "/charts.gif", film, 0.2)
     if not a.only or "ndtermx" in a.only:
         film = run([apps + "/ndtermx", "--exec"] + host((S3, 40000, 30)), (1280, 1000), 4, 1,
-                   [(1, ("Shift_L", "F11"))])
+                   "ndtermx", ICON, [(1, ("Shift_L", "F11"))])
         film[-1].save(out + "/ndtermx.png", optimize=True)
     if not a.only or "ndterm" in a.only:
         film = run(["xterm", "-fa", "DejaVu Sans Mono", "-fs", "11", "-geometry", "84x28",
                     "-bg", "black", "-fg", "gray85", "-e",
-                    apps + "/ndterm", "--exec"] + host((S3, 40000, 30)), (900, 600), 4, 1)
+                    apps + "/ndterm", "--exec"] + host((S3, 40000, 30)), (900, 600), 4, 1,
+                   "ndterm", NDTERM_ICON)
         film[-1].save(out + "/ndterm.png", optimize=True)
     return 0
 
