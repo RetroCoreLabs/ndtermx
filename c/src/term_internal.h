@@ -264,6 +264,8 @@ void rt_tdv_erase_page(RtTerm *t);
 
 /* tdv_rect.c: rectangles and the work area, ND-1200 */
 bool rt_tdv_rect(RtTerm *t, uint8_t final);
+bool rt_tdv_bounded(const RtTerm *t, Area *area);
+void rt_tdv_roll_area(RtTerm *t, const Area *area, bool up);
 void rt_tdv_scroll_columns(RtTerm *t, uint8_t final);
 
 /* tdv_modes.c */

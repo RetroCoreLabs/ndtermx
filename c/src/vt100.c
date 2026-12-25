@@ -48,6 +48,22 @@ void rt_vt_linefeed(RtTerm *t)
 
 static void reverse_index(RtTerm *t)
 {
+    Area area;
+
+    /* ND-1200 5.62 with Origin Mode in a work area: on its first line the area scrolls down in
+       scroll mode; in page mode "the sequence is ignored". */
+    if (rt_tdv_bounded(t, &area))
+    {
+        if (t->row > area.top)
+        {
+            rt_move_to(t, t->row - 1, t->col);
+        }
+        else if (!t->sw.page_mode)
+        {
+            rt_tdv_roll_area(t, &area, false);
+        }
+        return;
+    }
     if (t->row == t->top)
     {
         rt_roll_down(t, t->top, t->bottom);
@@ -60,6 +76,13 @@ static void reverse_index(RtTerm *t)
 
 void rt_vt_home(RtTerm *t)
 {
+    Area area;
+
+    if (rt_tdv_bounded(t, &area))
+    {
+        rt_move_to(t, area.top, area.left); /* ND-1200 5.41: the corner of the work area */
+        return;
+    }
     rt_move_to(t, t->origin ? t->top : 0, 0); /* VT420 p. 135 */
 }
 
@@ -341,9 +364,33 @@ static void move_down(RtTerm *t, int count)
     rt_move_to(t, ((t->row + count) > limit) ? limit : t->row + count, t->col);
 }
 
-/* CUP, HVP and VPA. With DECOM the row counts from, and stays inside, the margins. */
+/* The left column of the work area with Origin Mode on (ND-1200 5.41), or 0. */
+static int area_left(const RtTerm *t)
+{
+    Area area;
+
+    return rt_tdv_bounded(t, &area) ? area.left : 0;
+}
+
+/* CUP, HVP and VPA. With DECOM the row counts from, and stays inside, the margins. On the ND-1200
+   in a work area both count from its corner, and a place outside it is ignored: 5.15 CUP "If the
+   new cursor position is outside the current cursor boundary, a parameter error occurs, and the
+   sequence is ignored", 5.75 VPA "If n is outside the cursor boundary, the sequence is ignored";
+   HVP is "Interpreted as CUP" (table, chapter 2). */
 static void address(RtTerm *t, int row, int col)
 {
+    Area area;
+
+    if (rt_tdv_bounded(t, &area))
+    {
+        row += area.top;
+        col += area.left;
+        if ((row >= area.top) && (row <= area.bottom) && (col >= area.left) && (col <= area.right))
+        {
+            rt_move_to(t, row, col);
+        }
+        return;
+    }
     if (t->origin)
     {
         row += t->top;
@@ -352,9 +399,44 @@ static void address(RtTerm *t, int row, int col)
     rt_move_to(t, row, col);
 }
 
+/*
+ * CNL, CPL and CHA on the ND-1200 in a work area with Origin Mode. 5.6 CNL: "the cursor will stop
+ * when it reaches the last line of the screen or work area"; 5.7 CPL: "If the new line is outside
+ * the current vertical cursor boundary, the sequence is ignored"; both go to the first column,
+ * which counts from the corner. 5.4 CHA: "If the specified cursor position is beyond the right
+ * cursor boundary, a parameter error occurs, and the function is ignored."
+ */
+static void area_cursor(RtTerm *t, uint8_t final, int count, const Area *area)
+{
+    if (final == 'E')
+    {
+        int row = t->row + count;
+
+        rt_move_to(t, (row > area->bottom) ? area->bottom : row, area->left);
+    }
+    else if (final == 'F')
+    {
+        if ((t->row - count) >= area->top)
+        {
+            rt_move_to(t, t->row - count, area->left);
+        }
+    }
+    else if ((area->left + count - 1) <= area->right)
+    {
+        rt_move_to(t, t->row, area->left + count - 1);
+    }
+}
+
 static bool csi_cursor(RtTerm *t, uint8_t final)
 {
     int count = rt_param(t, 0, 1);
+    Area area;
+
+    if (((final == 'E') || (final == 'F') || (final == 'G')) && rt_tdv_bounded(t, &area))
+    {
+        area_cursor(t, final, count, &area);
+        return true;
+    }
 
     switch (final)
     {
@@ -386,7 +468,7 @@ static bool csi_cursor(RtTerm *t, uint8_t final)
         address(t, count - 1, rt_param(t, 1, 1) - 1);
         return true;
     case 'd':
-        address(t, count - 1, t->col);
+        address(t, count - 1, t->col - area_left(t));
         return true;
     case 's':
         rt_vt_save(t);
@@ -552,8 +634,12 @@ static void report_status(RtTerm *t)
     }
     else if (rt_param(t, 0, 0) == 6)
     {
-        const int row = t->row + 1 - (t->origin ? t->top : 0);
-        const int col = t->col + 1;
+        Area area;
+        const bool bounded = rt_tdv_bounded(t, &area);
+        /* ND-1200 5.8 CPR: with Origin Mode "coordinates are relative to the upper left corner of
+           the current work area". */
+        const int row = t->row + 1 - (bounded ? area.top : (t->origin ? t->top : 0));
+        const int col = t->col + 1 - (bounded ? area.left : 0);
 
         rt_text_add(text, sizeof text, "\x1b[");
         if (rt_model_is_tdv(t->model))

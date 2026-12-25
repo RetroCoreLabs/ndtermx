@@ -64,6 +64,55 @@ static void erase_span(RtTerm *t, int from, int to)
     t->fields_dirty = true;
 }
 
+/* Erase from one place to another inside a work area, row by row over its columns, up to the
+   first attribute as erase_span. */
+static void erase_in_area(RtTerm *t, const Area *area, int first_row, int first_col, int last_row,
+                          int last_col)
+{
+    for (int row = first_row; row <= last_row; row++)
+    {
+        int to = (row == last_row) ? last_col : area->right;
+
+        for (int col = (row == first_row) ? first_col : area->left; col <= to; col++)
+        {
+            RtCell *cell = rt_cell_at(t, row, col);
+
+            if (attribute_mode(t) && (cell->field != 0u))
+            {
+                t->fields_dirty = true;
+                return;
+            }
+            *cell = (RtCell){.codepoint = 0x20u};
+        }
+        rt_touch(t, row);
+    }
+    t->fields_dirty = true;
+}
+
+/*
+ * ED and EL on the ND-1200 in a work area with Origin Mode. 5.24 ED: "If the 'Origin Mode' switch
+ * is set to on, this function will only work within the limits of the current work area"; 0 is
+ * the cursor position "up to the end of the screen or work area", 1 "from the beginning of the
+ * page or work area and up to and including the cursor position", 2 "All character positions of
+ * the page or work area". 5.25 EL: "only work within the limits of the right and left margin".
+ * The line widths are not changed here: the manual says nothing of them for a work area.
+ */
+static bool erase_bounded(RtTerm *t, int mode, bool line)
+{
+    Area area;
+
+    if (!rt_tdv_bounded(t, &area) || (mode > 2))
+    {
+        return false;
+    }
+    const int first_row = ((mode == 0) || line) ? t->row : area.top;
+    const int last_row = ((mode == 1) || line) ? t->row : area.bottom;
+
+    erase_in_area(t, &area, first_row, (mode == 0) ? t->col : area.left, last_row,
+                  (mode == 1) ? t->col : area.right);
+    return true;
+}
+
 static void erase_display(RtTerm *t, int mode)
 {
     int here = (t->row * t->cols) + t->col;
@@ -71,6 +120,10 @@ static void erase_display(RtTerm *t, int mode)
     int from_row = (mode == 0) ? t->row + ((t->col > 0) ? 1 : 0) : 0;
     int to_row = (mode == 1) ? t->row - ((t->col < (t->cols - 1)) ? 1 : 0) : t->rows - 1;
 
+    if (erase_bounded(t, mode, false))
+    {
+        return;
+    }
     if (mode > 2)
     {
         rt_report_sequence(t, "CSI", 'J');
@@ -89,6 +142,10 @@ static void erase_line(RtTerm *t, int mode)
     int start = t->row * t->cols;
     int here = start + t->col;
 
+    if (erase_bounded(t, mode, true))
+    {
+        return;
+    }
     if (mode > 2)
     {
         rt_report_sequence(t, "CSI", 'K');

@@ -23,7 +23,23 @@ static void log_row(RtTerm *t);
    first (U93 257F calls U32 9587 before it moves). */
 static void line_feed(RtTerm *t)
 {
+    Area area;
+
     log_row(t);
+    /* ND-1200 5.33 in a work area with Origin Mode: on its last line the area scrolls in scroll
+       mode, and in page mode "the sequence is ignored". */
+    if (rt_tdv_bounded(t, &area))
+    {
+        if (t->row < area.bottom)
+        {
+            rt_move_to(t, t->row + 1, t->col);
+        }
+        else if (!t->sw.page_mode)
+        {
+            rt_tdv_roll_area(t, &area, true);
+        }
+        return;
+    }
     if (t->row == t->bottom)
     {
         if (!t->sw.page_mode)
@@ -76,6 +92,24 @@ static void cursor_right(RtTerm *t)
 /* 2215 4.2.6. */
 static void cursor_left(RtTerm *t)
 {
+    Area area;
+
+    /* ND-1200 5.2 BS in a work area with Origin Mode: "If the cursor is in the first column it
+       will remain static or move to the last position on the previous line, depending on the
+       Beginning of Line Wrap switch. If the cursor is in the home position, it will remain
+       static." The columns count from the corner. */
+    if (rt_tdv_bounded(t, &area))
+    {
+        if (t->col > area.left)
+        {
+            rt_move_to(t, t->row, t->col - 1);
+        }
+        else if (t->sw.begin_wrap && (t->row > area.top))
+        {
+            rt_move_to(t, t->row - 1, area.right);
+        }
+        return;
+    }
     if (t->col > 0)
     {
         rt_move_to(t, t->row, t->col - 1);
@@ -146,12 +180,17 @@ static bool execute_movement(RtTerm *t, uint8_t control)
         rt_roll_up(t, t->top, t->bottom);
         return true;
     case 0x0D:
-        rt_move_to(t, t->row, 0);
+    {
+        Area area;
+
+        /* ND-1200 5.9: "position 1 of the current line", from the corner with Origin Mode */
+        rt_move_to(t, t->row, rt_tdv_bounded(t, &area) ? area.left : 0);
         if (t->sw.cr_is_crlf)
         {
             line_feed(t);
         }
         return true;
+    }
     case 0x10:
         t->dle_left = 2;
         return true;
@@ -1160,11 +1199,84 @@ static void marked_sequence(RtTerm *t, uint8_t final)
  *  - CSI ; 5 H, an empty row, leaves the cursor at home; the case starts there, so ignored and
  *    home look the same - taken as ignored, like a 0 (inferred).
  */
+/*
+ * CUP and the moves A to D on the ND-1200 in a work area with Origin Mode (ND-12054-1):
+ *  - 5.15 CUP counts from the corner of the work area, and "If the new cursor position is outside
+ *    the current cursor boundary, a parameter error occurs, and the sequence is ignored";
+ *  - 5.16 CUU "the cursor stops at the upper margin"; 5.13 CUD "the cursor will stop on the last
+ *    line";
+ *  - 5.14 CUF past the right margin with the 'End Of Line Wrap' switch at STOP: "the cursor will
+ *    stop at the right margin". At WRAP "the cursor will wrap around to the next line", and the
+ *    manual does not say to which column or what happens on the last line: not built, reported.
+ *  - 5.12 CUB past the left margin: "the cursor will wrap to the previous line if BOL is set to
+ *    wrap"; to which column, and what happens when BOL is not set, is not said: not built,
+ *    reported.
+ */
+static void area_cursor(RtTerm *t, uint8_t final, const Area *area)
+{
+    const int count = t->p.count;
+    const int n = rt_param(t, 0, 1);
+    int row = t->row;
+    int col = t->col;
+
+    switch (final)
+    {
+    case 'H':
+        if (((count >= 1) && (t->p.params[0] == 0)) || ((count >= 2) && (t->p.params[1] == 0)))
+        {
+            return; /* as off the area: the empty row of tdv_cursor */
+        }
+        row = area->top + ((count >= 2) ? (t->p.params[0] - 1) : 0);
+        col = area->left + ((count >= 2) ? (t->p.params[1] - 1)
+                                         : ((count == 1) ? (t->p.params[0] - 1) : 0));
+        if ((row > area->bottom) || (col > area->right))
+        {
+            return;
+        }
+        break;
+    case 'A':
+        row = ((row - n) < area->top) ? area->top : row - n;
+        break;
+    case 'B':
+        row = ((row + n) > area->bottom) ? area->bottom : row + n;
+        break;
+    case 'C':
+        if ((col + n) > area->right)
+        {
+            if (t->sw.end_wrap)
+            {
+                rt_report_sequence(t, "CUF wrap in a work area", final);
+                return;
+            }
+            col = area->right;
+            break;
+        }
+        col += n;
+        break;
+    default:
+        if ((col - n) < area->left)
+        {
+            rt_report_sequence(t, "CUB past the left margin of a work area", final);
+            return;
+        }
+        col -= n;
+        break;
+    }
+    rt_move_to(t, row, col);
+}
+
 static void tdv_cursor(RtTerm *t, uint8_t final)
 {
     const int count = t->p.count;
     int row = t->row;
     int col = t->col;
+    Area area;
+
+    if (rt_tdv_bounded(t, &area))
+    {
+        area_cursor(t, final, &area);
+        return;
+    }
 
     if (final == 'H')
     {

@@ -872,6 +872,162 @@ static void test_work_area(void)
     close_fixture(&f);
 }
 
+/*
+ * ND-1200 with Origin Mode on and a work area, ND-12054-1 5.41: "the upper left corner of the work
+ * area becomes the home position with coordinates 1,1 and all other screen coordinates are
+ * relative to the home position. In this mode, the cursor cannot be placed outside the work
+ * area". The work area here is lines 5 to 10, columns 11 to 30: rows 4 to 9, columns 10 to 29.
+ */
+static Fixture origin_fixture(void)
+{
+    Fixture f = open_fixture(RT_MODEL_ND1200, NULL);
+
+    put(&f, "\x1b[5;11;10;30~\x1b[?6h");
+    return f;
+}
+
+/* Home, CUP, HVP, VPA, CHA and CPR count from the corner; outside the area they are ignored
+   (5.15 CUP, 5.75 VPA, 5.4 CHA, 5.8 CPR; HVP is "Interpreted as CUP", table 2). */
+static void test_origin_addressing(void)
+{
+    Fixture f = origin_fixture();
+
+    CHECK_CURSOR(&f, 4, 10);
+    CHECK_INT(f.unhandled, 0);
+    put(&f, "\x1b[2;3H");
+    CHECK_CURSOR(&f, 5, 12);
+    put(&f, "\x1b[7;3H\x1b[1;21H");
+    CHECK_CURSOR(&f, 5, 12);
+    f.sent[0] = '\0';
+    put(&f, "\x1b[6n");
+    CHECK_STR(f.sent, "\x1b[02;03R");
+    put(&f, "\x1b[3;4f");
+    CHECK_CURSOR(&f, 6, 13);
+    put(&f, "\x1b[1d");
+    CHECK_CURSOR(&f, 4, 13);
+    put(&f, "\x1b[7d");
+    CHECK_CURSOR(&f, 4, 13);
+    put(&f, "\x1b[5G");
+    CHECK_CURSOR(&f, 4, 14);
+    put(&f, "\x1b[21G");
+    CHECK_CURSOR(&f, 4, 14);
+    put(&f, "\x1b[H");
+    CHECK_CURSOR(&f, 4, 10);
+    put(&f, "\x1b[?6l\x1b[2;3H");
+    CHECK_CURSOR(&f, 1, 2); /* Origin Mode off: the screen again */
+    close_fixture(&f);
+}
+
+/* CUU stops at the upper margin (5.16), CUD and CNL on the last line (5.13, 5.6), CPL outside is
+   ignored (5.7), CUF with the End Of Line Wrap switch at STOP stops at the right margin (5.14). A
+   CUF that would wrap and a CUB past the left margin are not built: reported, and the cursor
+   stays. */
+static void test_origin_moves(void)
+{
+    Fixture f = origin_fixture();
+
+    put(&f, "\x1b[3A");
+    CHECK_CURSOR(&f, 4, 10);
+    put(&f, "\x1b[1;5H\x1b[9B");
+    CHECK_CURSOR(&f, 9, 14);
+    put(&f, "\x1b[2E");
+    CHECK_CURSOR(&f, 9, 10);
+    put(&f, "\x1b[9F");
+    CHECK_CURSOR(&f, 9, 10);
+    put(&f, "\x1b[2F");
+    CHECK_CURSOR(&f, 7, 10);
+    put(&f, "\x1b[1;5H\x1b[50C");
+    CHECK_CURSOR(&f, 4, 29);
+    CHECK_INT(f.unhandled, 0);
+    put(&f, "\x1b[36h\x1b[1;5H\x1b[50C");
+    CHECK_CURSOR(&f, 4, 14);
+    CHECK_INT(f.unhandled, 1);
+    put(&f, "\x1b[1;1H\x1b[D");
+    CHECK_CURSOR(&f, 4, 10);
+    CHECK_INT(f.unhandled, 2);
+    close_fixture(&f);
+}
+
+/* CR goes to position 1 of the line (5.9); BS at home stays, and at the left margin goes to the
+   last position of the previous line with Beginning of Line Wrap, or stays (5.2). */
+static void test_origin_return_and_backspace(void)
+{
+    Fixture f = origin_fixture();
+
+    put(&f, "\x1b[2;5H\r");
+    CHECK_CURSOR(&f, 5, 10);
+    put(&f, "\x08");
+    CHECK_CURSOR(&f, 5, 10);
+    put(&f, "\x1b[31h\x08");
+    CHECK_CURSOR(&f, 4, 29);
+    put(&f, "\x1b[H\x08");
+    CHECK_CURSOR(&f, 4, 10);
+    close_fixture(&f);
+}
+
+/* On the last line LF scrolls the work area, on the first RI scrolls it down; the rest of the
+   screen stays (5.33, 5.62, 1.2). In page mode both are ignored. */
+static void test_origin_scrolls_the_area(void)
+{
+    Fixture f = open_fixture(RT_MODEL_ND1200, NULL);
+
+    put(&f, "\x1b[5;1HAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
+    put(&f, "\x1b[10;1HBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB");
+    put(&f, "\x1b[5;11;10;30~\x1b[?6h");
+    put(&f, "\x1b[6;1H\n");
+    CHECK_CURSOR(&f, 9, 10);
+    CHECK_CELL(&f, 4, 9, 'A', 0u);
+    CHECK_CELL(&f, 4, 10, ' ', 0u); /* line 6 of the area moved up into line 5 */
+    CHECK_CELL(&f, 4, 30, 'A', 0u);
+    CHECK_CELL(&f, 8, 10, 'B', 0u);
+    CHECK_CELL(&f, 9, 10, ' ', 0u);
+    CHECK_CELL(&f, 9, 9, 'B', 0u);
+    put(&f, "\x1b[1;1H\x1bM");
+    CHECK_CURSOR(&f, 4, 10);
+    CHECK_CELL(&f, 9, 10, 'B', 0u);
+    CHECK_CELL(&f, 4, 10, ' ', 0u);
+    CHECK_CELL(&f, 4, 9, 'A', 0u);
+    put(&f, "\x1b[47h\x1bM");
+    CHECK_CELL(&f, 9, 10, 'B', 0u);
+    put(&f, "\x1b[6;1H\n");
+    CHECK_CURSOR(&f, 9, 10);
+    CHECK_CELL(&f, 9, 10, 'B', 0u);
+    close_fixture(&f);
+}
+
+/* ED works within the work area (5.24), EL within the left and right margins (5.25). */
+static void test_origin_erase(void)
+{
+    Fixture f = open_fixture(RT_MODEL_ND1200, NULL);
+
+    put(&f, "\x1b[1;1;25;80;88}\x1b[5;11;10;30~\x1b[?6h");
+    put(&f, "\x1b[2;5H\x1b[K");
+    CHECK_CELL(&f, 5, 13, 'X', 0u);
+    CHECK_CELL(&f, 5, 14, ' ', 0u);
+    CHECK_CELL(&f, 5, 29, ' ', 0u);
+    CHECK_CELL(&f, 5, 30, 'X', 0u);
+    put(&f, "\x1b[3;5H\x1b[1K");
+    CHECK_CELL(&f, 6, 9, 'X', 0u);
+    CHECK_CELL(&f, 6, 10, ' ', 0u);
+    CHECK_CELL(&f, 6, 14, ' ', 0u);
+    CHECK_CELL(&f, 6, 15, 'X', 0u);
+    put(&f, "\x1b[5;20H\x1b[J");
+    CHECK_CELL(&f, 8, 28, 'X', 0u);
+    CHECK_CELL(&f, 8, 29, ' ', 0u);
+    CHECK_CELL(&f, 9, 10, ' ', 0u);
+    CHECK_CELL(&f, 9, 30, 'X', 0u);
+    CHECK_CELL(&f, 10, 10, 'X', 0u);
+    put(&f, "\x1b[2J");
+    CHECK_CELL(&f, 4, 10, ' ', 0u);
+    CHECK_CELL(&f, 4, 9, 'X', 0u);
+    CHECK_CELL(&f, 3, 10, 'X', 0u);
+    CHECK_CELL(&f, 7, 29, ' ', 0u);
+    CHECK_CELL(&f, 7, 30, 'X', 0u);
+    put(&f, "\x1b[?6l\x1b[2J");
+    CHECK_CELL(&f, 0, 0, ' ', 0u); /* Origin Mode off: the whole screen */
+    close_fixture(&f);
+}
+
 /* What PED sends to terminal type 93 at start and at exit; row 25 is used. */
 static void test_ped(void)
 {
@@ -1525,6 +1681,11 @@ int main(int argc, char **argv)
         {"reports_and_limits", test_reports_and_limits},
         {"rectangles", test_rectangles},
         {"work_area", test_work_area},
+        {"origin_addressing", test_origin_addressing},
+        {"origin_moves", test_origin_moves},
+        {"origin_return_and_backspace", test_origin_return_and_backspace},
+        {"origin_scrolls_the_area", test_origin_scrolls_the_area},
+        {"origin_erase", test_origin_erase},
         {"ped", test_ped},
         {"privacy_message", test_privacy_message},
         {"csi_lamps", test_csi_lamps},

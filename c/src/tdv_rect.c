@@ -19,6 +19,23 @@ static Area default_area(const RtTerm *t)
     return (t->origin && t->has_work) ? t->work : whole_screen(t);
 }
 
+/*
+ * ND-1200 5.41: with the 'Origin Mode' switch on, "the upper left corner of the work area becomes
+ * the home position with coordinates 1,1 and all other screen coordinates are relative to the
+ * home position. In this mode, the cursor cannot be placed outside the work area and all screen
+ * operations are restricted to work within the work area." And 4.8: "The cursor may not be
+ * positioned outside the work area." True on the ND-1200 type when that holds, with the area.
+ */
+bool rt_tdv_bounded(const RtTerm *t, Area *area)
+{
+    if ((t->model != RT_MODEL_ND1200) || !t->origin || !t->has_work)
+    {
+        return false;
+    }
+    *area = t->work;
+    return true;
+}
+
 /* SL and SR, ND-1200 5.69 and 5.70: the columns move n places to the left or the right, 40 when
  * n is not given, and blank columns come in at the other side. With Origin Mode only the work
  * area moves. The cursor stays. More columns than there are: ignored, a parameter error. */
@@ -151,12 +168,7 @@ static void define_work_area(RtTerm *t, uint8_t final)
     }
     t->work = area;
     t->has_work = (t->p.count > 0);
-    if (origin && t->has_work)
-    {
-        /* Keeping the cursor inside the area's columns is not built. */
-        rt_report_sequence(t, "origin mode in a work area", final);
-    }
-    rt_vt_home(t);
+    rt_vt_home(t); /* "Cursor will be placed in the home position"; with Origin Mode the corner */
 }
 
 static void save_rectangle(RtTerm *t, uint8_t final)
@@ -215,6 +227,24 @@ static void move_area_row(RtTerm *t, Area area, int to, int source)
             (source >= 0) ? *rt_cell_at(t, source, col) : (RtCell){.codepoint = 0x20u};
     }
     rt_touch(t, to);
+}
+
+/*
+ * The work area scrolls one line up or down and the rest of the screen stays: 1.2 "to perform
+ * scrolling inside a rectangle while the rest of the screen remains static", 5.33 LF and 5.62 RI
+ * "the work area or screen will scroll". The line that leaves the area is lost.
+ */
+void rt_tdv_roll_area(RtTerm *t, const Area *area, bool up)
+{
+    int size = area->bottom - area->top + 1;
+
+    for (int i = 0; i < size; i++)
+    {
+        int to = up ? area->top + i : area->bottom - i;
+        int source = up ? to + 1 : to - 1;
+
+        move_area_row(t, *area, to, ((source < area->top) || (source > area->bottom)) ? -1 : source);
+    }
 }
 
 /* NDILWA p and NDDLWA q, ND-1200 5.45 and 5.40: n lines from line m of the work area. */
