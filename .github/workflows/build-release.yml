@@ -30,6 +30,26 @@ permissions:
   contents: read
 
 jobs:
+  # A release tag must carry the number in package.json, the one c/cmake/version.cmake builds into
+  # the programs (Ronny, 25 December 2026): a tag v0.3.0 on a package.json 0.2.0 would publish
+  # programs that call themselves 0.2.0. Runs only for a tag; the release waits for it.
+  check-version:
+    name: Tag matches package.json
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compare
+        run: |
+          set -euo pipefail
+          WANT="$(node -p "require('./package.json').version")"
+          GOT="${GITHUB_REF_NAME#v}"
+          if [ "$WANT" != "$GOT" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match package.json version $WANT"
+            exit 1
+          fi
+          echo "tag $GITHUB_REF_NAME matches package.json $WANT"
+
   build-linux:
     name: Build linux-${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
@@ -141,6 +161,8 @@ jobs:
 
   build-macos:
     name: Build macos-arm64
+    permissions:
+      contents: write # to add its file to the release
     # Only on a release tag (Ronny, 24 December 2026): GitHub often gives this job no machine, it is
     # cancelled after 15 minutes with no steps, and every push then mailed a failed run.
     if: startsWith(github.ref, 'refs/tags/v')
@@ -179,6 +201,36 @@ jobs:
           name: ndterm-macos-arm64
           path: dist/ndterm-macos-arm64.tar.gz
           if-no-files-found: error
+
+      # The release job does not wait for this job (GitHub often gives macOS no machine), so this
+      # job puts its own file into the release (Ronny, 25 December 2026). It waits until the
+      # release and its SHA256SUMS.txt are there, uploads the .tar.gz and adds its line to the
+      # checksum file. The tar was made on the Mac from the staged files, so the programs keep
+      # their executable mark (upload-artifact would drop it).
+      - name: Add the file to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          TAG="$GITHUB_REF_NAME"
+          FILE=dist/ndterm-macos-arm64.tar.gz
+          for i in $(seq 1 120); do
+            if gh release view "$TAG" --json assets --jq '.assets[].name' 2>/dev/null \
+                 | grep -qx SHA256SUMS.txt; then
+              break
+            fi
+            if [ "$i" = 120 ]; then
+              echo "::error::release $TAG not there after 120 minutes"
+              exit 1
+            fi
+            sleep 60
+          done
+          gh release upload "$TAG" "$FILE" --clobber
+          mkdir -p sums
+          gh release download "$TAG" --pattern SHA256SUMS.txt --dir sums --clobber
+          (cd dist && shasum -a 256 ndterm-macos-arm64.tar.gz) >> sums/SHA256SUMS.txt
+          gh release upload "$TAG" sums/SHA256SUMS.txt --clobber
 
   # ndtermx for the Olimex RP2350pc (c/ports/rp2350pc, PLAN.md phase 9): a .uf2 file to copy onto
   # the board (c/docs/rp2350pc/flashing.md). The pico-sdk is cloned at the version in
@@ -291,8 +343,9 @@ jobs:
   release:
     name: Publish the GitHub release
     # build-macos is left out (Ronny, 23 December 2026): GitHub gave the macOS job no machine on
-    # three runs in a row, and the release must not wait for it. Its file is added when it was built.
-    needs: [build-linux, build-windows, build-bsd, build-rp2350pc]
+    # three runs in a row, and the release must not wait for it. build-macos adds its own file
+    # to the release when it has been built (step "Add the file to the release").
+    needs: [check-version, build-linux, build-windows, build-bsd, build-rp2350pc]
     runs-on: ubuntu-latest
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     permissions:
@@ -302,19 +355,36 @@ jobs:
         with:
           path: dist
 
-      # download-artifact unpacks each artifact into dist/NAME/; the folders of Linux and
-      # Windows are zipped again so that each release file unpacks into one folder.
-      - name: Zip the folders
+      # Packed as nd100x does (.github/workflows/build-release.yml there). download-artifact
+      # unpacks each artifact into dist/NAME/, and upload-artifact stored every file without
+      # its executable mark, so the Linux programs would not start: the mark is put back, and
+      # Linux is packed as .tar.gz, which keeps it. Windows and the board firmware are .zip.
+      # Each file unpacks into one folder. macOS is added by its own job (build-macos).
+      - name: Pack the files
         run: |
-          set -e
+          set -euo pipefail
+          mkdir -p release
           cd dist
-          for name in ndterm-linux-x64 ndterm-linux-arm64 ndterm-windows-x64 ndtermx-rp2350pc; do
-            zip -r "$name.zip" "$name"
+          find . -type f \( -name ndterm -o -name ndtermx \) -exec chmod +x {} +
+          for name in ndterm-linux-x64 ndterm-linux-arm64; do
+            tar czf "../release/$name.tar.gz" "$name"
           done
+          for name in ndterm-windows-x64 ndtermx-rp2350pc; do
+            zip -qr "../release/$name.zip" "$name"
+          done
+          cd ..
+          ls -la release
+
+      # One SHA256SUMS.txt, so any download can be checked with sha256sum -c SHA256SUMS.txt.
+      - name: Checksums
+        run: |
+          set -euo pipefail
+          cd release
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
 
       - uses: softprops/action-gh-release@v2
         with:
-          files: |
-            dist/*.zip
-            dist/ndterm-macos-arm64/*.tar.gz
+          files: release/*
+          fail_on_unmatched_files: true
           generate_release_notes: true
