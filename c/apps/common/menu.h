@@ -265,6 +265,16 @@ void menu_message(Menu *menu, const char *text);
 MenuAction menu_event(Menu *menu, const KeyEvent *event);
 
 /**
+ * @brief Rows the menu box takes, for a program that writes over a window and must clear what a
+ *        higher box left. The page alone does not tell: the groups Send, Screen, Information and
+ *        Config are all MENU_PAGE_MAIN, and the row Disconnect comes and goes.
+ * @param menu The menu, after menu_sync.
+ * @param rows Rows of the screen, as given to menu_draw.
+ * @return The height with both edges; 0 when the menu is closed or does not fit.
+ */
+int menu_box_height(const Menu *menu, int rows);
+
+/**
  * @brief Write the box over the screen of the terminal, as ANSI codes and UTF-8.
  * @param menu The menu.
  * @param rows Rows the box may use from the top: those of the terminal's screen, so that the

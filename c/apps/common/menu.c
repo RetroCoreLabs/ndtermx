@@ -2465,6 +2465,45 @@ static int own_rows(const Menu *menu, Writer *w, int row, int col, int width)
     return 3;
 }
 
+/* A page where one line is typed: it has a fixed height. */
+static bool page_is_typed(MenuPage page)
+{
+    return (page == MENU_PAGE_OWN) || (page == MENU_PAGE_PUSH_EDIT) ||
+           (page == MENU_PAGE_FILE_NAME) || (page == MENU_PAGE_COMMAND);
+}
+
+/* Footer lines of the box: the Files page has its keys over their names. */
+static int foot_rows(const Menu *menu)
+{
+    return (menu->page == MENU_PAGE_FILES) ? 2 : 1;
+}
+
+/* Items of a list page shown at once: all of them, or as many as the screen has room for. */
+static int list_rows(const Menu *menu, int rows)
+{
+    const int count = item_count(menu);
+    const int feet = foot_rows(menu);
+
+    return ((count + 3 + feet) > (rows - 2)) ? (rows - 5 - feet) : count;
+}
+
+int menu_box_height(const Menu *menu, int rows)
+{
+    if ((menu == NULL) || !menu->open || (rows < 6))
+    {
+        return 0;
+    }
+    if (menu->page == MENU_PAGE_OPCOM)
+    {
+        return rows; /* the tool has its own box (opcom_tool_draw); its page tells it apart */
+    }
+    if (menu->page == MENU_PAGE_COMMAND)
+    {
+        return MENU_COMMAND_ROWS + 5;
+    }
+    return page_is_typed(menu->page) ? 7 : (list_rows(menu, rows) + 3 + foot_rows(menu));
+}
+
 size_t menu_draw(const Menu *menu, int rows, int cols, char *buf, size_t cap)
 {
     if ((menu == NULL) || (buf == NULL) || (cap == 0u) || !menu->open || (rows < 6) ||
@@ -2481,16 +2520,11 @@ size_t menu_draw(const Menu *menu, int rows, int cols, char *buf, size_t cap)
        without it a shorter draw showed the end of a longer one before it */
     Writer w = {buf, cap - 1u, 0u, false};
     const int width = (cols - 2 < BOX_WIDTH) ? (cols - 2) : BOX_WIDTH;
-    const int count = item_count(menu);
     const bool files = menu->page == MENU_PAGE_FILES;
-    const int feet = files ? 2 : 1; /* footer lines: the Files page has its keys over names */
-    const int list = ((count + 3 + feet) > (rows - 2)) ? (rows - 5 - feet) : count; /* shown */
-    const bool command = menu->page == MENU_PAGE_COMMAND;
-    const bool typing = (menu->page == MENU_PAGE_OWN) || (menu->page == MENU_PAGE_PUSH_EDIT) ||
-                        (menu->page == MENU_PAGE_FILE_NAME) || command;
+    const int list = list_rows(menu, rows);
+    const bool typing = page_is_typed(menu->page);
     const bool form = (menu->page == MENU_PAGE_CONNECT) || (menu->page == MENU_PAGE_HOST);
-    const int height = command ? (MENU_COMMAND_ROWS + 5) : (typing ? 7 : (list + 3 + feet));
-    const int top_row = (rows - height) / 2;
+    const int top_row = (rows - menu_box_height(menu, rows)) / 2;
     const int col = (cols - width) / 2;
     const int first = (menu->selected < list) ? 0 : (menu->selected - list + 1);
     char text[TEXT_MAX];

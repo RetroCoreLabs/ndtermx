@@ -38,6 +38,7 @@ typedef struct
     KeysIn keys;
     bool menu_seen; /* the box was on the screen at the last draw */
     MenuPage page;  /* page of the box at the last draw */
+    int box_height; /* rows of the box at the last draw */
 } Shell;
 
 /* Large: kept out of the stack. */
@@ -97,11 +98,20 @@ static void draw(Shell *shell)
 
     app_status(app, s_screen.lamps, NULL, (cols < room) ? cols : room, status, sizeof status);
     (void)snprintf(&status[strlen(status)], sizeof status - strlen(status), "\n%s", APP_KEY_ROW);
-    /* The box covered rows of the screen: when it closes, or a page of another size comes,
-       all are written again under it. */
-    const bool new_page = shell->menu_seen && app->menu.open && (app->menu.page != shell->page);
+    /* The box covered rows of the screen: when it closes, or a box of another page or height
+       comes, all are written again under it. The height is looked at too because the groups
+       (Send, Config ...) share one page and the row Disconnect comes and goes. */
+    const int area = (s_screen.rows < rows) ? s_screen.rows : rows;
 
-    if (tty_resized() || (shell->menu_seen && !app->menu.open) || new_page)
+    if (app->menu.open)
+    {
+        app_prepare_menu(app); /* first: it decides which rows the box has */
+    }
+    const int box_height = menu_box_height(&app->menu, area);
+    const bool new_box = shell->menu_seen && app->menu.open &&
+                         ((app->menu.page != shell->page) || (box_height != shell->box_height));
+
+    if (tty_resized() || (shell->menu_seen && !app->menu.open) || new_box)
     {
         ansi_out_reset(&s_out);
     }
@@ -118,16 +128,14 @@ static void draw(Shell *shell)
     /* The statistics change by the second: that page is drawn on each pass. */
     const bool stats = (app->menu.page == MENU_PAGE_STATS);
 
-    if (app->menu.open && ((length > 0u) || app->menu_changed || new_page || stats))
+    if (app->menu.open && ((length > 0u) || app->menu_changed || new_box || stats))
     {
         /* The box goes over what was just written, and the cursor stays hidden under it. */
-        const int area = (s_screen.rows < rows) ? s_screen.rows : rows;
-
-        app_prepare_menu(app);
         (void)tty_write(s_menu, menu_draw(&app->menu, area, cols, s_menu, sizeof s_menu));
     }
     shell->menu_seen = app->menu.open;
     shell->page = app->menu.page;
+    shell->box_height = box_height;
     app->menu_changed = false;
 }
 

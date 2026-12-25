@@ -274,6 +274,59 @@ static MenuAction menu_char(Menu *menu, char c)
 
 static void menu_type(Menu *menu, const char *text);
 
+/* Rows the box in text covers, from the cursor positions (CSI row ; col H) in it. */
+static int rows_drawn(const char *text)
+{
+    int first = 1000;
+    int last = 0;
+
+    for (const char *at = strstr(text, "\x1b["); at != NULL; at = strstr(at + 2, "\x1b["))
+    {
+        int row = 0;
+        int col = 0;
+        char end = '\0';
+
+        if ((sscanf(at + 2, "%d;%d%c", &row, &col, &end) == 3) && (end == 'H'))
+        {
+            first = (row < first) ? row : first;
+            last = (row > last) ? row : last;
+        }
+    }
+    return (last >= first) ? (last - first + 1) : 0;
+}
+
+/* ndterm clears the window when the box gets another height. The groups share one page, so it
+   is the height that must tell them apart; without it the old box stayed round a smaller one
+   (seen 25 December 2026: main menu, then Send). */
+static void test_menu_box_height(void)
+{
+    static char box[32768];
+    Menu menu = {0};
+    AppSettings settings;
+
+    settings_defaults(&settings);
+    CHECK_INT(menu_box_height(NULL, 25), 0);
+    CHECK_INT(menu_box_height(&menu, 25), 0); /* closed */
+    menu_sync(&menu, &settings, false);
+    menu_open(&menu, MENU_PAGE_MAIN);
+    const int alone = menu_box_height(&menu, 25);
+
+    CHECK(menu_draw(&menu, 25, 80, box, sizeof box) > 0u);
+    CHECK_INT(alone, rows_drawn(box));
+    menu_sync(&menu, &settings, true); /* the row Disconnect comes */
+    const int connected = menu_box_height(&menu, 25);
+
+    CHECK_INT(connected, alone + 1);
+    CHECK_INT(menu_key(&menu, RT_HOST_DOWN), MENU_NONE);
+    CHECK_INT(menu_key(&menu, RT_HOST_DOWN), MENU_NONE);
+    CHECK_INT(menu_key(&menu, RT_HOST_RETURN), MENU_NONE); /* Send */
+    CHECK_INT(menu.page, MENU_PAGE_MAIN);                  /* the same page */
+    CHECK(menu_draw(&menu, 25, 80, box, sizeof box) > 0u);
+    CHECK(strstr(box, "Send break") != NULL);
+    CHECK_INT(menu_box_height(&menu, 25), rows_drawn(box));
+    CHECK(menu_box_height(&menu, 25) < connected);
+}
+
 static void test_menu(void)
 {
     static char box[32768];
@@ -1782,6 +1835,7 @@ int main(int argc, char **argv)
         {"ansi_char", test_ansi_char},
         {"keys_in", test_keys_in},
         {"menu", test_menu},
+        {"menu_box_height", test_menu_box_height},
         {"menu_colours", test_menu_colours},
         {"settings", test_settings},
         {"settings_keep", test_settings_keep},
