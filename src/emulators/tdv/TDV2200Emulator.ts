@@ -212,6 +212,9 @@ export class TDV2200Emulator extends TDVEmulatorBase {
       case 0x03: // ETX: the video on. Measured on the 9 S firmware, 23 December 2026, case 3
         this._compatibilityHandler.setVideoOn(control === 0x03);
         return;
+      case 0x07: // BEL: 2508 sounds the bell only with the Bell set-up On (5F16 = 0, 1061)
+        if (this.bellOff) return;
+        break;
       case 0x16: // SYN: lamps 1 to 3 out with Clear Lamps Both or Syn, lamp 4 kept, case 5
         if (this.clearLamps !== 1) this.lampsOneToThreeOut(); // Key: only the CLEAR key does it
         return;
@@ -286,6 +289,16 @@ export class TDV2200Emulator extends TDVEmulatorBase {
    * as measured on the TDV 2200/9 S firmware on 23 December 2026.
    */
   marginBell = true;
+
+  /**
+   * The Bell set-up (5F16: On, Off): true is Off, and BEL rings nothing (2508, 1061; a ROM reading,
+   * TDV2200-9S-FIRMWARE-FINDINGS.md in the C# RetroTerm repository). A fresh 9 S shows On
+   * (measured-cr-lf-so-csi-x-2026-12-22.txt, menu page 1 row 3). There is no SM / RM number for it
+   * (table 91BA), so only the program sets it, as the C library's sw.bell_off. Whether Off also
+   * stops the margin bell is only in the TDV 2215 manual (4.2.2), not read or measured on the 2200,
+   * so the margin bell does not look at it here.
+   */
+  bellOff = false;
 
   /** SM / RM: mode 32 is the CR / CRLF set-up switch (log (c)); the rest as the base. */
   protected override handleStandardMode(parser: EscapeSequenceParser, enable: boolean): void {
