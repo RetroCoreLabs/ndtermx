@@ -156,7 +156,7 @@ There is none yet. A tag `v*` makes one, with these files:
 | File | For | How it is built |
 |---|---|---|
 | `ndterm-linux-x64.tar.gz`, `ndterm-linux-arm64.tar.gz` | Linux | CMake on Ubuntu 22.04 |
-| `ndterm-windows-x64.zip` | Windows, 64-bit | CMake in MSYS2 MINGW64 |
+| `ndterm-windows-x64.zip` | Windows 10 or later, 64-bit | CMake in MSYS2 CLANG64 |
 | `ndterm-macos-arm64.tar.gz` | macOS on Apple processors | CMake; comes later than the rest, when GitHub has a Mac free |
 | `ndtermx-rp2350pc.zip` | the RP2350pc box | the pico-sdk; holds the `.uf2` file and how to load it |
 | `SHA256SUMS.txt` | all of the above | `sha256sum` |

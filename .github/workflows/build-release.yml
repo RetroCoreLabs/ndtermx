@@ -107,21 +107,23 @@ jobs:
         with:
           submodules: recursive # external/SDL_ttf with its FreeType (ndtermx), external/libssh2 (SSH)
 
-      - name: Set up MSYS2 MINGW64
+      # CLANG64 (Ronny, 25 December 2026): MSYS2 is taking MINGW64 away. Its C library, UCRT, is
+      # part of Windows 10 and later.
+      - name: Set up MSYS2 CLANG64
         uses: msys2/setup-msys2@v2
         with:
-          msystem: MINGW64
+          msystem: CLANG64
           update: true
           install: >-
             base-devel
-            mingw-w64-x86_64-gcc
-            mingw-w64-x86_64-cmake
-            mingw-w64-x86_64-ninja
-            mingw-w64-x86_64-SDL2
+            mingw-w64-clang-x86_64-clang
+            mingw-w64-clang-x86_64-cmake
+            mingw-w64-clang-x86_64-ninja
+            mingw-w64-clang-x86_64-sdl2-compat
 
       - name: Show the tools
         run: |
-          gcc --version | head -1
+          clang --version | head -1
           cmake --version | head -1
 
       - name: Build
@@ -139,23 +141,30 @@ jobs:
           mkdir -p "$STAGE"
           cp c/build-release/apps/ndterm.exe c/build-release/apps/ndtermx.exe "$STAGE/"
           cp c/README.md "$STAGE/"
-          # MSYS2's SDL2 is sdl2-compat with SDL 3 behind it; both are built in, and so is the
-          # MinGW runtime
-          L=/mingw64/share/licenses
+          # sdl2-compat is SDL 2 with SDL 3 behind it; both are built in, and so are the runtimes
+          # of Clang and MinGW
+          L=/clang64/share/licenses
           sh c/tools/stage-licences.sh "$STAGE" pc \
             sdl2-compat=$L/sdl2-compat/LICENSE.txt SDL3=$L/SDL3/LICENSE.txt \
-            libgcc=$L/libgcc/COPYING3 libgcc-exception=$L/libgcc/COPYING.RUNTIME \
+            compiler-rt=$L/compiler-rt/LICENSE \
             mingw-w64=$L/crt/COPYING.MinGW-w64-runtime.txt winpthreads=$L/libwinpthread/COPYING
 
       # As nd100x: every DLL the programs need must be part of Windows; SDL and the MinGW runtime
-      # are built in, so a missing DLL here means that did not happen.
+      # are built in, so a missing DLL here means that did not happen. The C library's names,
+      # api-ms-win-crt-*.dll, are in System32/downlevel.
       - name: Check the DLLs
         run: |
           set -e
           STAGE="dist/ndterm-windows-x64"
           for exe in "$STAGE"/*.exe; do
-            for dll in $(objdump -p "$exe" | sed -n 's/^\s*DLL Name: //p'); do
-              if [ ! -f "/c/Windows/System32/$dll" ]; then
+            dlls="$(objdump -p "$exe" | sed -n 's/^\s*DLL Name: //p')"
+            if [ -z "$dlls" ]; then
+              echo "$exe: no DLL names found, so nothing was checked"
+              exit 1
+            fi
+            echo "$exe:" $dlls
+            for dll in $dlls; do
+              if [ ! -f "/c/Windows/System32/$dll" ] && [ ! -f "/c/Windows/System32/downlevel/$dll" ]; then
                 echo "$exe needs $dll, which is not part of Windows"
                 exit 1
               fi
