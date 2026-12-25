@@ -14,10 +14,7 @@ keyboard.**
 
 [The programs](#the-programs) · [Quick start](#quick-start) · [Building](#building-from-source) · [About the TDV 2200](#about-the-tdv-2200)
 
-<!-- A 5-15 second recording of ndterm, ndtermx and the RP2350pc box showing the same SINTRAN
-     session (log-in, PED, NOTIS). To be recorded through the SINTRAN bridge.
-![ndterm, ndtermx and the RP2350pc box showing the same SINTRAN session](docs/images/readme/demo.gif)
--->
+![ndtermx, screens recorded from Norsk Data machines and played back: the menu of SINTRAN III's configuration program, a NOTIS-BG form being filled in, then a bar chart of car sales and a pie chart being drawn line by line in green.](docs/images/readme/demo.gif)
 
 A Norsk Data machine expects a TDV 2200 at the other end of its line: the HJELP and SLUTT keys,
 the message lamps, the national characters, the graphics board. Its editors and office programs
@@ -35,6 +32,12 @@ changes nothing about how the terminal behaves.
 | **ndterm** | The terminal inside the shell window you already have (Linux, macOS, the BSDs, Windows). Nothing to install but one program. | [ndterm](docs/ndterm.md) |
 | **ndtermx** | The terminal in its own window, drawn in the TDV 2200's ROM font, with the TDV keyboard on screen and the graphics board. | [ndtermx](docs/ndtermx.md) |
 | **ndtermx RP2350pc** | The same terminal as a box of its own: an Olimex RP2350pc board, an HDMI monitor, a USB keyboard and a serial line. No PC needed. | [ndtermx RP2350pc](docs/ndtermx-rp2350pc.md) |
+
+![ndtermx with the drawn TDV 2200 keyboard under the screen: the configuration menu of SINTRAN III above, every key of the terminal below, with the status lamps, the editing keys and the function keys.](docs/images/readme/ndtermx.png)
+
+![ndterm in a shell window: the same SINTRAN III configuration menu in the letters of the shell, with the status line and the key bar at the bottom.](docs/images/readme/ndterm.png)
+
+![The web library in a browser: the demo page with the same SINTRAN III screen and the TDV 2200 keyboard in Norwegian.](docs/images/readme/web.png)
 
 <!-- A picture of the RP2350pc board with HDMI, keyboard and line cables in. Photo to come.
 ![The Olimex RP2350pc board running ndtermx, with HDMI, keyboard and serial line connected](docs/images/readme/rp2350pc-board.jpg)

@@ -1,0 +1,234 @@
+#!/usr/bin/env python3
+"""
+make-pictures.py - the pictures of the README and the guides, taken from the programs themselves.
+
+    make programs                              # c/build-release/apps
+    python3 c/tools/make-pictures.py           # writes docs/images/readme/
+
+Each program runs on an X display of its own that nobody sees (Xvfb), so no desktop is touched.
+What it shows was sent by real hosts: the recordings in c/tests/host and c/tests/tek/notis-bg, and
+the plot files of c/assets/tek, played at the speed of a line. No host is connected to.
+
+Needs Xvfb, xterm and Python's Pillow. The settings of the user are not read: HOME is an
+empty folder. Every program is asked to close (WM_DELETE_WINDOW) and the display ends when its
+last window is gone.
+"""
+
+import argparse
+import ctypes
+import ctypes.util
+import os
+import subprocess
+import sys
+import tempfile
+import time
+
+from PIL import Image
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+S3 = "c/tests/host/s3-config-type93.bin"
+BAR = "c/tests/tek/notis-bg/notis-bg-ex01-ex02.bin"
+PIE = "c/tests/tek/notis-bg/notis-bg-ex03-ex04.bin"
+GALILEO = "c/assets/tek/GALSPIN.PLT"
+
+
+def play(argv):
+    """The host side, run by the program on a pseudo terminal: files sent at a number of bytes
+    per second, what the terminal answers thrown away. us=1 puts a plot in graphics mode (US)."""
+    import select
+    import tty
+    tty.setraw(0)
+    out = sys.stdout.buffer
+    for part in argv:
+        name, speed, hold, graphics = part.split(",")
+        data = open(os.path.join(ROOT, name), "rb").read()
+        if graphics == "1":
+            data = b"\x1f" + data
+        step = max(1, int(speed) // 50)
+        for i in range(0, len(data), step):
+            out.write(data[i:i + step])
+            out.flush()
+            time.sleep(0.02)
+            while select.select([0], [], [], 0)[0]:
+                os.read(0, 4096)
+        time.sleep(float(hold))
+
+
+class XImage(ctypes.Structure):
+    """The first members of Xlib's XImage."""
+    _fields_ = [("width", ctypes.c_int), ("height", ctypes.c_int), ("xoffset", ctypes.c_int),
+                ("format", ctypes.c_int), ("data", ctypes.c_void_p), ("byte_order", ctypes.c_int),
+                ("bitmap_unit", ctypes.c_int), ("bitmap_bit_order", ctypes.c_int),
+                ("bitmap_pad", ctypes.c_int), ("depth", ctypes.c_int), ("bytes_per_line", ctypes.c_int)]
+
+
+class Display:
+    """An Xvfb of our own, and keys and pictures through it."""
+
+    def __init__(self, width, height):
+        self.size = (width, height)
+        r, w = os.pipe()
+        self.server = subprocess.Popen(
+            ["Xvfb", "-displayfd", str(w), "-screen", "0", "%dx%dx24" % (width, height),
+             "-listen", "tcp", "-nolisten", "unix", "-nolisten", "local", "-terminate"], pass_fds=[w], stderr=subprocess.DEVNULL)
+        os.close(w)
+        # By TCP to this machine, because WSL keeps the folder of the X sockets read-only. The
+        # address is always written in full: ":0" alone would be the desktop of the user.
+        number = os.read(r, 16).decode().strip()
+        if not number:
+            raise RuntimeError("Xvfb did not start")
+        self.name = "127.0.0.1:" + number
+        os.close(r)
+        self.x = ctypes.CDLL(ctypes.util.find_library("X11"))
+        self.t = ctypes.CDLL(ctypes.util.find_library("Xtst"))
+        self.x.XOpenDisplay.restype = ctypes.c_void_p
+        self.x.XStringToKeysym.restype = ctypes.c_ulong
+        self.x.XDefaultRootWindow.restype = ctypes.c_ulong
+        self.x.XGetImage.restype = ctypes.POINTER(XImage)
+        self.x.XInternAtom.restype = ctypes.c_ulong
+        self.d = ctypes.c_void_p(self.x.XOpenDisplay(self.name.encode()))
+        if not self.d:
+            raise RuntimeError("no display " + self.name)
+        # a window can go or not be shown yet between two calls; Xlib ends the program on an error
+        self.on_error = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)(lambda d, e: 0)
+        self.x.XSetErrorHandler(self.on_error)
+        self.root = self.x.XDefaultRootWindow(self.d)
+
+    def window(self):
+        """The first window that is shown, or 0."""
+        root, parent = ctypes.c_ulong(), ctypes.c_ulong()
+        kids, count = ctypes.POINTER(ctypes.c_ulong)(), ctypes.c_uint()
+        self.x.XQueryTree(self.d, ctypes.c_ulong(self.root), ctypes.byref(root), ctypes.byref(parent),
+                          ctypes.byref(kids), ctypes.byref(count))
+        return kids[count.value - 1] if count.value else 0
+
+    def key(self, *names):
+        codes = [self.x.XKeysymToKeycode(self.d, ctypes.c_ulong(self.x.XStringToKeysym(n.encode())))
+                 for n in names]
+        for down, order in ((1, codes), (0, codes[::-1])):
+            for c in order:
+                self.t.XTestFakeKeyEvent(self.d, c, down, ctypes.c_ulong(0))
+        self.x.XFlush(self.d)
+
+    def focus(self):
+        self.x.XSetInputFocus(self.d, ctypes.c_ulong(self.window()), 1, ctypes.c_ulong(0))
+        self.x.XFlush(self.d)
+
+    def shape(self):
+        """Left, top, right and bottom of the window."""
+        a = (ctypes.c_int * 64)()  # XWindowAttributes starts with x, y, width, height
+        self.x.XGetWindowAttributes(self.d, ctypes.c_ulong(self.window()), a)
+        return (max(a[0], 0), max(a[1], 0), min(a[0] + a[2], self.size[0]), min(a[1] + a[3], self.size[1]))
+
+    def picture(self):
+        """The whole display. Format 2 is whole dots (ZPixmap); a 24-bit display has 4 bytes a dot,
+        blue first."""
+        image = self.x.XGetImage(self.d, ctypes.c_ulong(self.root), 0, 0, *self.size,
+                                 ctypes.c_ulong(0xFFFFFFFF), 2)
+        if not image:
+            raise RuntimeError("no picture of " + self.name)
+        width, height, line = image.contents.width, image.contents.height, image.contents.bytes_per_line
+        if (line != width * 4) or (image.contents.byte_order != 0):
+            raise RuntimeError("a display with %d bytes a line is not read here" % line)
+        dots = ctypes.string_at(image.contents.data, line * height)
+        self.x.XDestroyImage(image)
+        return Image.frombuffer("RGB", (width, height), dots, "raw", "BGRX", line, 1).copy()
+
+    def close(self, program):
+        """Ask the program to close its window, then let go of the display, which ends it."""
+        class Message(ctypes.Structure):
+            _fields_ = [("type", ctypes.c_int), ("serial", ctypes.c_ulong), ("send", ctypes.c_int),
+                        ("display", ctypes.c_void_p), ("window", ctypes.c_ulong),
+                        ("kind", ctypes.c_ulong), ("format", ctypes.c_int),
+                        ("data", ctypes.c_long * 5), ("pad", ctypes.c_long * 24)]
+        m = Message(type=33, window=self.window(), format=32,
+                    kind=self.x.XInternAtom(self.d, b"WM_PROTOCOLS", 0))
+        m.data[0] = self.x.XInternAtom(self.d, b"WM_DELETE_WINDOW", 0)
+        self.x.XSendEvent(self.d, ctypes.c_ulong(m.window), 0, ctypes.c_long(0), ctypes.byref(m))
+        self.x.XSync(self.d, 0)
+        time.sleep(0.5)
+        if self.window():
+            self.focus()
+            self.key("y")  # ndtermx asks "Disconnect and quit?" while the host is connected
+        program.wait(timeout=10)
+        self.x.XCloseDisplay(self.d)
+        self.server.wait(timeout=10)
+
+
+def run(command, size, seconds, every, keys=()):
+    """Run a program on its own display; a picture each `every` seconds for `seconds`. keys: (time,
+    key names) pairs."""
+    display = Display(*size)
+    with tempfile.TemporaryDirectory() as home:
+        env = {"PATH": os.environ["PATH"], "HOME": home, "DISPLAY": display.name,
+               "LANG": "C.UTF-8", "SDL_VIDEODRIVER": "x11", "SDL_RENDER_DRIVER": "software",
+               "SDL_AUDIODRIVER": "dummy", "TERM": "xterm-256color",
+               # without a bus address SDL starts dbus-launch, which holds the display open for ever
+               "DBUS_SESSION_BUS_ADDRESS": "disabled:"}
+        program = subprocess.Popen(command, cwd=ROOT, env=env, stdin=subprocess.DEVNULL)
+        while not display.window():
+            time.sleep(0.05)
+        time.sleep(0.3)
+        display.focus()
+        start, pictures, keys = time.time(), [], list(keys)
+        while time.time() - start < seconds:
+            now = time.time() - start
+            while keys and keys[0][0] <= now:
+                display.focus()
+                display.key(*keys.pop(0)[1])
+            pictures.append(display.picture())
+            time.sleep(max(0.0, start + len(pictures) * every - time.time()))
+        shape = display.shape()
+        display.close(program)
+    return [p.crop(shape) for p in pictures]
+
+
+def host(*parts):
+    return ["python3", os.path.abspath(__file__), "--play"] + [
+        "%s,%d,%g,%d" % (name, speed, hold, graphics) for name, speed, hold, graphics in parts]
+
+
+def save_gif(path, pictures, every):
+    """One set of 32 colours for the whole film, and pictures that are the same joined in one."""
+    palette = pictures[len(pictures) // 2].quantize(32, dither=Image.Dither.NONE)
+    films = [p.quantize(palette=palette, dither=Image.Dither.NONE) for p in pictures]
+    kept, times = [films[0]], [every]
+    for f in films[1:]:
+        if f.tobytes() == kept[-1].tobytes():
+            times[-1] += every
+        else:
+            kept.append(f)
+            times.append(every)
+    kept[0].save(path, save_all=True, append_images=kept[1:], duration=[int(t * 1000) for t in times],
+                 loop=0, optimize=True, disposal=1)
+
+
+def main():
+    if sys.argv[1:2] == ["--play"]:
+        return play(sys.argv[2:])
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--apps", default="c/build-release/apps", help="folder of ndterm and ndtermx")
+    ap.add_argument("--out", default="docs/images/readme", help="where the pictures go")
+    ap.add_argument("only", nargs="*", help="demo, ndtermx, ndterm; all when not given")
+    a = ap.parse_args()
+    apps = os.path.join(ROOT, a.apps)
+    out = os.path.join(ROOT, a.out)
+    os.makedirs(out, exist_ok=True)
+    if not a.only or "demo" in a.only:
+        film = run([apps + "/ndtermx", "--exec"] + host((S3, 4000, 2.5, 0), (BAR, 9000, 2, 0),
+                                                       (PIE, 9000, 2, 0)), (1280, 800), 13, 0.2)
+        save_gif(out + "/demo.gif", film, 0.2)
+    if not a.only or "ndtermx" in a.only:
+        film = run([apps + "/ndtermx", "--exec"] + host((S3, 40000, 30, 0)), (1280, 1000), 4, 1,
+                   [(1, ("Shift_L", "F11"))])
+        film[-1].save(out + "/ndtermx.png", optimize=True)
+    if not a.only or "ndterm" in a.only:
+        film = run(["xterm", "-fa", "DejaVu Sans Mono", "-fs", "11", "-geometry", "84x28",
+                    "-bg", "black", "-fg", "gray85", "-e",
+                    apps + "/ndterm", "--exec"] + host((S3, 40000, 30, 0)), (900, 600), 4, 1)
+        film[-1].save(out + "/ndterm.png", optimize=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

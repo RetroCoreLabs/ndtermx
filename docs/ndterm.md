@@ -4,9 +4,7 @@ ndterm is the TDV 2200 terminal inside the shell window you already have. It dra
 terminal's screen with ANSI codes and UTF-8 characters, reads your keys, and talks to the host
 by telnet, SSH or a serial line. One program and nothing to install with it.
 
-<!-- A short recording of ndterm in a shell window, logged in to SINTRAN.
-![ndterm in a shell window, logged in to SINTRAN III](images/ndterm/sintran.gif)
--->
+![ndterm in a shell window: the configuration menu of SINTRAN III, with the status line and the key bar at the bottom.](images/readme/ndterm.png)
 
 ## Starting it
 
