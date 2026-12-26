@@ -30,6 +30,9 @@
 
 ### Fixes
 
+- TDV 2200 in ndterm, ndtermx and the web library: `ESC n` and `ESC o` do nothing, as on the original
+  terminal; before, the text after them came in another character set. The ND-1200 type keeps them, and in
+  the C library SI now ends them there too
 - Web library: a double-width row is drawn with each character two places wide; the letters stood on top of
   each other before. The cursor and a mouse click follow. `BitmapFontRenderer.drawCharacter` takes the full
   width of a wide character as its cell width

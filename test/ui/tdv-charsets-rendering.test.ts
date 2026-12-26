@@ -72,6 +72,7 @@ describe('TDV Character Set Rendering', () => {
     });
 
     it('should set fontNumber 2 via LS2 for all characters', () => {
+      term.setEmulatorType('nd1200'); // the TDV 2200 has no locking shifts
       term.write('\x1bn'); // LS2 -> invoke G2 (GraphicsI)
       writeCharsetTestRange();
       const buf = term.getEmulator().buffer;
@@ -111,6 +112,7 @@ describe('TDV Character Set Rendering', () => {
     });
 
     it('should set fontNumber 3 via LS3 for all characters', () => {
+      term.setEmulatorType('nd1200'); // the TDV 2200 has no locking shifts
       term.write('\x1bo'); // LS3 -> invoke G3 (GraphicsII)
       writeCharsetTestRange();
       const buf = term.getEmulator().buffer;
@@ -271,6 +273,7 @@ describe('TDV Character Set Rendering', () => {
     });
 
     it('should preserve fontNumber through mixed operations', () => {
+      term.setEmulatorType('nd1200'); // the TDV 2200 has no locking shifts
       // LS2, write, SS3 (single char), continue with LS2
       term.write('\x1bn'); // LS2 (fontNumber 2)
       term.write('A');
@@ -287,13 +290,12 @@ describe('TDV Character Set Rendering', () => {
     it('should reset all character sets to defaults', () => {
       // Set up non-default state
       term.write(designateG0(4)); // Greek to G0
-      term.write('\x1bn'); // LS2
       term.write('A');
       // RIS
       term.write('\x1bc');
       term.write('B');
       const buf = term.getEmulator().buffer;
-      // After RIS, G0=USASCII, no locking shift
+      // After RIS, G0=USASCII
       expect(buf.getCellRef(0, 0).fontNumber).toBe(0);
       expect(buf.getCell(0, 0).codepoint).toBe(0x42); // B unchanged
     });

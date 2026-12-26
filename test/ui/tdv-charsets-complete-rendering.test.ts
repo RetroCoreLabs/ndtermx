@@ -630,7 +630,7 @@ describe('Character Set Reset Behavior', () => {
 
   describe('TDV2200 SI/SO reset', () => {
     it('ESC n should change invoked charset, RIS should reset', () => {
-      const term = new Terminal({ rows: 24, cols: 80, emulatorType: 'tdv2200' });
+      const term = new Terminal({ rows: 24, cols: 80, emulatorType: 'nd1200' });
       term.open(container);
       const emu = term.getEmulator() as any;
       term.write('\x1bn'); // locking shift to G2

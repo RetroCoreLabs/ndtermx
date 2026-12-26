@@ -75,7 +75,7 @@ describe('TDV2200 Error/Reset Validation', () => {
 
   describe('RIS character set reset', () => {
     it('should reset invoked character set to G0', () => {
-      const emu = create();
+      const emu = new ND1200Emulator(80, 24);
       emu.processData(encode('\x1bn')); // LS2 -> G2
       expect(emu.getCurrentCharacterSet()).toBe(2);
       emu.processData(encode(seq.RIS));

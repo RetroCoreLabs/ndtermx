@@ -127,6 +127,10 @@ static void shift_code(RtTerm *t, bool out)
     {
         t->so_active = out;
     }
+    else if (!out)
+    {
+        t->active_set = 0; /* ND-1200: SI ends ESC n and ESC o (ND-12054-1 5.68) */
+    }
 }
 
 static void clear_lamps(RtTerm *t)
@@ -1055,10 +1059,13 @@ void rt_tdv_escape(RtTerm *t, uint8_t final)
         t->single_shift = 3;
         break;
     case 'n':
-        t->active_set = 2;
-        break;
     case 'o':
-        t->active_set = 3;
+        /* LS2 and LS3 of the ND-1200 (ND-12054-1 5.34). On the TDV 2200/9 S two bytes that do
+           nothing: host-sequences.json B-esc-6E, B-esc-6F. */
+        if (t->model == RT_MODEL_ND1200)
+        {
+            t->active_set = (final == 'n') ? 2 : 3;
+        }
         break;
     case 'Z':
         who_are_you(t); /* the real 9 S gives none (B-esc-Z): only with answers_who */

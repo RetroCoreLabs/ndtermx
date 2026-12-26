@@ -197,19 +197,19 @@ describe('TDV2200 Configuration Validation', () => {
     });
 
     it('LS2 (ESC n) should invoke G2', () => {
-      const emu = create();
+      const emu = new ND1200Emulator(80, 24);
       emu.processData(encode('\x1bn'));
       expect(emu.getCurrentCharacterSet()).toBe(2);
     });
 
     it('LS3 (ESC o) should invoke G3', () => {
-      const emu = create();
+      const emu = new ND1200Emulator(80, 24);
       emu.processData(encode('\x1bo'));
       expect(emu.getCurrentCharacterSet()).toBe(3);
     });
 
     it('SI (0x0F) should revert to G0', () => {
-      const emu = create();
+      const emu = new ND1200Emulator(80, 24);
       emu.processData(encode('\x1bn')); // LS2 -> G2
       emu.processData(new Uint8Array([0x0F])); // SI -> G0
       expect(emu.getCurrentCharacterSet()).toBe(0);

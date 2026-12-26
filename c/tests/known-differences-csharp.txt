@@ -91,3 +91,5 @@ random.tdv2200.91  IL and DL leave the cursor in its column on the TDV 2200/9 S 
 random.tdv2200.92  IL and DL leave the cursor in its column on the TDV 2200/9 S (spec/tdv2200/host-sequences.json B-csi-4C, B-csi-4D); the reference moves it to column 0
 random.tdv2200.96  IL and DL leave the cursor in its column on the TDV 2200/9 S (spec/tdv2200/host-sequences.json B-csi-4C, B-csi-4D); the reference moves it to column 0
 tdv2200.vt.84-HTS  ESC H on the TDV 2200 is a page (ESC A to ESC L): the next character is drawn as ROM picture page x 100h + its byte (TDV 2200/9 S User's Guide figure 10.1, RetroCore Tdv2200GraphicSetsTests); the reference keeps the plain character
+tdv2200.tdv.15-LS2  ESC n: two bytes that do nothing on the TDV 2200/9 S (spec/tdv2200/host-sequences.json B-esc-6E: ESC n a shows a); C# changes to another character set
+tdv2200.tdv.16-LS3  ESC o: two bytes that do nothing on the TDV 2200/9 S (spec/tdv2200/host-sequences.json B-esc-6F: ESC o a shows a); C# changes to another character set

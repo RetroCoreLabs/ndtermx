@@ -34,6 +34,12 @@ describe('Character Set Rendering', () => {
     return t;
   }
 
+  function createND1200(): Terminal {
+    const t = new Terminal({ rows: 24, cols: 80, emulatorType: 'nd1200' });
+    t.open(container);
+    return t;
+  }
+
   describe('VT100 DEC Special Graphics (ESC(0)', () => {
     it('should map line drawing corner characters', () => {
       term = createVT100();
@@ -180,9 +186,9 @@ describe('Character Set Rendering', () => {
     });
   });
 
-  describe('TDV locking shifts', () => {
+  describe('ND-1200 locking shifts', () => {
     it('LS2 (ESC n) should set fontNumber 2 for all subsequent', () => {
-      term = createTDV2200();
+      term = createND1200();
       term.write('\x1bnABC');
       const buf = term.getEmulator().buffer;
       expect(buf.getCellRef(0, 0).fontNumber).toBe(2);
@@ -191,7 +197,7 @@ describe('Character Set Rendering', () => {
     });
 
     it('LS3 (ESC o) should set fontNumber 3 for all subsequent', () => {
-      term = createTDV2200();
+      term = createND1200();
       term.write('\x1boXYZ');
       const buf = term.getEmulator().buffer;
       expect(buf.getCellRef(0, 0).fontNumber).toBe(3);
@@ -200,7 +206,7 @@ describe('Character Set Rendering', () => {
     });
 
     it('SI after LS2 should reset to fontNumber 0', () => {
-      term = createTDV2200();
+      term = createND1200();
       term.write('\x1bnA\x0FB');
       const buf = term.getEmulator().buffer;
       expect(buf.getCellRef(0, 0).fontNumber).toBe(2);
@@ -208,7 +214,7 @@ describe('Character Set Rendering', () => {
     });
 
     it('SI after LS3 should reset to fontNumber 0', () => {
-      term = createTDV2200();
+      term = createND1200();
       term.write('\x1boX\x0FY');
       const buf = term.getEmulator().buffer;
       expect(buf.getCellRef(0, 0).fontNumber).toBe(3);
@@ -216,7 +222,7 @@ describe('Character Set Rendering', () => {
     });
 
     it('alternating LS2 and SI should toggle fontNumber', () => {
-      term = createTDV2200();
+      term = createND1200();
       term.write('\x1bnA\x0FB\x1bnC\x0FD');
       const buf = term.getEmulator().buffer;
       expect(buf.getCellRef(0, 0).fontNumber).toBe(2); // A
@@ -264,8 +270,8 @@ describe('Character Set Rendering', () => {
       expect(buf.getCell(0, 2).codepoint).toBe(0x6B); // plain k
     });
 
-    it('TDV2200 RIS should reset locking shift', () => {
-      term = createTDV2200();
+    it('ND-1200 RIS should reset locking shift', () => {
+      term = createND1200();
       term.write('\x1bnA'); // LS2
       expect(term.getEmulator().buffer.getCellRef(0, 0).fontNumber).toBe(2);
       term.write('\x1bc'); // RIS

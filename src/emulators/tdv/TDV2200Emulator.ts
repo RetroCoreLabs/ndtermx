@@ -346,7 +346,7 @@ export class TDV2200Emulator extends TDVEmulatorBase {
         return;
       case 0x0F:
         if (this._grm !== 2) this._soActive = false;
-        else this._invokedCharacterSet = 0; // ends ESC n and ESC o, which the 9 S does not have
+        else this._invokedCharacterSet = 0; // ND-1200: SI ends ESC n and ESC o (5.68)
         return;
       case 0x10: // DLE, Cursor Load: two binary bytes follow (dleByte)
         this._dleLeft = 2;
@@ -467,11 +467,9 @@ export class TDV2200Emulator extends TDVEmulatorBase {
         case 0x4F: // ESC O — SS3 (Single Shift to G3)
           this._characterSetManager.activateSS3();
           return;
-        case 0x6E: // ESC n — LS2 (Locking Shift to G2)
-          this._invokedCharacterSet = 2;
-          return;
-        case 0x6F: // ESC o — LS3 (Locking Shift to G3)
-          this._invokedCharacterSet = 3;
+        case 0x6E: // ESC n and ESC o: LS2 and LS3 of the ND-1200 (ND-12054-1 5.34). On the
+        case 0x6F: // TDV 2200/9 S two bytes that do nothing (measured, B-esc-6E and B-esc-6F)
+          if (this.isNd1200) this._invokedCharacterSet = finalByte === 0x6E ? 2 : 3;
           return;
       }
       // ESC A to ESC L. With Extended Control on, the next character is drawn as ROM picture

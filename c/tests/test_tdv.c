@@ -779,6 +779,31 @@ static void test_push_keys(void)
     close_fixture(&f);
 }
 
+/* ESC n and ESC o: two bytes that do nothing on the TDV 2200/9 S (spec/tdv2200/host-sequences.json
+   B-esc-6E, B-esc-6F). On the ND-1200 they are the locking shifts to the second and third set
+   (ND-12054-1 5.34) and SI goes back to the first (5.68). */
+static void test_locking_shifts(void)
+{
+    Fixture f = open_fixture(RT_MODEL_TDV2200, NULL);
+
+    put(&f, "\x1bna\x1boa");
+    CHECK_CURSOR(&f, 0, 2);
+    CHECK_INT(rt_term_row(f.t, 0)[0].font, 0);
+    CHECK_INT(rt_term_row(f.t, 0)[1].font, 0);
+    close_fixture(&f);
+
+    f = open_fixture(RT_MODEL_ND1200, NULL);
+    put(&f, "\x1bnaa\x0f"
+            "a\x1boa\x0f"
+            "a");
+    CHECK_INT(rt_term_row(f.t, 0)[0].font, 2);
+    CHECK_INT(rt_term_row(f.t, 0)[1].font, 2);
+    CHECK_INT(rt_term_row(f.t, 0)[2].font, 0);
+    CHECK_INT(rt_term_row(f.t, 0)[3].font, 3);
+    CHECK_INT(rt_term_row(f.t, 0)[4].font, 0);
+    close_fixture(&f);
+}
+
 /* 2215 8.5: single shifts. ND-1200 5.54: NDSS. */
 static void test_character_sets(void)
 {
@@ -1677,6 +1702,7 @@ int main(int argc, char **argv)
         {"wide_line", test_wide_line},
         {"tabs", test_tabs},
         {"push_keys", test_push_keys},
+        {"locking_shifts", test_locking_shifts},
         {"character_sets", test_character_sets},
         {"reports_and_limits", test_reports_and_limits},
         {"rectangles", test_rectangles},

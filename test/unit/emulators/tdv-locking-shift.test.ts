@@ -1,4 +1,6 @@
 /**
+ * ND-1200 locking shifts (ND-12054-1 5.34); the TDV 2200 has none (tdv-2200.test.ts)
+ *
  * TDV2200 Locking Shift Tests (Gap Coverage)
  * Port of missing test cases from C# TDV2200LockingShiftTests.cs.
  *
@@ -6,12 +8,12 @@
  * getCurrentCharacterSet state tracking, and SO with G1 charset assignment.
  */
 import { describe, it, expect } from 'vitest';
-import { TDV2200Emulator } from '../../../src/emulators/tdv/TDV2200Emulator';
+import { ND1200Emulator } from '../../../src/emulators/tdv/ND1200Emulator';
 
-describe('TDV2200 Locking Shift (Gap Coverage)', () => {
+describe('ND-1200 Locking Shift (Gap Coverage)', () => {
 
   it('SO should set fontNumber based on G1 assignment (default USASCII = fontNum 0)', () => {
-    const emulator = new TDV2200Emulator(80, 24);
+    const emulator = new ND1200Emulator(80, 24);
     emulator.processData(new Uint8Array([0x0E])); // SO
     emulator.processData(new Uint8Array([0x41])); // 'A'
 
@@ -21,7 +23,7 @@ describe('TDV2200 Locking Shift (Gap Coverage)', () => {
   });
 
   it('LS3 with 6 characters should all have fontNumber 3', () => {
-    const emulator = new TDV2200Emulator(80, 24);
+    const emulator = new ND1200Emulator(80, 24);
     emulator.processData(new Uint8Array([0x1B, 0x6F])); // ESC o = LS3
     emulator.processData(new Uint8Array([0x31, 0x32, 0x33, 0x34, 0x35, 0x36])); // "123456"
 
@@ -31,7 +33,7 @@ describe('TDV2200 Locking Shift (Gap Coverage)', () => {
   });
 
   it('LS2 with graphic character bytes should all have fontNumber 2', () => {
-    const emulator = new TDV2200Emulator(80, 24);
+    const emulator = new ND1200Emulator(80, 24);
     emulator.processData(new Uint8Array([0x1B, 0x6E])); // ESC n = LS2
 
     // Line drawing bytes
@@ -43,7 +45,7 @@ describe('TDV2200 Locking Shift (Gap Coverage)', () => {
   });
 
   it('getCurrentCharacterSet should reflect locking shift state', () => {
-    const emulator = new TDV2200Emulator(80, 24);
+    const emulator = new ND1200Emulator(80, 24);
 
     expect(emulator.getCurrentCharacterSet()).toBe(0); // Initially G0
 
@@ -61,7 +63,7 @@ describe('TDV2200 Locking Shift (Gap Coverage)', () => {
   });
 
   it('SO should invoke G1 with assigned charset', () => {
-    const emulator = new TDV2200Emulator(80, 24);
+    const emulator = new ND1200Emulator(80, 24);
 
     // SO switches to G1. Default G1 is USASCII (fontNum=0)
     emulator.processData(new Uint8Array([0x0E])); // SO

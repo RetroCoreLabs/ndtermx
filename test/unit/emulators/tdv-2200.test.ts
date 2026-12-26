@@ -75,16 +75,16 @@ describe('TDV2200Emulator', () => {
       expect(emu.characterSetManager.isSS3Active).toBe(true);
     });
 
-    it('ESC n should invoke LS2', () => {
+    it('ESC n does nothing (measured, B-esc-6E)', () => {
       const emu = create();
       emu.processData(encode('\x1bn'));
-      expect(emu.getCurrentCharacterSet()).toBe(2);
+      expect(emu.getCurrentCharacterSet()).toBe(0);
     });
 
-    it('ESC o should invoke LS3', () => {
+    it('ESC o does nothing (measured, B-esc-6F)', () => {
       const emu = create();
       emu.processData(encode('\x1bo'));
-      expect(emu.getCurrentCharacterSet()).toBe(3);
+      expect(emu.getCurrentCharacterSet()).toBe(0);
     });
 
     it('SO (0x0E) does nothing in Graphic Rendition SGR (measured, B-so-si)', () => {
