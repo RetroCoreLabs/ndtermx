@@ -30,6 +30,10 @@
 
 ### Fixes
 
+- Web library: a double-width row is drawn with each character two places wide; the letters stood on top of
+  each other before. The cursor and a mouse click follow. `BitmapFontRenderer.drawCharacter` takes the full
+  width of a wide character as its cell width
+- Web demo page: 25 rows for the TDV 2200 and the ND-1200, as the terminal has; 24 before
 - Web library, TDV 2200: it now does what the original terminal's ROM program does, checked against the 653
   measured byte sequences of `spec/tdv2200/host-sequences.json` (five differ on purpose, each named in the
   test). Among the changes: insert and delete line keep the cursor's column; Vertical Editing Mode, the

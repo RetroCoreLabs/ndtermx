@@ -18,7 +18,6 @@ const ATTR_ITALIC = CharacterAttributes.Italic;
 const ATTR_HIDDEN = CharacterAttributes.Hidden;
 const ATTR_STRIKETHROUGH = CharacterAttributes.Strikethrough;
 const ATTR_BLINK = CharacterAttributes.Blink;
-const ATTR_DOUBLE_WIDTH = CharacterAttributes.DoubleWidth;
 const ATTR_DOUBLE_HEIGHT_TOP = CharacterAttributes.DoubleHeightTop;
 const ATTR_DOUBLE_HEIGHT_BOTTOM = CharacterAttributes.DoubleHeightBottom;
 
@@ -151,15 +150,13 @@ export class BitmapFontRenderer {
     const fontWidth = this._font.width;
     const heightToUse = this._font.heightToUse > 0 ? this._font.heightToUse : this._font.height;
 
-    // Double-width/height: scale factor for rendering
-    const isDoubleWidth = hasAttribute(attributes, ATTR_DOUBLE_WIDTH);
+    // Double height: scale factor. A double-width character comes with a cell of twice the width.
     const isDoubleHeightTop = hasAttribute(attributes, ATTR_DOUBLE_HEIGHT_TOP);
     const isDoubleHeightBottom = hasAttribute(attributes, ATTR_DOUBLE_HEIGHT_BOTTOM);
-    const scaleX = isDoubleWidth ? 2 : 1;
     const scaleY = (isDoubleHeightTop || isDoubleHeightBottom) ? 2 : 1;
 
     // Calculate pixel size (scale bitmap to character cell size)
-    const pixelWidth = (cellWidth / fontWidth) * scaleX;
+    const pixelWidth = cellWidth / fontWidth;
     const pixelHeight = (cellHeight / heightToUse) * scaleY;
 
     // Dim: reduce alpha
@@ -170,7 +167,7 @@ export class BitmapFontRenderer {
     ctx.fillStyle = foregroundColor;
 
     // Clip to cell bounds for double-size rendering
-    const needsClip = scaleX > 1 || scaleY > 1;
+    const needsClip = scaleY > 1;
     if (needsClip) {
       ctx.save();
       ctx.beginPath();

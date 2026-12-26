@@ -74,11 +74,16 @@
   var runBtn = document.getElementById('run-test');
   var clearBtn = document.getElementById('clear-btn');
 
-  emulatorSelect.addEventListener('change', function () {
-    var type = emulatorSelect.value;
+  // Switch the emulator and its number of rows: the TDV 2200 and the ND-1200 have 25, as ndtermx
+  function selectEmulator(type) {
+    var rows = type === 'tdv2200' || type === 'nd1200' ? 25 : 24;
+    emulatorSelect.value = type;
+    if (term.rows !== rows) term.resize(term.cols, rows);
     term.setEmulatorType(type);
     statusEl.textContent = 'Terminal: ' + term.cols + 'x' + term.rows + ' — ' + type.toUpperCase();
-  });
+  }
+
+  emulatorSelect.addEventListener('change', function () { selectEmulator(emulatorSelect.value); });
 
   themeSelect.addEventListener('change', function () {
     var themeMap = {
@@ -503,9 +508,7 @@
 
   function runLineDrawing() {
     if (emulatorSelect.value !== 'vt100') {
-      emulatorSelect.value = 'vt100';
-      term.setEmulatorType('vt100');
-      statusEl.textContent = 'Terminal: ' + term.cols + 'x' + term.rows + ' — VT100';
+      selectEmulator('vt100');
     }
     term.write('=== Line Drawing Characters (bitmap font) ===\r\n\r\n');
     term.write('\x1b(0');
@@ -560,9 +563,7 @@
     var emuType = emulatorSelect.value;
     if (emuType === 'vt100') {
       emuType = 'tdv2200';
-      emulatorSelect.value = emuType;
-      term.setEmulatorType(emuType);
-      statusEl.textContent = 'Terminal: ' + term.cols + 'x' + term.rows + ' — ' + emuType.toUpperCase();
+      selectEmulator(emuType);
     }
     var renderer = term.getRenderer();
     var cw = renderer ? renderer.charWidth : '?';
@@ -628,9 +629,7 @@
   var charsetCycleTimer = null;
   function runCharsetCycle() {
     if (emulatorSelect.value !== 'tdv2200') {
-      emulatorSelect.value = 'tdv2200';
-      term.setEmulatorType('tdv2200');
-      statusEl.textContent = 'Terminal: ' + term.cols + 'x' + term.rows + ' — TDV2200';
+      selectEmulator('tdv2200');
     }
     if (charsetCycleTimer) { clearTimeout(charsetCycleTimer); charsetCycleTimer = null; }
 
@@ -668,9 +667,7 @@
 
   function runProtectedAreas() {
     if (emulatorSelect.value !== 'tdv2215' && emulatorSelect.value !== 'tdv2200') {
-      emulatorSelect.value = 'tdv2200';
-      term.setEmulatorType('tdv2200');
-      statusEl.textContent = 'Terminal: ' + term.cols + 'x' + term.rows + ' — TDV2200';
+      selectEmulator('tdv2200');
     }
     term.write('=== Protected Areas ===\r\n\r\n');
     term.write('SPA: \x1b[1"q');
@@ -681,9 +678,7 @@
 
   function runLEDs() {
     if (emulatorSelect.value !== 'tdv2215' && emulatorSelect.value !== 'tdv2200') {
-      emulatorSelect.value = 'tdv2200';
-      term.setEmulatorType('tdv2200');
-      statusEl.textContent = 'Terminal: ' + term.cols + 'x' + term.rows + ' — TDV2200';
+      selectEmulator('tdv2200');
     }
     term.write('=== Message LEDs ===\r\n\r\n');
     term.write('Setting LEDs...\r\n');
@@ -829,9 +824,7 @@
 
   function runVT100Glyphs() {
     if (emulatorSelect.value !== 'vt100') {
-      emulatorSelect.value = 'vt100';
-      term.setEmulatorType('vt100');
-      statusEl.textContent = 'Terminal: ' + term.cols + 'x' + term.rows + ' — VT100';
+      selectEmulator('vt100');
     }
     var renderer = term.getRenderer();
     var cw = renderer ? renderer.charWidth : '?';
@@ -904,9 +897,7 @@
 
   function runVT100LineDraw() {
     if (emulatorSelect.value !== 'vt100') {
-      emulatorSelect.value = 'vt100';
-      term.setEmulatorType('vt100');
-      statusEl.textContent = 'Terminal: ' + term.cols + 'x' + term.rows + ' — VT100';
+      selectEmulator('vt100');
     }
     term.write('\x1b[1m=== VT100 Line Drawing — Bitmap Font ===\x1b[0m\r\n\r\n');
 
@@ -953,9 +944,7 @@
 
   function runTDV2200Banks() {
     if (emulatorSelect.value !== 'tdv2200') {
-      emulatorSelect.value = 'tdv2200';
-      term.setEmulatorType('tdv2200');
-      statusEl.textContent = 'Terminal: ' + term.cols + 'x' + term.rows + ' — TDV2200';
+      selectEmulator('tdv2200');
     }
     var renderer = term.getRenderer();
     var cw = renderer ? renderer.charWidth : '?';
@@ -997,9 +986,7 @@
 
   function runTDV2215Banks() {
     if (emulatorSelect.value !== 'tdv2215') {
-      emulatorSelect.value = 'tdv2215';
-      term.setEmulatorType('tdv2215');
-      statusEl.textContent = 'Terminal: ' + term.cols + 'x' + term.rows + ' — TDV2215';
+      selectEmulator('tdv2215');
     }
     var renderer = term.getRenderer();
     var cw = renderer ? renderer.charWidth : '?';

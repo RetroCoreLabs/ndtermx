@@ -597,8 +597,9 @@ export class Terminal {
     const scaleY = canvas.height / rect.height;
     const x = (ev.clientX - rect.left) * scaleX;
     const y = (ev.clientY - rect.top) * scaleY;
-    const col = Math.min(Math.max(0, Math.floor(x / this._renderer.renderCellWidth)), this._cols - 1);
     const row = Math.min(Math.max(0, Math.floor(y / this._renderer.renderCellHeight)), this._rows - 1);
+    const cellWidth = this._renderer.cellWidthOfRow(this._emulator.buffer, row, this._scrollOffset);
+    const col = Math.min(Math.max(0, Math.floor(x / cellWidth)), this._cols - 1);
     return { row, col };
   }
 

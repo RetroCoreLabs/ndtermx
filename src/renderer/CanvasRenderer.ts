@@ -185,8 +185,6 @@ export class CanvasRenderer {
     }
 
     const ctx = this._ctx;
-    const cw = this.renderCellWidth;
-    const ch = this.renderCellHeight;
 
     // Clear canvas — 'transparent' background requires clearRect (which erases
     // pixel data) instead of fillRect (which draws transparent pixels on top of
@@ -207,88 +205,110 @@ export class CanvasRenderer {
       return;
     }
 
-    // Render each cell
     for (let row = 0; row < this._rows; row++) {
-      for (let col = 0; col < this._cols; col++) {
-        const cell = scrollOffset > 0
-          ? buffer.getViewportCell(row, col, scrollOffset)
-          : buffer.getCellRef(row, col);
-        if (!cell) continue;
-        const isSelected = selectionManager ? selectionManager.isCellSelected(row, col) : false;
-
-        if (this._useBitmapFont && this._bitmapFontRenderer) {
-          // Bitmap font rendering
-          const x = col * cw;
-          const y = row * ch;
-
-          // Resolve fg and bg colors — 'transparent' is not a usable render
-          // color (used for CSS glass compositing), so fall back to black
-          let fg = this._theme.foreground ?? '#ffffff';
-          let bg = this._theme.background ?? '#000000';
-          if (bg === 'transparent') bg = '#000000';
-          if (!cell.foreground.isDefault) {
-            const rgb = cell.foreground.toRgb();
-            fg = `rgb(${rgb.r},${rgb.g},${rgb.b})`;
-          }
-          if (!cell.background.isDefault) {
-            const rgb = cell.background.toRgb();
-            bg = `rgb(${rgb.r},${rgb.g},${rgb.b})`;
-          }
-
-          // Reverse video: swap fg/bg
-          if (hasAttribute(cell.attributes, CharacterAttributes.Reverse)) {
-            const tmp = fg;
-            fg = bg;
-            bg = tmp;
-          }
-
-          // Selection overrides background
-          if (isSelected) {
-            bg = this._theme.selectionBackground ?? 'rgba(100,100,255,0.5)';
-          }
-
-          // Draw background
-          ctx.fillStyle = bg;
-          ctx.fillRect(x, y, cw, ch);
-
-          // Draw character with bitmap font
-          if (cell.codepoint > 0x20 || cell.fontNumber > 0 || cell.characterSet === 2) {
-            const source = cellGlyphSource(cell);
-            this._bitmapFontRenderer.drawCharacter(
-              ctx, source.code, source.font, cell.attributes,
-              x, y, fg, cw, ch, cell.characterSet,
-            );
-          }
-        } else {
-          this._systemFontRenderer.renderCell(ctx, cell, col, row, this._theme, isSelected);
-        }
-
-        // Render search highlights (overlay)
-        if (searchManager) {
-          if (searchManager.isCellCurrentMatch(row, col)) {
-            const x = col * cw;
-            const y = row * ch;
-            ctx.fillStyle = 'rgba(255, 165, 0, 0.4)';
-            ctx.fillRect(x, y, cw, ch);
-          } else if (searchManager.isCellHighlighted(row, col)) {
-            const x = col * cw;
-            const y = row * ch;
-            ctx.fillStyle = 'rgba(255, 255, 0, 0.3)';
-            ctx.fillRect(x, y, cw, ch);
-          }
-        }
-      }
+      this.drawRow(ctx, buffer, row, selectionManager, searchManager, scrollOffset);
     }
 
     // Hide cursor when scrolled back or buffer is blank (no data received yet)
     if (scrollOffset === 0 && this._bufferHasContent(buffer)) {
-      this.renderCursorWithCorrectDimensions(ctx, cursor);
+      this.renderCursorWithCorrectDimensions(ctx, cursor, this.cellWidthOfRow(buffer, cursor.row));
     }
 
     this._renderState.clearDirty();
 
     // Notify host that a render completed
     if (this._onRender) this._onRender();
+  }
+
+  /**
+   * The width a character of a row is drawn with: twice the cell in a double-width row, whose cell n
+   * then begins at place 2n (cell_rect in c/src/render.c). ESC # 6 sets every cell of the row, so
+   * the first one tells.
+   */
+  cellWidthOfRow(buffer: TerminalBuffer, row: number, scrollOffset: number = 0): number {
+    const first = scrollOffset > 0
+      ? buffer.getViewportCell(row, 0, scrollOffset)
+      : buffer.getCellRef(row, 0);
+    return first?.doubleWidth ? 2 * this.renderCellWidth : this.renderCellWidth;
+  }
+
+  /** Draw the cells of one row, with the selection and the search marks. */
+  private drawRow(
+    ctx: CanvasRenderingContext2D,
+    buffer: TerminalBuffer,
+    row: number,
+    selectionManager: SelectionManager | undefined,
+    searchManager: ScrollbackSearch | undefined,
+    scrollOffset: number,
+  ): void {
+    const cw = this.cellWidthOfRow(buffer, row, scrollOffset);
+    const ch = this.renderCellHeight;
+    const y = row * ch;
+    // A double-width row shows the first half of its cells
+    const cols = Math.floor(this._cols * this.renderCellWidth / cw);
+
+    for (let col = 0; col < cols; col++) {
+      const cell = scrollOffset > 0
+        ? buffer.getViewportCell(row, col, scrollOffset)
+        : buffer.getCellRef(row, col);
+      if (!cell) continue;
+      const isSelected = selectionManager ? selectionManager.isCellSelected(row, col) : false;
+      const x = col * cw;
+
+      if (this._useBitmapFont && this._bitmapFontRenderer) {
+        // Resolve fg and bg colors — 'transparent' is not a usable render
+        // color (used for CSS glass compositing), so fall back to black
+        let fg = this._theme.foreground ?? '#ffffff';
+        let bg = this._theme.background ?? '#000000';
+        if (bg === 'transparent') bg = '#000000';
+        if (!cell.foreground.isDefault) {
+          const rgb = cell.foreground.toRgb();
+          fg = `rgb(${rgb.r},${rgb.g},${rgb.b})`;
+        }
+        if (!cell.background.isDefault) {
+          const rgb = cell.background.toRgb();
+          bg = `rgb(${rgb.r},${rgb.g},${rgb.b})`;
+        }
+
+        // Reverse video: swap fg/bg
+        if (hasAttribute(cell.attributes, CharacterAttributes.Reverse)) {
+          const tmp = fg;
+          fg = bg;
+          bg = tmp;
+        }
+
+        // Selection overrides background
+        if (isSelected) {
+          bg = this._theme.selectionBackground ?? 'rgba(100,100,255,0.5)';
+        }
+
+        // Draw background
+        ctx.fillStyle = bg;
+        ctx.fillRect(x, y, cw, ch);
+
+        // Draw character with bitmap font
+        if (cell.codepoint > 0x20 || cell.fontNumber > 0 || cell.characterSet === 2) {
+          const source = cellGlyphSource(cell);
+          this._bitmapFontRenderer.drawCharacter(
+            ctx, source.code, source.font, cell.attributes,
+            x, y, fg, cw, ch, cell.characterSet,
+          );
+        }
+      } else {
+        this._systemFontRenderer.renderCell(ctx, cell, col, row, this._theme, isSelected);
+      }
+
+      // Render search highlights (overlay)
+      if (searchManager) {
+        if (searchManager.isCellCurrentMatch(row, col)) {
+          ctx.fillStyle = 'rgba(255, 165, 0, 0.4)';
+          ctx.fillRect(x, y, cw, ch);
+        } else if (searchManager.isCellHighlighted(row, col)) {
+          ctx.fillStyle = 'rgba(255, 255, 0, 0.3)';
+          ctx.fillRect(x, y, cw, ch);
+        }
+      }
+    }
   }
 
   /** Check if the buffer has any non-empty content (at least one non-space character) */
@@ -317,7 +337,6 @@ export class CanvasRenderer {
     }
 
     const ctx = this._ctx;
-    const cw = this.renderCellWidth;
     const ch = this.renderCellHeight;
 
     for (let row = 0; row < this._rows; row++) {
@@ -332,76 +351,13 @@ export class CanvasRenderer {
           ctx.fillRect(0, y, this._canvas.width, ch);
         }
 
-        for (let col = 0; col < this._cols; col++) {
-          const cell = scrollOffset > 0
-            ? buffer.getViewportCell(row, col, scrollOffset)
-            : buffer.getCellRef(row, col);
-          if (!cell) continue;
-          const isSelected = selectionManager ? selectionManager.isCellSelected(row, col) : false;
-
-          if (this._useBitmapFont && this._bitmapFontRenderer) {
-            const x = col * cw;
-
-            // Resolve fg and bg colors
-            let fg = this._theme.foreground ?? '#ffffff';
-            let bg = this._theme.background ?? '#000000';
-            if (bg === 'transparent') bg = '#000000';
-            if (!cell.foreground.isDefault) {
-              const rgb = cell.foreground.toRgb();
-              fg = `rgb(${rgb.r},${rgb.g},${rgb.b})`;
-            }
-            if (!cell.background.isDefault) {
-              const rgb = cell.background.toRgb();
-              bg = `rgb(${rgb.r},${rgb.g},${rgb.b})`;
-            }
-
-            // Reverse video: swap fg/bg
-            if (hasAttribute(cell.attributes, CharacterAttributes.Reverse)) {
-              const tmp = fg;
-              fg = bg;
-              bg = tmp;
-            }
-
-            // Selection overrides background
-            if (isSelected) {
-              bg = this._theme.selectionBackground ?? 'rgba(100,100,255,0.5)';
-            }
-
-            // Draw background
-            ctx.fillStyle = bg;
-            ctx.fillRect(x, y, cw, ch);
-
-            // Draw character with bitmap font
-            if (cell.codepoint > 0x20 || cell.fontNumber > 0 || cell.characterSet === 2) {
-              const source = cellGlyphSource(cell);
-              this._bitmapFontRenderer.drawCharacter(
-                ctx, source.code, source.font, cell.attributes,
-                x, y, fg, cw, ch, cell.characterSet,
-              );
-            }
-          } else {
-            this._systemFontRenderer.renderCell(ctx, cell, col, row, this._theme, isSelected);
-          }
-
-          // Render search highlights (overlay) — same as render()
-          if (searchManager) {
-            if (searchManager.isCellCurrentMatch(row, col)) {
-              const sx = col * cw;
-              ctx.fillStyle = 'rgba(255, 165, 0, 0.4)';
-              ctx.fillRect(sx, y, cw, ch);
-            } else if (searchManager.isCellHighlighted(row, col)) {
-              const sx = col * cw;
-              ctx.fillStyle = 'rgba(255, 255, 0, 0.3)';
-              ctx.fillRect(sx, y, cw, ch);
-            }
-          }
-        }
+        this.drawRow(ctx, buffer, row, selectionManager, searchManager, scrollOffset);
       }
     }
 
     // Hide cursor when scrolled back or buffer is blank
     if (scrollOffset === 0 && this._bufferHasContent(buffer)) {
-      this.renderCursorWithCorrectDimensions(ctx, cursor);
+      this.renderCursorWithCorrectDimensions(ctx, cursor, this.cellWidthOfRow(buffer, cursor.row));
     }
     this._renderState.clearDirty();
   }
@@ -458,11 +414,12 @@ export class CanvasRenderer {
   }
 
   /** Render cursor using the correct character dimensions (bitmap or system font) */
-  private renderCursorWithCorrectDimensions(ctx: CanvasRenderingContext2D, cursor: CursorState): void {
+  private renderCursorWithCorrectDimensions(
+    ctx: CanvasRenderingContext2D, cursor: CursorState, cw: number,
+  ): void {
     if (!cursor.visible) return;
     if (!this._cursorBlinkOn) return;
 
-    const cw = this.renderCellWidth;
     const ch = this.renderCellHeight;
     const x = cursor.column * cw;
     const y = cursor.row * ch;
