@@ -1,0 +1,95 @@
+# Cases of cases-csharp.txt where the C library and the C# emulator differ.
+# Every case was read against the manual named in its line (4 December 2026). In all of
+# them the C library does what the manual says; the line ends with what the C# emulator does.
+tdv2200.vt.26-SGR1  2215 8.7 and 7.9.3: SGR takes 0, 2, 4, 5, 7, 8 and 50, every other value is ignored; C# has bold, italic, strike and colour
+tdv2200.vt.28-SGR3  2215 8.7 and 7.9.3: SGR takes 0, 2, 4, 5, 7, 8 and 50, every other value is ignored; C# has bold, italic, strike and colour
+tdv2200.vt.33-SGR9  2215 8.7 and 7.9.3: SGR takes 0, 2, 4, 5, 7, 8 and 50, every other value is ignored; C# has bold, italic, strike and colour
+tdv2200.vt.41-FG0  2215 8.7 and 7.9.3: SGR takes 0, 2, 4, 5, 7, 8 and 50, every other value is ignored; C# has bold, italic, strike and colour
+tdv2200.vt.42-FG1  2215 8.7 and 7.9.3: SGR takes 0, 2, 4, 5, 7, 8 and 50, every other value is ignored; C# has bold, italic, strike and colour
+tdv2200.vt.43-FG2  2215 8.7 and 7.9.3: SGR takes 0, 2, 4, 5, 7, 8 and 50, every other value is ignored; C# has bold, italic, strike and colour
+tdv2200.vt.44-FG3  2215 8.7 and 7.9.3: SGR takes 0, 2, 4, 5, 7, 8 and 50, every other value is ignored; C# has bold, italic, strike and colour
+tdv2200.vt.45-FG4  2215 8.7 and 7.9.3: SGR takes 0, 2, 4, 5, 7, 8 and 50, every other value is ignored; C# has bold, italic, strike and colour
+tdv2200.vt.46-FG5  2215 8.7 and 7.9.3: SGR takes 0, 2, 4, 5, 7, 8 and 50, every other value is ignored; C# has bold, italic, strike and colour
+tdv2200.vt.47-FG6  2215 8.7 and 7.9.3: SGR takes 0, 2, 4, 5, 7, 8 and 50, every other value is ignored; C# has bold, italic, strike and colour
+tdv2200.vt.48-FG7  2215 8.7 and 7.9.3: SGR takes 0, 2, 4, 5, 7, 8 and 50, every other value is ignored; C# has bold, italic, strike and colour
+tdv2200.vt.49-BG0  2215 8.7 and 7.9.3: SGR takes 0, 2, 4, 5, 7, 8 and 50, every other value is ignored; C# has bold, italic, strike and colour
+tdv2200.vt.50-BG1  2215 8.7 and 7.9.3: SGR takes 0, 2, 4, 5, 7, 8 and 50, every other value is ignored; C# has bold, italic, strike and colour
+tdv2200.vt.51-BG2  2215 8.7 and 7.9.3: SGR takes 0, 2, 4, 5, 7, 8 and 50, every other value is ignored; C# has bold, italic, strike and colour
+tdv2200.vt.52-BG3  2215 8.7 and 7.9.3: SGR takes 0, 2, 4, 5, 7, 8 and 50, every other value is ignored; C# has bold, italic, strike and colour
+tdv2200.vt.53-BG4  2215 8.7 and 7.9.3: SGR takes 0, 2, 4, 5, 7, 8 and 50, every other value is ignored; C# has bold, italic, strike and colour
+tdv2200.vt.54-BG5  2215 8.7 and 7.9.3: SGR takes 0, 2, 4, 5, 7, 8 and 50, every other value is ignored; C# has bold, italic, strike and colour
+tdv2200.vt.55-BG6  2215 8.7 and 7.9.3: SGR takes 0, 2, 4, 5, 7, 8 and 50, every other value is ignored; C# has bold, italic, strike and colour
+tdv2200.vt.56-BG7  2215 8.7 and 7.9.3: SGR takes 0, 2, 4, 5, 7, 8 and 50, every other value is ignored; C# has bold, italic, strike and colour
+tdv2200.vt.57-FG8  2215 8.7 and 7.9.3: SGR takes 0, 2, 4, 5, 7, 8 and 50, every other value is ignored; C# has bold, italic, strike and colour
+tdv2200.vt.58-FG9  2215 8.7 and 7.9.3: SGR takes 0, 2, 4, 5, 7, 8 and 50, every other value is ignored; C# has bold, italic, strike and colour
+tdv2200.vt.59-FG15  2215 8.7 and 7.9.3: SGR takes 0, 2, 4, 5, 7, 8 and 50, every other value is ignored; C# has bold, italic, strike and colour
+tdv2200.vt.60-FG256  2215 8.7 and 7.9.3: SGR has no colour and each value counts alone, so the 5 or 2 inside is blink or low intensity; C# sets a colour
+tdv2200.vt.61-BG256  2215 8.7 and 7.9.3: SGR has no colour and each value counts alone, so the 5 or 2 inside is blink or low intensity; C# sets a colour
+tdv2200.vt.62-FGRGB  2215 8.7 and 7.9.3: SGR has no colour and each value counts alone, so the 5 or 2 inside is blink or low intensity; C# sets a colour
+tdv2200.vt.63-BGRGB  2215 8.7 and 7.9.3: SGR has no colour and each value counts alone, so the 5 or 2 inside is blink or low intensity; C# sets a colour
+tdv2200.vt.89-DSR  2215 8.7 and 7.9.3: DSR takes 6 only, every other value is ignored; C# answers 5 with CSI 0 n
+tdv2200.vt.97-FF  2215 8.4: FF moves the page up one line and leaves the cursor; C# does a line feed
+tdv2200.tdv.20-DECLL0  ND-1200 5.40: CSI n;m q deletes n lines from line m of the work area, by default the first; C# deletes at the cursor line
+tdv2200.tdv.21-DECLL1  ND-1200 5.40: CSI n;m q deletes n lines from line m of the work area, by default the first; C# deletes at the cursor line
+tdv2200.tdv.22-DECLL2  ND-1200 5.40: CSI n;m q deletes n lines from line m of the work area, by default the first; C# deletes at the cursor line
+tdv2200.tdv.23-DECLL3  ND-1200 5.40: CSI n;m q deletes n lines from line m of the work area, by default the first; C# deletes at the cursor line
+tdv2200.tdv.24-DECLL4  ND-1200 5.40: CSI n;m q deletes n lines from line m of the work area, by default the first; C# deletes at the cursor line
+tdv2200.tdv.27-DSR  2215 8.7 and 7.9.3: DSR takes 6 only, every other value is ignored; C# answers 5 with CSI 0 n
+tdv2200.tdv.41-NDDWA  ND-1200 5.44: CSI n;m s moves the characters up to column m only; C# moves the whole line
+tdv2200.tdv.42-NDDWA  ND-1200 5.44: n or m without meaning is ignored; C takes 5 characters into 1 column as that, which is a reading and not the words of the manual; C# inserts 5
+spec.dsr  2215 8.7 and 7.9.3: DSR takes 6 only, every other value is ignored; C# answers 5 with CSI 0 n
+line.tdv2200-3  2215 8.6: ESC # takes 5 and 6, all other are ignored; C# makes a line of double height
+line.tdv2200-4  2215 8.6: ESC # takes 5 and 6, all other are ignored; C# makes a line of double height
+tdv2200.tdv.17-SCS-G0  ESC ( A: the TDV 2200/9 S ends ESC ( after two bytes and shows the next one (src/shared/spec/tdv2200/host-sequences.json B-esc-28, ESC ( a shows a); the reference takes A as the set
+random.tdv2200.8  HT: every column is a tab stop on the TDV 2200/9 S, and HT does nothing with the Extended Control switch off (src/shared/spec/tdv2200/host-sequences.json, tab); the reference stops every 8 columns
+random.tdv2200.14  HT: every column is a tab stop on the TDV 2200/9 S, and HT does nothing with the Extended Control switch off (src/shared/spec/tdv2200/host-sequences.json, tab); the reference stops every 8 columns
+random.tdv2200.21  HT: every column is a tab stop on the TDV 2200/9 S, and HT does nothing with the Extended Control switch off (src/shared/spec/tdv2200/host-sequences.json, tab); the reference stops every 8 columns
+random.tdv2200.23  HT: every column is a tab stop on the TDV 2200/9 S, and HT does nothing with the Extended Control switch off (src/shared/spec/tdv2200/host-sequences.json, tab); the reference stops every 8 columns
+random.tdv2200.27  HT: every column is a tab stop on the TDV 2200/9 S, and HT does nothing with the Extended Control switch off (src/shared/spec/tdv2200/host-sequences.json, tab); the reference stops every 8 columns
+random.tdv2200.44  HT: every column is a tab stop on the TDV 2200/9 S, and HT does nothing with the Extended Control switch off (src/shared/spec/tdv2200/host-sequences.json, tab); the reference stops every 8 columns
+random.tdv2200.55  HT: every column is a tab stop on the TDV 2200/9 S, and HT does nothing with the Extended Control switch off (src/shared/spec/tdv2200/host-sequences.json, tab); the reference stops every 8 columns
+random.tdv2200.59  HT: every column is a tab stop on the TDV 2200/9 S, and HT does nothing with the Extended Control switch off (src/shared/spec/tdv2200/host-sequences.json, tab); the reference stops every 8 columns
+tdv2200.vt.94-HT  HT: every column is a tab stop on the TDV 2200/9 S, and HT does nothing with the Extended Control switch off (src/shared/spec/tdv2200/host-sequences.json, tab); the reference stops every 8 columns
+spec.decid  ESC Z: the TDV 2200/9 S sends no reply (host-sequences.json B-esc-Z); the reference sends one
+tdv2200.tdv.29-DECID  ESC Z: the TDV 2200/9 S sends no reply (host-sequences.json B-esc-Z); the reference sends one
+tdv2200.vt.91-DECID  ESC Z: the TDV 2200/9 S sends no reply (host-sequences.json B-esc-Z); the reference sends one
+tdv2200.vt.99-OSC0  ESC ]: two bytes on the TDV 2200/9 S, no string (host-sequences.json B-esc-5D: ESC ] a shows a); the reference reads a title
+tdv2200.vt.100-OSC2  ESC ]: two bytes on the TDV 2200/9 S, no string (host-sequences.json B-esc-5D: ESC ] a shows a); the reference reads a title
+tdv2200.vt.101-OSC0ST  ESC ]: two bytes on the TDV 2200/9 S, no string (host-sequences.json B-esc-5D: ESC ] a shows a); the reference reads a title
+tdv2200.vt.12-IND  ESC D: on the TDV 2200/9 S it sets the upper bits of the next character (host-sequences.json B-esc-44), it does not move the cursor; the reference does IND
+tdv2200.vt.14-NEL  ESC E: on the TDV 2200/9 S it sets the upper bits of the next character (host-sequences.json B-esc-45), it does not move the cursor; the reference does NEL
+tdv2200.vt.9-HVP  the TDV 2200/9 S firmware drops CSI f (CSI table U93 3EDB, read 09-DEC-2026); the command is kept for RT_MODEL_ND1200 only; the reference does it
+tdv2200.vt.74-DECSTBM  the TDV 2200/9 S firmware drops CSI r (CSI table U93 3EDB, read 09-DEC-2026); the command is kept for RT_MODEL_ND1200 only; the reference does it
+tdv2200.vt.75-DECSTBM  the TDV 2200/9 S firmware drops CSI r (CSI table U93 3EDB, read 09-DEC-2026); the command is kept for RT_MODEL_ND1200 only; the reference does it
+tdv2200.vt.76-DECSTBM  the TDV 2200/9 S firmware drops CSI r (CSI table U93 3EDB, read 09-DEC-2026); the command is kept for RT_MODEL_ND1200 only; the reference does it
+tdv2200.vt.87-DA  the TDV 2200/9 S firmware drops CSI c (CSI table U93 3EDB, read 09-DEC-2026); the command is kept for RT_MODEL_ND1200 only; the reference does it
+tdv2200.tdv.6-SPA  the TDV 2200/9 S firmware drops a CSI with a byte 20h-2Fh (CSI table U93 3EDB, read 09-DEC-2026); the command is kept for RT_MODEL_ND1200 only; the reference does it
+tdv2200.tdv.10-NDSAR  the TDV 2200/9 S firmware drops CSI t (CSI table U93 3EDB, read 09-DEC-2026); the command is kept for RT_MODEL_ND1200 only; the reference does it
+tdv2200.tdv.25-DA  the TDV 2200/9 S firmware drops CSI c (CSI table U93 3EDB, read 09-DEC-2026); the command is kept for RT_MODEL_ND1200 only; the reference does it
+tdv2200.tdv.34-ISO646  the TDV 2200/9 S firmware drops CSI SP @ (CSI table U93 3EDB, read 09-DEC-2026); the command is kept for RT_MODEL_ND1200 only; the reference does it
+tdv2200.tdv.35-ISO646  the TDV 2200/9 S firmware drops CSI SP @ (CSI table U93 3EDB, read 09-DEC-2026); the command is kept for RT_MODEL_ND1200 only; the reference does it
+tdv2200.tdv.36-ISO646  the TDV 2200/9 S firmware drops CSI SP @ (CSI table U93 3EDB, read 09-DEC-2026); the command is kept for RT_MODEL_ND1200 only; the reference does it
+tdv2200.tdv.37-ISO646  the TDV 2200/9 S firmware drops CSI SP @ (CSI table U93 3EDB, read 09-DEC-2026); the command is kept for RT_MODEL_ND1200 only; the reference does it
+tdv2200.tdv.38-ISO646  the TDV 2200/9 S firmware drops CSI SP @ (CSI table U93 3EDB, read 09-DEC-2026); the command is kept for RT_MODEL_ND1200 only; the reference does it
+spec.da  the TDV 2200/9 S firmware drops CSI c (CSI table U93 3EDB, read 09-DEC-2026); the command is kept for RT_MODEL_ND1200 only; the reference does it
+spec.cpr  the TDV 2200/9 S sends two digits each, ESC [ 0 4 ; 0 8 R (src/shared/spec/tdv2200/host-sequences.json B-csi-6n-r3c7, U93 3A77); the reference sends ESC [ 4 ; 8 R
+tdv2200.vt.77-IL  IL and DL leave the cursor in its column on the TDV 2200/9 S (src/shared/spec/tdv2200/host-sequences.json B-csi-4C, B-csi-4D); the reference moves it to column 0
+tdv2200.vt.78-IL5  IL and DL leave the cursor in its column on the TDV 2200/9 S (src/shared/spec/tdv2200/host-sequences.json B-csi-4C, B-csi-4D); the reference moves it to column 0
+tdv2200.vt.79-DL  IL and DL leave the cursor in its column on the TDV 2200/9 S (src/shared/spec/tdv2200/host-sequences.json B-csi-4C, B-csi-4D); the reference moves it to column 0
+tdv2200.vt.80-DL3  IL and DL leave the cursor in its column on the TDV 2200/9 S (src/shared/spec/tdv2200/host-sequences.json B-csi-4C, B-csi-4D); the reference moves it to column 0
+random.tdv2200.5  IL and DL leave the cursor in its column on the TDV 2200/9 S (src/shared/spec/tdv2200/host-sequences.json B-csi-4C, B-csi-4D); the reference moves it to column 0
+random.tdv2200.24  IL and DL leave the cursor in its column on the TDV 2200/9 S (src/shared/spec/tdv2200/host-sequences.json B-csi-4C, B-csi-4D); the reference moves it to column 0
+random.tdv2200.51  IL and DL leave the cursor in its column on the TDV 2200/9 S (src/shared/spec/tdv2200/host-sequences.json B-csi-4C, B-csi-4D); the reference moves it to column 0
+random.tdv2200.54  IL and DL leave the cursor in its column on the TDV 2200/9 S (src/shared/spec/tdv2200/host-sequences.json B-csi-4C, B-csi-4D); the reference moves it to column 0
+random.tdv2200.58  IL and DL leave the cursor in its column on the TDV 2200/9 S (src/shared/spec/tdv2200/host-sequences.json B-csi-4C, B-csi-4D); the reference moves it to column 0
+random.tdv2200.68  IL and DL leave the cursor in its column on the TDV 2200/9 S (src/shared/spec/tdv2200/host-sequences.json B-csi-4C, B-csi-4D); the reference moves it to column 0
+random.tdv2200.78  IL and DL leave the cursor in its column on the TDV 2200/9 S (src/shared/spec/tdv2200/host-sequences.json B-csi-4C, B-csi-4D); the reference moves it to column 0
+random.tdv2200.86  IL and DL leave the cursor in its column on the TDV 2200/9 S (src/shared/spec/tdv2200/host-sequences.json B-csi-4C, B-csi-4D); the reference moves it to column 0
+random.tdv2200.88  IL and DL leave the cursor in its column on the TDV 2200/9 S (src/shared/spec/tdv2200/host-sequences.json B-csi-4C, B-csi-4D); the reference moves it to column 0
+random.tdv2200.89  IL and DL leave the cursor in its column on the TDV 2200/9 S (src/shared/spec/tdv2200/host-sequences.json B-csi-4C, B-csi-4D); the reference moves it to column 0
+random.tdv2200.91  IL and DL leave the cursor in its column on the TDV 2200/9 S (src/shared/spec/tdv2200/host-sequences.json B-csi-4C, B-csi-4D); the reference moves it to column 0
+random.tdv2200.92  IL and DL leave the cursor in its column on the TDV 2200/9 S (src/shared/spec/tdv2200/host-sequences.json B-csi-4C, B-csi-4D); the reference moves it to column 0
+random.tdv2200.96  IL and DL leave the cursor in its column on the TDV 2200/9 S (src/shared/spec/tdv2200/host-sequences.json B-csi-4C, B-csi-4D); the reference moves it to column 0
+tdv2200.vt.84-HTS  ESC H on the TDV 2200 is a page (ESC A to ESC L): the next character is drawn as ROM picture page x 100h + its byte (TDV 2200/9 S User's Guide figure 10.1, RetroCore Tdv2200GraphicSetsTests); the reference keeps the plain character
+tdv2200.tdv.15-LS2  ESC n: two bytes that do nothing on the TDV 2200/9 S (src/shared/spec/tdv2200/host-sequences.json B-esc-6E: ESC n a shows a); C# changes to another character set
+tdv2200.tdv.16-LS3  ESC o: two bytes that do nothing on the TDV 2200/9 S (src/shared/spec/tdv2200/host-sequences.json B-esc-6F: ESC o a shows a); C# changes to another character set

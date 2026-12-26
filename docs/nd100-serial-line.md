@@ -657,4 +657,4 @@ The scans are on sintran.com. The text versions are in the NDInsight repository 
 | DFLAG and TSPEED | [ND-60.112.01 Data Fields](http://sintran.com/library/libsw/ND-60112-01-EN.pdf), section 4 | [text](https://github.com/RetroCoreLabs/NDInsight/blob/main/Reference-Manuals/ND-60.112.01%20SINTRAN%20III%20System%20documentation%20Appendix%20A%20-%20Data%20Fields.md) |
 | DFLAG in SINTRAN III/VSX | [ND-820023](http://sintran.com/library/libhw/ND-820023-1-EN.pdf) | [text](https://github.com/RetroCoreLabs/NDInsight/blob/main/Reference-Manuals/ND-820023-1-EN%20SINTRAN%20III-VSX%20System%20Documentation.md) |
 | Example TSPEED, CNTREG and DFLAG values | [Service Handbook 2, page 689](http://sintran.com/library/libsw/ND-NDSH02-03-EN.pdf#page=689), [Service Handbook 3, page 306](http://sintran.com/library/libsw/ND-NDSH03-03-EN.pdf#page=306) | |
-| The board's pins and line | | [hardware notes](../c/docs/rp2350pc/hardware.md) |
+| The board's pins and line | | [hardware notes](c/rp2350pc/hardware.md) |

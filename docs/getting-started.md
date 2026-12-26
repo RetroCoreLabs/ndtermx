@@ -109,7 +109,7 @@ No machine to connect to? On Linux, macOS and the BSDs `ndtermx -m vt100 --exec`
     | Alt+U, or F10 | FUNK (function) |
     | F1 to F8 | the PUSH keys P1 to P8 |
 
-    All of them are in [the PC keyboard map](../c/docs/pc-keymap.md). In ndtermx, press **Shift+F11**
+    All of them are in [the PC keyboard map](c/pc-keymap.md). In ndtermx, press **Shift+F11**
     to see the whole keyboard and click on it.
 4. **Set the language.** If Æ, Ø and Å come out as `[`, `\` and `]`, choose Norwegian under
    F12, Config, Keyboard language.
@@ -130,5 +130,5 @@ No machine to connect to? On Linux, macOS and the BSDs `ndtermx -m vt100 --exec`
 ## Next
 
 - [ndterm](ndterm.md), [ndtermx](ndtermx.md) and [ndtermx RP2350pc](ndtermx-rp2350pc.md): every function
-- [The OPCOM tool](../c/docs/opcom-tool.md): work on the console of an ND-100
+- [The OPCOM tool](c/opcom-tool.md): work on the console of an ND-100
 - [A serial line to an ND-100](nd100-serial-line.md): cables, pins and settings

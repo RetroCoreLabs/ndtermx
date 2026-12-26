@@ -22,18 +22,23 @@ jobs:
         with:
           node-version: ${{ matrix.node-version }}
           cache: 'npm'
+          cache-dependency-path: src/web/package-lock.json
 
       - name: Install dependencies
         run: npm ci
+        working-directory: src/web
 
       - name: Type check
         run: npm run typecheck
+        working-directory: src/web
 
       - name: Unit tests
         run: npm test
+        working-directory: src/web
 
       - name: Build
         run: npm run build
+        working-directory: src/web
 
   c-library:
     runs-on: ubuntu-latest
@@ -41,22 +46,24 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          submodules: recursive # external/SDL_ttf, needed where SDL 2 is found (ndtermx)
+          submodules: recursive # src/c/external/SDL_ttf, needed where SDL 2 is found (ndtermx)
 
       - name: Use Node.js 22
         uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: 'npm'
+          cache-dependency-path: src/web/package-lock.json
 
       # The C tests check that the files written from TypeScript are current.
       - name: Install dependencies
         run: npm ci
+        working-directory: src/web
 
       - name: Build the C library
         run: |
-          cmake -S c -B c/build -DCMAKE_BUILD_TYPE=Debug
-          cmake --build c/build -- -j4
+          cmake -S src/c -B src/c/build -DCMAKE_BUILD_TYPE=Debug
+          cmake --build src/c/build -- -j4
 
       - name: C tests
-        run: cd c/build && ctest --output-on-failure </dev/null
+        run: cd src/c/build && ctest --output-on-failure </dev/null

@@ -1,6 +1,6 @@
 # ndtermx
 
-<img src="c/assets/ndtermx.svg" alt="ndtermx icon: an amber chip with a terminal prompt on it" width="96" align="right">
+<img src="src/shared/assets/ndtermx.svg" alt="ndtermx icon: an amber chip with a terminal prompt on it" width="96" align="right">
 
 [![CI](https://github.com/RetroCoreLabs/ndtermx/actions/workflows/ci.yml/badge.svg)](https://github.com/RetroCoreLabs/ndtermx/actions/workflows/ci.yml)
 [![Build & Release](https://github.com/RetroCoreLabs/ndtermx/actions/workflows/build-release.yml/badge.svg)](https://github.com/RetroCoreLabs/ndtermx/actions/workflows/build-release.yml)
@@ -103,7 +103,7 @@ Tektronix-style graphics board.
 
 ndtermx answers to the host as the TDV 2200/9 S does. Its behaviour is checked against
 measurements of a real terminal's firmware: 653 host byte sequences and 1142 key presses, each
-compared cell by cell (`spec/tdv2200/`, run by `c/tests/test_tdv_spec.c`). Where the library
+compared cell by cell (`src/shared/spec/tdv2200/`, run by `src/c/tests/test_tdv_spec.c`). Where the library
 differs from the measured terminal on purpose, the test names the case and the reason.
 
 ## What you can use it for
@@ -112,7 +112,7 @@ differs from the measured terminal on purpose, the test names the case and the r
   SSH or a serial line.
 - **Use the full-screen programs** with their own keys: HJELP, SLUTT and the other TDV keys
   are on the PC keyboard with Alt, the PUSH keys on F1 to F8 (the map:
-  [c/docs/pc-keymap.md](c/docs/pc-keymap.md)).
+  [docs/c/pc-keymap.md](docs/c/pc-keymap.md)).
 - **See graphics**: the TDV 2200 graphics board and a Tektronix 4014 picture, also from a plot
   file (`--plot`).
 - **A terminal on the desk with no PC**: the RP2350pc box takes a USB keyboard, shows the
@@ -176,10 +176,10 @@ On Ubuntu; the packages have other names elsewhere:
 sudo apt install -y build-essential cmake git libsdl2-dev libssl-dev
 git clone --recursive https://github.com/RetroCoreLabs/ndtermx.git
 cd ndtermx
-cmake -S c -B c/build -DCMAKE_BUILD_TYPE=Release
-cmake --build c/build
-c/build/apps/ndterm nd100 23          # telnet to a host named nd100
-c/build/apps/ndtermx --ssh user@host  # the window program, by SSH
+cmake -S src/c -B src/c/build -DCMAKE_BUILD_TYPE=Release
+cmake --build src/c/build
+src/c/build/apps/ndterm nd100 23          # telnet to a host named nd100
+src/c/build/apps/ndtermx --ssh user@host  # the window program, by SSH
 ```
 
 On Windows, install [MSYS2](https://www.msys2.org), open "MSYS2 CLANG64" from the Start menu
@@ -190,9 +190,9 @@ pacman -Syu                           # if the window closes, open it again and 
 pacman -S --needed git mingw-w64-clang-x86_64-{clang,cmake,ninja,sdl2-compat}
 git clone --recursive https://github.com/RetroCoreLabs/ndtermx.git
 cd ndtermx
-cmake -S c -B c/build -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build c/build
-c/build/apps/ndtermx.exe nd100 23
+cmake -S src/c -B src/c/build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build src/c/build
+src/c/build/apps/ndtermx.exe nd100 23
 ```
 
 To work on it: the C library, the programs and the tests:
@@ -200,24 +200,25 @@ To work on it: the C library, the programs and the tests:
 ```bash
 # from the repository root
 git submodule update --init --recursive
-cmake -S c -B c/build -DCMAKE_BUILD_TYPE=Debug
-cmake --build c/build
-cd c/build && ctest </dev/null
+cmake -S src/c -B src/c/build -DCMAKE_BUILD_TYPE=Debug
+cmake --build src/c/build
+cd src/c/build && ctest </dev/null
 ```
 
 The RP2350pc firmware: see [ndtermx RP2350pc](docs/ndtermx-rp2350pc.md). The web library:
-`npm install`, `npm run build`, `npm test`.
+`npm install`, `npm run build`, `npm test`, all in `src/web/`.
 
 ## Repository layout
 
 | Folder | What is in it |
 |---|---|
-| `c/` | The C library (`c/src`, `c/include/retroterm`), the connection library rtnet (`c/net`), the programs (`c/apps`), the RP2350pc firmware (`c/ports/rp2350pc`), tests and tools |
-| `c/docs/` | Notes on the C side: drawing rules, the PC key map, Tektronix graphics, the RP2350pc hardware |
-| `spec/tdv2200/` | The measured TDV 2200/9 S behaviour the tests check against (generated, never edited) |
-| `src/` | The TypeScript web library |
+| `src/c/` | The C library (`src/c/shared/terminal`), the connection library rtnet (`src/c/shared/net`), the programs (`src/c/ndterm`, `src/c/ndtermx`, `src/c/ndtermx-rp2350pc`) and what they share (`src/c/shared/ui`), tests and tools |
+| `docs/c/` | Notes on the C side: drawing rules, the PC key map, Tektronix graphics, the RP2350pc hardware |
+| `src/shared/spec/tdv2200/` | The measured TDV 2200/9 S behaviour the tests check against (generated, never edited) |
+| `src/shared/` | What both sides use: that specification, recordings of real hosts (`test-data`), icons and plot files (`assets`) |
+| `src/web/` | The TypeScript web library (`src/web/shared`), its demo page and its tests |
 | `docs/` | These pages |
-| `docs-site/` | What makes the documentation site from the pages and the source |
+| `docs/site/` | What makes the documentation site from the pages and the source |
 
 ## Current limitations
 
@@ -266,17 +267,17 @@ All of it, with every function and class of the libraries, is at
 - [ndtermx RP2350pc](docs/ndtermx-rp2350pc.md) - the stand-alone box
 - [A serial line to an ND-100](docs/nd100-serial-line.md) - cables, pins, card switches and fault finding with SINTRAN
 - [The web library](docs/web-library.md) - `@retroterm/web` for web pages
-- [The C library](c/README.md) - building, the comparisons with TypeScript and C#, rtnet
-- [The PC keyboard map](c/docs/pc-keymap.md) - which PC key gives which TDV key
-- [The OPCOM tool](c/docs/opcom-tool.md) - work on the console of an ND-100
-- [Drawing rules](c/docs/rendering.md) - how a screen becomes pixels
-- [Tektronix graphics](c/docs/tektronix.md) - the graphics board and the 4014
-- [Spec cases that differ](c/docs/tdv-spec-bugs.md) - where the library is not the measured terminal, and why
+- [The C library](src/c/README.md) - building, the comparisons with TypeScript and C#, rtnet
+- [The PC keyboard map](docs/c/pc-keymap.md) - which PC key gives which TDV key
+- [The OPCOM tool](docs/c/opcom-tool.md) - work on the console of an ND-100
+- [Drawing rules](docs/c/rendering.md) - how a screen becomes pixels
+- [Tektronix graphics](docs/c/tektronix.md) - the graphics board and the 4014
+- [Spec cases that differ](docs/c/tdv-spec-bugs.md) - where the library is not the measured terminal, and why
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). A security problem is reported in private:
-[SECURITY.md](SECURITY.md).
+See [CONTRIBUTING.md](.github/CONTRIBUTING.md). A security problem is reported in private:
+[SECURITY.md](.github/SECURITY.md).
 
 ## Acknowledgements
 
@@ -284,7 +285,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). A security problem is reported in privat
 - [libssh2](https://github.com/libssh2/libssh2) makes the SSH connections.
 - The [DejaVu fonts](https://dejavu-fonts.github.io/) are built into ndtermx.
 - The Raspberry Pi [pico-sdk](https://github.com/raspberrypi/pico-sdk) carries the RP2350pc box.
-- The plot files in `c/assets/tek/` have their sources and licences in its [README](c/assets/tek/README.md).
+- The plot files in `src/shared/assets/tek/` have their sources and licences in its [README](src/shared/assets/tek/README.md).
 
 ## Licence
 

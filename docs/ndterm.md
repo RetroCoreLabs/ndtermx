@@ -105,7 +105,7 @@ F12 opens it. Up, Down and Return choose, Esc goes back one page, F12 closes it.
 |---|---|
 | Disconnect | Closes the line; shown only while connected |
 | Hosts | Add a host, connect once without saving, and up to 16 saved hosts, each with its own terminal type and keyboard language |
-| Send | Any TDV key by name, a break, and [the OPCOM tool](../c/docs/opcom-tool.md) |
+| Send | Any TDV key by name, a break, and [the OPCOM tool](c/opcom-tool.md) |
 | Screen | Clear the screen, and tests of the character pages |
 | Information | Address, terminal type, time connected, bytes in and out, keys pressed |
 | Config | The settings below |
@@ -136,14 +136,14 @@ F12 opens it. Up, Down and Return choose, Esc goes back one page, F12 closes it.
 | Alt+N, Alt+O, Alt+J | SETN, ORD, JUST |
 | F1 to F8 | PUSH P1 to P8 |
 
-The rest is in [the PC keyboard map](../c/docs/pc-keymap.md). Some shell windows keep Alt or function keys
+The rest is in [the PC keyboard map](c/pc-keymap.md). Some shell windows keep Alt or function keys
 for themselves. Then use F12, Send, or give the key another place under ALT keys.
 
 ## The OPCOM tool
 
 F12, Send, **OPCOM tool** works on the console of an ND-100 whose processor is stopped: read and change
 registers and memory, see the instructions, step, set a breakpoint, start the machine, and load a
-program file into its memory. [Its own page](../c/docs/opcom-tool.md) has every key, and a list of what
+program file into its memory. [Its own page](c/opcom-tool.md) has every key, and a list of what
 has not yet been tried on a real machine.
 
 ## Driving it from a script

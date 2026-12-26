@@ -22,6 +22,7 @@ telnet or a serial line by itself, so your page or server brings the bytes.
 You need Node.js 20 or 22. From the repository root:
 
 ```bash
+cd src/web
 npm ci
 npm run build
 node demo/serve.mjs      # then open http://localhost:3000
@@ -48,11 +49,11 @@ node demo/serve.mjs      # then open http://localhost:3000
 
 ## Installation
 
-The library is not on npm. Build it (see [Try it](#try-it)); the files are then in `dist/`: `retroterm.js` for a
+The library is not on npm. Build it (see [Try it](#try-it)); the files are then in `src/web/dist/`: `retroterm.js` for a
 `<script>` tag, `retroterm.esm.js` for `import`, `retroterm.css`, and the types. To use it in another project:
 
 ```bash
-npm install <folder of this repository>
+npm install <folder of this repository>/src/web
 ```
 
 ## Quick Start
@@ -182,6 +183,8 @@ Every class and function is in the [API reference](https://retrocorelabs.github.
 ## Development
 
 ```bash
+cd src/web
+
 # Install dependencies
 npm install
 
@@ -200,18 +203,18 @@ npm run dev
 
 ## C Library
 
-`c/` holds the TDV2200 (80x25, SINTRAN terminal type 93) and VT100 (80x24, type 6) emulation in C11:
+`src/c/` holds the TDV2200 (80x25, SINTRAN terminal type 93) and VT100 (80x24, type 6) emulation in C11:
 host bytes in, a grid of cells, changed rows, lamps and answers out. The API is in
-`c/include/retroterm/rt_term.h`. It draws nothing and holds no font data. It follows the Tandberg and
-Norsk Data manuals where they differ from the TypeScript emulators; `c/tests/known-differences.txt`
+`src/c/shared/terminal/include/retroterm/rt_term.h`. It draws nothing and holds no font data. It follows the Tandberg and
+Norsk Data manuals where they differ from the TypeScript emulators; `src/c/tests/known-differences.txt`
 lists those cases with the manual's section.
 
 ```bash
-cmake -S c -B <build> && cmake --build <build>
+cmake -S src/c -B <build> && cmake --build <build>
 cd <build> && ctest
 
-# After a change of test/fixtures or of an emulator in src
-node c/tools/gen-cases.mjs
+# After a change of src/web/tests/fixtures or of an emulator in src/web/shared/emulators
+node src/c/tools/gen-cases.mjs
 ```
 
 ## Browser Support

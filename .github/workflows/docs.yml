@@ -29,20 +29,21 @@ jobs:
         with:
           node-version: 22
           cache: npm
+          cache-dependency-path: src/web/package-lock.json
 
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: docs-site/requirements.txt
+          cache-dependency-path: docs/site/requirements.txt
 
       - name: Install typedoc and MkDocs
         run: |
-          npm ci
-          pip install -r docs-site/requirements.txt
+          npm ci --prefix src/web
+          pip install -r docs/site/requirements.txt
 
       - name: Write the pages
-        run: python docs-site/gen_docs.py
+        run: python docs/site/gen_docs.py
 
       - name: Build the site
         run: mkdocs build --strict -f build/docs-site/mkdocs.yml -d "${{ runner.temp }}/site"

@@ -126,7 +126,7 @@ F12 opens it. Up, Down and Return choose, Esc goes back one page, F12 closes it.
 | Alt+U, F10 | FUNK |
 | F1 to F8 | PUSH P1 to P8 |
 
-The rest is in [the PC keyboard map](../c/docs/pc-keymap.md).
+The rest is in [the PC keyboard map](c/pc-keymap.md).
 
 ## The OPCOM tool
 
@@ -136,7 +136,7 @@ The rest is in [the PC keyboard map](../c/docs/pc-keymap.md).
 
 F12, Send, **OPCOM tool** works on the console of an ND-100 whose processor is stopped: registers, memory,
 instructions, single steps, a breakpoint, starting the machine, and loading program files.
-[Its own page](../c/docs/opcom-tool.md) has every key, and a list of what has not yet been tried on a real machine.
+[Its own page](c/opcom-tool.md) has every key, and a list of what has not yet been tried on a real machine.
 
 ## For tests and scripts
 
@@ -165,12 +165,12 @@ The menu saves them, and the file can be edited by hand. The data log is `ndterm
 
 ## Building
 
-ndtermx needs SDL 2 and the git submodule `external/SDL_ttf` (with its FreeType):
+ndtermx needs SDL 2 and the git submodule `src/c/external/SDL_ttf` (with its FreeType):
 
 ```bash
 git submodule update --init --recursive
-cmake -S c -B c/build -DCMAKE_BUILD_TYPE=Release
-cmake --build c/build --target ndtermx
+cmake -S src/c -B src/c/build -DCMAKE_BUILD_TYPE=Release
+cmake --build src/c/build --target ndtermx
 ```
 
 What each system needs first: [Prerequisites](../README.md#prerequisites).

@@ -39,7 +39,7 @@ nothing to log in to: the board is the terminal.
 ## First start
 
 1. **Load the program.** Follow [Get started](getting-started.md#the-rp2350pc-board), or
-   [the long description](../c/docs/rp2350pc/flashing.md) with every way to do it.
+   [the long description](c/rp2350pc/flashing.md) with every way to do it.
 2. **Connect the board**: monitor in HDMI, keyboard in a USB-A socket, power in **USB-PWR1**. Leave **USB-PGM1
    empty**; a cable there switches the keyboard off.
 3. **Switch on.** The terminal comes up, with a status line at the bottom. A black screen or "no signal"?
@@ -82,7 +82,7 @@ put an RS-232 converter between them.
 | UEXT1 | TX out of the board (GPIO0) | RX into the board (GPIO1) | GND |
 
 Board TX goes to the host's RX, board RX to the host's TX, GND to GND. Pin 1 is +3.3 V; do not join the 3.3 V
-pins of two powered boards. The source of every pin is in [the hardware notes](../c/docs/rp2350pc/hardware.md).
+pins of two powered boards. The source of every pin is in [the hardware notes](c/rp2350pc/hardware.md).
 Cables, plugs and fault finding for a real ND-100: [A serial line to an ND-100](nd100-serial-line.md).
 
 ## The USB sockets
@@ -124,7 +124,7 @@ The Tandberg keys are on a normal PC keyboard:
 | Alt+U, F10, or the Windows key alone | FUNK |
 | F1 to F8 | PUSH P1 to P8 |
 
-The rest is in [the PC keyboard map](../c/docs/pc-keymap.md), and each Alt key can be given another
+The rest is in [the PC keyboard map](c/pc-keymap.md), and each Alt key can be given another
 TDV key under Config, ALT keys.
 
 There are two language settings. **PC keyboard layout** is the keyboard you plugged in: automatic, US, Norwegian,
@@ -212,7 +212,7 @@ F12, Send, **OPCOM tool**, with the board's line on the console of an ND-100 who
 - read and write a device register, boot from a device
 - load BPUN and a.out16 programs from the stick into memory, and save memory to a file
 
-[Its own page](../c/docs/opcom-tool.md) has every key, and a list of what has not yet been tried on a real machine.
+[Its own page](c/opcom-tool.md) has every key, and a list of what has not yet been tried on a real machine.
 
 ## The command window
 
@@ -260,7 +260,7 @@ Not yet tried: Kermit over a UEXT line to a real host, and two USB sticks at onc
 The file in the release is ready to load. To build your own you need the Raspberry Pi pico-sdk and the Arm compiler:
 
 ```bash
-PICO_SDK_PATH=<pico-sdk folder> make c-rp2350pc    # gives c/build-rp2350pc/ndtermx_rp2350pc.uf2
+PICO_SDK_PATH=<pico-sdk folder> make c-rp2350pc    # gives src/c/build-rp2350pc/ndtermx_rp2350pc.uf2
 ```
 
-[The build notes](../c/ports/rp2350pc/README.md) have the versions and the build without the log.
+[The build notes](../src/c/ndtermx-rp2350pc/README.md) have the versions and the build without the log.
